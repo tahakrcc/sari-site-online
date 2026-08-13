@@ -9,6 +9,7 @@ import { checkRateLimit } from './lib/rateLimit';
 import { assertVehicleAvailable } from './lib/vehicleAvailability';
 
 const iso = (ms: number) => new Date(ms).toISOString();
+const BID_HISTORY_LIMIT = 200;
 
 function displayStatus(a: Doc<'auctions'>, now: number): 'scheduled' | 'active' | 'ended' {
   if (a.status === 'ended' || now >= a.endsAt) return 'ended';
@@ -105,7 +106,7 @@ export const placeBid = mutation({
       amount: args.amount,
       placedAt: now,
     };
-    await ctx.db.patch(auction._id, { status: 'active', bids: [bid, ...auction.bids] });
+    await ctx.db.patch(auction._id, { status: 'active', bids: [bid, ...auction.bids].slice(0, BID_HISTORY_LIMIT) });
   },
 });
 

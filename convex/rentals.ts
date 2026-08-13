@@ -5,6 +5,7 @@ import { currentPlayer, requirePlayer } from './lib/players';
 import { applyXp } from './lib/xp';
 import { xpRewards } from './lib/leveling';
 import { availableBalance } from './lib/balance';
+import { checkRateLimit } from './lib/rateLimit';
 
 const DAY = 24 * 60 * 60 * 1000;
 const dayFloor = (ms: number) => Math.floor(ms / DAY) * DAY;
@@ -44,6 +45,7 @@ export const request = mutation({
   args: { listingGameId: v.string(), startDate: v.number(), days: v.number() },
   handler: async (ctx, args) => {
     const renter = await requirePlayer(ctx);
+    await checkRateLimit(ctx, renter._id, 'rentalRequest', 10, 60_000);
     const listing = await ctx.db
       .query('classifiedListings')
       .withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId))
@@ -118,6 +120,26 @@ export const respond = mutation({
       await ctx.db.patch(booking._id, { status: 'rejected' });
       await ctx.db.insert('notifications', { playerId: booking.renterId, listingGameId: booking.listingGameId, type: 'rental_rejected', title: 'Kiralama talebi reddedildi', message: `${booking.title} talebiniz reddedildi.`, read: false, createdAt: now });
       return;
+    }
+
+    const listing = await ctx.db
+      .query('classifiedListings')
+      .withIndex('by_gameId', (q) => q.eq('gameId', booking.listingGameId))
+      .unique();
+    if (!listing || listing.status !== 'active' || listing.sellerId !== player._id) {
+      throw new Error('Kiralama ilanı artık aktif değil; bu talep onaylanamaz.');
+    }
+    if (booking.startDate < dayFloor(now)) {
+      throw new Error('Kiralama başlangıç tarihi geçti; kiracı yeni bir talep göndermelidir.');
+    }
+    if (booking.vehicleGameId) {
+      const vehicle = await ctx.db
+        .query('vehicles')
+        .withIndex('by_gameId', (q) => q.eq('gameId', booking.vehicleGameId!))
+        .unique();
+      if (!vehicle || vehicle.ownerId !== player._id) {
+        throw new Error('Araç artık ilan sahibine ait değil; kiralama onaylanamaz.');
+      }
     }
 
     // confirm — çifte rezervasyon guard'ı: onaylı çakışma varsa engelle.

@@ -15,9 +15,10 @@ export async function assertVehicleAvailable(
   vehicleGameId: string,
   options: AvailabilityOptions = {},
 ) {
-  const [saleListings, rentalListings, auctions, galleryDeals] = await Promise.all([
+  const [saleListings, rentalListings, rentalBookings, auctions, galleryDeals] = await Promise.all([
     ctx.db.query('listings').withIndex('by_vehicle', (q) => q.eq('vehicleGameId', vehicleGameId)).collect(),
     ctx.db.query('classifiedListings').withIndex('by_vehicle', (q) => q.eq('vehicleGameId', vehicleGameId)).collect(),
+    ctx.db.query('rentalBookings').withIndex('by_vehicle', (q) => q.eq('vehicleGameId', vehicleGameId)).collect(),
     ctx.db.query('auctions').withIndex('by_vehicle', (q) => q.eq('vehicleGameId', vehicleGameId)).collect(),
     ctx.db.query('galleryDeals').withIndex('by_vehicle', (q) => q.eq('vehicleGameId', vehicleGameId)).collect(),
   ]);
@@ -27,6 +28,9 @@ export async function assertVehicleAvailable(
   }
   if (rentalListings.some((listing) => listing.status === 'active')) {
     throw new Error('Bu araç aktif bir kiralama ilanında; önce ilanı kaldırın.');
+  }
+  if (rentalBookings.some((booking) => booking.status === 'confirmed')) {
+    throw new Error('Bu aracın devam eden bir kiralaması var; araç iade edilmeden yeni işlem başlatılamaz.');
   }
   if (auctions.some((auction) => auction.status !== 'ended')) {
     throw new Error('Bu araç planlanmış veya aktif bir açık artırmada.');

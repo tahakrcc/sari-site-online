@@ -8,6 +8,7 @@ import { assertAmount } from './lib/validate';
 import { checkRateLimit } from './lib/rateLimit';
 
 const uuid = () => crypto.randomUUID();
+const OFFER_LIST_LIMIT = 100;
 
 // Girişli oyuncunun aldığı/verdiği teklifler.
 export const mine = query({
@@ -17,13 +18,17 @@ export const mine = query({
     if (!player) return [];
     const asBuyer = await ctx.db
       .query('offers')
-      .withIndex('by_buyer', (q) => q.eq('buyerId', player._id))
-      .collect();
+      .withIndex('by_buyer_updatedAt', (q) => q.eq('buyerId', player._id))
+      .order('desc')
+      .take(OFFER_LIST_LIMIT);
     const asSeller = await ctx.db
       .query('offers')
-      .withIndex('by_seller', (q) => q.eq('sellerId', player._id))
-      .collect();
-    const merged = [...asBuyer, ...asSeller].sort((a, b) => b.updatedAt - a.updatedAt);
+      .withIndex('by_seller_updatedAt', (q) => q.eq('sellerId', player._id))
+      .order('desc')
+      .take(OFFER_LIST_LIMIT);
+    const merged = [...asBuyer, ...asSeller]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, OFFER_LIST_LIMIT);
     return merged.map((o) => ({ ...o, id: o._id }));
   },
 });
@@ -67,9 +72,9 @@ export const submit = mutation({
 
     const existing = await ctx.db
       .query('offers')
-      .withIndex('by_listing', (q) => q.eq('listingGameId', listing.gameId))
+      .withIndex('by_listing_buyer', (q) => q.eq('listingGameId', listing.gameId).eq('buyerId', buyer._id))
       .collect();
-    if (existing.some((o) => o.buyerId === buyer._id && (o.status === 'pending' || o.status === 'countered'))) {
+    if (existing.some((o) => o.status === 'pending' || o.status === 'countered')) {
       throw new Error('Bu ilan için zaten aktif teklifiniz var.');
     }
 

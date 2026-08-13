@@ -35,5 +35,6 @@ export type MessageThread = {
   sellerName: string;
   createdAt: string;
   updatedAt: string;
+  unreadCount?: number;
   messages: ChatMessage[];
 };

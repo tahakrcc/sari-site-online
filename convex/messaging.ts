@@ -6,8 +6,11 @@ import { messagePresets } from './lib/presets';
 import { checkRateLimit } from './lib/rateLimit';
 
 const iso = (ms: number) => new Date(ms).toISOString();
+const THREAD_LIST_LIMIT = 100;
+const MESSAGE_HISTORY_LIMIT = 200;
 
-function toClient(thread: Doc<'messageThreads'>) {
+function toClient(thread: Doc<'messageThreads'>, viewerId?: string, summary = false) {
+  const sourceMessages = summary ? thread.messages.slice(-1) : thread.messages;
   return {
     id: thread._id,
     listingId: thread.listingGameId,
@@ -21,7 +24,10 @@ function toClient(thread: Doc<'messageThreads'>) {
     sellerName: thread.sellerName,
     createdAt: iso(thread.createdAt),
     updatedAt: iso(thread.updatedAt),
-    messages: thread.messages.map((m) => ({
+    unreadCount: viewerId
+      ? thread.messages.filter((message) => message.senderId !== viewerId && !message.readByIds.includes(viewerId)).length
+      : 0,
+    messages: sourceMessages.map((m) => ({
       id: m.id,
       presetId: m.presetId,
       text: m.text,
@@ -41,16 +47,19 @@ export const myThreads = query({
     if (!player) return [];
     const asBuyer = await ctx.db
       .query('messageThreads')
-      .withIndex('by_buyer', (q) => q.eq('buyerId', player._id))
-      .collect();
+      .withIndex('by_buyer_updatedAt', (q) => q.eq('buyerId', player._id))
+      .order('desc')
+      .take(THREAD_LIST_LIMIT);
     const asSeller = await ctx.db
       .query('messageThreads')
-      .withIndex('by_seller', (q) => q.eq('sellerId', player._id))
-      .collect();
+      .withIndex('by_seller_updatedAt', (q) => q.eq('sellerId', player._id))
+      .order('desc')
+      .take(THREAD_LIST_LIMIT);
     return [...asBuyer, ...asSeller]
       .filter((t) => !(t.hiddenForIds ?? []).includes(player._id))
       .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map(toClient);
+      .slice(0, THREAD_LIST_LIMIT)
+      .map((thread) => toClient(thread, player._id, true));
   },
 });
 
@@ -73,12 +82,14 @@ export const getThread = query({
   handler: async (ctx, args) => {
     const player = await currentPlayer(ctx);
     if (!player) return null;
-    const threads = await ctx.db
+    const thread = await ctx.db
       .query('messageThreads')
-      .withIndex('by_listing', (q) => q.eq('listingGameId', args.listingGameId))
-      .collect();
-    const thread = threads.find((t) => (t.buyerId === player._id || t.sellerId === player._id) && (!args.buyerId || t.buyerId === args.buyerId));
-    return thread ? toClient(thread) : null;
+      .withIndex('by_listing_buyer', (q) =>
+        q.eq('listingGameId', args.listingGameId).eq('buyerId', (args.buyerId ?? player._id) as Id<'players'>),
+      )
+      .unique();
+    if (thread && thread.buyerId !== player._id && thread.sellerId !== player._id) return null;
+    return thread ? toClient(thread, player._id) : null;
   },
 });
 
@@ -87,11 +98,10 @@ export const ensureThread = mutation({
   args: { listingGameId: v.string() },
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
-    const threads = await ctx.db
+    const existing = await ctx.db
       .query('messageThreads')
-      .withIndex('by_listing', (q) => q.eq('listingGameId', args.listingGameId))
-      .collect();
-    const existing = threads.find((t) => t.buyerId === player._id || t.sellerId === player._id);
+      .withIndex('by_listing_buyer', (q) => q.eq('listingGameId', args.listingGameId).eq('buyerId', player._id))
+      .unique();
     if (existing) return existing._id;
 
     const vehicleListing = await ctx.db
@@ -148,7 +158,11 @@ export const sendPreset = mutation({
       readByIds: [player._id as string],
     };
     // Yeni mesaj: gizlenmiş taraflarda sohbet tekrar görünür olsun.
-    await ctx.db.patch(thread._id, { updatedAt: now, messages: [...thread.messages, message], hiddenForIds: [] });
+    await ctx.db.patch(thread._id, {
+      updatedAt: now,
+      messages: [...thread.messages, message].slice(-MESSAGE_HISTORY_LIMIT),
+      hiddenForIds: [],
+    });
 
     // karşı tarafa bildirim
     const recipientId = audience === 'seller' ? thread.buyerId : thread.sellerId;

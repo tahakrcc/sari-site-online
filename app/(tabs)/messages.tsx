@@ -52,7 +52,7 @@ export default function MessagesScreen() {
         const subject = thread.listingKind === 'classified' ? thread.listingTitle ?? 'İlan' : vehicle ? `${vehicle.brand} ${vehicle.model} ${vehicle.trim}` : 'Vasıta ilanı';
         const otherName = thread.sellerId === player.id ? thread.buyerName : thread.sellerName;
         const lastMessage = thread.messages[thread.messages.length - 1];
-        const unread = thread.messages.filter((message) => message.senderId !== player.id && !message.readByIds.includes(player.id)).length;
+        const unread = thread.unreadCount ?? thread.messages.filter((message) => message.senderId !== player.id && !message.readByIds.includes(player.id)).length;
         return <Pressable key={thread.id} accessibilityLabel={`${otherName} ${subject} konuşması`} onPress={() => router.push({ pathname: '/conversation/[id]', params: { id: thread.listingId, buyerId: thread.buyerId } })} onLongPress={() => confirmDelete(thread.id, otherName)} style={styles.offer}>
           <View style={styles.avatar}><Text style={styles.avatarText}>{otherName.slice(0, 2).toLocaleUpperCase('tr-TR')}</Text></View>
           <View style={styles.copy}><View style={styles.topRow}><Text style={styles.name}>{otherName}</Text><Text style={styles.direction}>{formatThreadTime(thread.updatedAt)}</Text></View><Text style={styles.vehicle}>{subject}</Text><Text style={styles.lastMessage} numberOfLines={1}>{lastMessage?.text ?? 'Henüz mesaj yok'}</Text></View>

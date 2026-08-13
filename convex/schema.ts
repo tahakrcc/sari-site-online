@@ -207,7 +207,7 @@ export default defineSchema({
     .index('by_section_status', ['section', 'status'])
     .index('by_seller', ['sellerId']),
 
-  // Kiralama rezervasyonları (kiralık araç / günlük kiralık ev).
+  // Araç kiralama rezervasyonları.
   rentalBookings: defineTable({
     listingGameId: v.string(),
     section: v.string(),
@@ -241,6 +241,7 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index('by_listing', ['listingGameId'])
+    .index('by_vehicle', ['vehicleGameId'])
     .index('by_renter', ['renterId'])
     .index('by_owner', ['ownerId'])
     .index('by_status', ['status']),
@@ -278,8 +279,11 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index('by_listing', ['listingGameId'])
+    .index('by_listing_buyer', ['listingGameId', 'buyerId'])
     .index('by_buyer', ['buyerId'])
-    .index('by_seller', ['sellerId']),
+    .index('by_buyer_updatedAt', ['buyerId', 'updatedAt'])
+    .index('by_seller', ['sellerId'])
+    .index('by_seller_updatedAt', ['sellerId', 'updatedAt']),
 
   // Galeri anlaşmaları: oyuncu ↔ galeri arasında araç alım/konsinye pazarlığı.
   // mode 'outright' = galeri aracı satın alır; 'consignment' = galeri adına satılır (komisyon).
@@ -388,8 +392,11 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index('by_listing', ['listingGameId'])
+    .index('by_listing_buyer', ['listingGameId', 'buyerId'])
     .index('by_buyer', ['buyerId'])
-    .index('by_seller', ['sellerId']),
+    .index('by_buyer_updatedAt', ['buyerId', 'updatedAt'])
+    .index('by_seller', ['sellerId'])
+    .index('by_seller_updatedAt', ['sellerId', 'updatedAt']),
 
   // Açık artırmalar — canlı teklif + zamanlanmış (cron) sonuçlandırma.
   auctions: defineTable({
