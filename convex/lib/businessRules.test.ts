@@ -10,6 +10,7 @@ import { levelFromXp, unlockedFramesForLevel, xpRequiredForLevel } from './level
 import { assertAmount } from './validate';
 import { xpPatch } from './xp';
 import { settleDirectSale, settleSale } from './trade';
+import { galleryTrustScore, galleryTier, showcaseSlots } from './gallery';
 
 describe('vehicle availability', () => {
   it('blocks a vehicle with an active sale listing', async () => {
@@ -88,6 +89,22 @@ describe('economy and leveling rules', () => {
     expect(patch.level).toBe(levelFromXp(1_000));
     expect(patch.unlockedProfileFrames).toEqual(unlockedFramesForLevel(patch.level));
     expect(xpRequiredForLevel(patch.level)).toBeLessThanOrEqual(patch.xp);
+  });
+});
+
+describe('gallery progression rules', () => {
+  it('unlocks larger showcases without changing tier boundaries', () => {
+    expect(galleryTier(8)).toBe(1);
+    expect(galleryTier(15)).toBe(2);
+    expect(galleryTier(25)).toBe(3);
+    expect([showcaseSlots(8), showcaseSlots(15), showcaseSlots(25)]).toEqual([3, 6, 10]);
+  });
+
+  it('rewards completed sales, inspections and reliable deals in trust score', () => {
+    const newGallery = galleryTrustScore({ rating: 0, successfulSales: 0, totalSales: 0, inspectionShareRate: 0, acceptedDeals: 0, cancelledDeals: 0 });
+    const trustedGallery = galleryTrustScore({ rating: 4.8, successfulSales: 20, totalSales: 20, inspectionShareRate: 1, acceptedDeals: 18, cancelledDeals: 2 });
+    expect(newGallery).toBeLessThan(30);
+    expect(trustedGallery).toBeGreaterThanOrEqual(90);
   });
 });
 

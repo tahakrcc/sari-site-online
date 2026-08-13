@@ -7,4 +7,14 @@ export type PlayerGallery = {
   foundedAt: string;
   theme: 'official' | 'midnight' | 'heritage';
   plateText?: string;
+  announcement?: string;
+  trustScore?: number;
+  verified?: boolean;
+  benefits?: {
+    tier: 1 | 2 | 3;
+    inventorySlots: number;
+    consignmentSlots: number;
+    showcaseSlots: number;
+    maxCommissionRate: number;
+  };
 };

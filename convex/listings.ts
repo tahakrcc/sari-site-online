@@ -9,6 +9,7 @@ import { assertAmount } from './lib/validate';
 import { ensureVehicleCondition } from './lib/inspection';
 import { assertVehicleAvailable } from './lib/vehicleAvailability';
 import { rejectActiveOffers } from './lib/listingLifecycle';
+import { notifyGalleryFollowers } from './lib/galleryFollowers';
 
 // Reaktif liste sorgularında istemciye gönderilen azami ilan sayısı. Bunun ötesi
 // için istemci tarafı sunucu-filtreli/paginate sorgulara geçilmeli (bkz. rapor).
@@ -157,6 +158,14 @@ export const create = mutation({
       postedAtLabel: new Date().toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' }),
       publishedAt: Date.now(),
     });
+    if (player.gallery) {
+      await notifyGalleryFollowers(ctx, player._id, {
+        listingGameId: gameId,
+        vehicleGameId: vehicle.gameId,
+        title: `${player.gallery.name} yeni araç ekledi`,
+        message: `${vehicle.brand} ${vehicle.model} ${vehicle.trim} ${new Intl.NumberFormat('tr-TR').format(args.price)} ₺ fiyatla yayında.`,
+      });
+    }
     return gameId;
   },
 });
@@ -233,6 +242,14 @@ export const rentVehicle = mutation({
       featured: false,
       publishedAt: Date.now(),
     });
+    if (player.gallery) {
+      await notifyGalleryFollowers(ctx, player._id, {
+        listingGameId: gameId,
+        vehicleGameId: vehicle.gameId,
+        title: `${player.gallery.name} yeni kiralık araç ekledi`,
+        message: `${vehicle.brand} ${vehicle.model} günlük ${new Intl.NumberFormat('tr-TR').format(args.price)} ₺ fiyatla yayında.`,
+      });
+    }
     return gameId;
   },
 });
@@ -251,6 +268,14 @@ export const updatePrice = mutation({
     if (args.newPrice === listing.price) return;
     await ctx.db.patch(listing._id, { price: args.newPrice });
     await triggerPriceAlerts(ctx, listing.gameId, listing.vehicleGameId, `${listing.brand} ${listing.model} ${listing.trim}`, args.newPrice);
+    if (player.gallery && args.newPrice < listing.price) {
+      await notifyGalleryFollowers(ctx, player._id, {
+        listingGameId: listing.gameId,
+        vehicleGameId: listing.vehicleGameId,
+        title: `${player.gallery.name} fiyat düşürdü`,
+        message: `${listing.brand} ${listing.model} artık ${new Intl.NumberFormat('tr-TR').format(args.newPrice)} ₺.`,
+      });
+    }
   },
 });
 

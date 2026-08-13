@@ -7,9 +7,9 @@ import { GalleryBuilding } from '../3d/GalleryBuilding';
 import { colors, spacing } from '@/constants/theme';
 
 const TIERS = [
-  { level: 1, title: 'Butik Galeri', req: 'Seviye 8-14' },
-  { level: 2, title: 'Lüks Galeri', req: 'Seviye 15-24' },
-  { level: 3, title: 'Premium Plaza', req: 'Seviye 25+' },
+  { level: 1, title: 'Butik Galeri', req: 'Seviye 8-14', perks: ['12 araç envanteri', '15 konsinye', '3 vitrin aracı', 'Analiz paneli'] },
+  { level: 2, title: 'Lüks Galeri', req: 'Seviye 15-24', perks: ['24 araç envanteri', '30 konsinye', '6 vitrin aracı', 'Daha düşük komisyon tavanı'] },
+  { level: 3, title: 'Premium Plaza', req: 'Seviye 25+', perks: ['40 araç envanteri', '60 konsinye', '10 vitrin aracı', 'Premium bina ve tema'] },
 ] as const;
 
 export function GalleryTiersPreview({ currentTier }: { currentTier: number }) {
@@ -28,7 +28,7 @@ export function GalleryTiersPreview({ currentTier }: { currentTier: number }) {
           return (
             <View key={tier.level} style={[styles.card, isCurrent && styles.cardActive]}>
               <View style={styles.canvasContainer}>
-                <Canvas frameloop={isFocused ? 'always' : 'never'} camera={{ position: [-10, 8, 12], fov: 45 }}>
+                <Canvas frameloop={isFocused && isCurrent ? 'always' : 'never'} camera={{ position: [-10, 8, 12], fov: 45 }}>
                   <color attach="background" args={['#252535']} />
                   <ambientLight intensity={0.5} />
                   <directionalLight position={[5, 10, 5]} intensity={1.5} />
@@ -44,6 +44,7 @@ export function GalleryTiersPreview({ currentTier }: { currentTier: number }) {
               <View style={styles.cardInfo}>
                 <Text style={styles.tierTitle}>{tier.title}</Text>
                 <Text style={styles.tierReq}>{tier.req}</Text>
+                <View style={styles.perks}>{tier.perks.map((perk) => <Text key={perk} style={styles.perk}>✓ {perk}</Text>)}</View>
                 {isCurrent && <View style={styles.badge}><Text style={styles.badgeText}>MEVCUT SEVİYE</Text></View>}
               </View>
             </View>
@@ -108,6 +109,8 @@ const styles = StyleSheet.create({
     color: colors.muted,
     marginTop: 2,
   },
+  perks: { alignSelf: 'stretch', marginTop: spacing.sm },
+  perk: { color: colors.muted, fontSize: 9, lineHeight: 15 },
   badge: {
     marginTop: spacing.sm,
     backgroundColor: colors.brandBlue,

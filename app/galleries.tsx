@@ -44,9 +44,9 @@ export default function GalleriesScreen() {
             <Pressable accessibilityLabel={`${g.name} galerisini aç`} onPress={() => router.push(`/gallery/${g.ownerId}`)} style={styles.card}>
               <View style={[styles.logo, { backgroundColor: t.bg }]}><Text style={[styles.logoText, { color: t.fg }]}>SS</Text></View>
               <View style={styles.copy}>
-                <Text style={styles.name}>{g.name}</Text>
+                <View style={styles.nameRow}><Text style={styles.name}>{g.name}</Text>{g.verified ? <AppIcon name="verified" size={13} color={colors.success} /> : null}</View>
                 <Text style={styles.owner}>{g.ownerName} · @{g.username} · {g.city}</Text>
-                <Text style={styles.stats}>Sv {g.level} · ★ {g.rating.toFixed(1)} · {g.followerCount} takipçi · {g.showcaseCount} vitrin aracı</Text>
+                <Text style={styles.stats}>Tier {g.tier} · Güven {g.trustScore} · ★ {g.rating.toFixed(1)} · {g.followerCount} takipçi</Text>
               </View>
               <AppIcon name="right" size={15} color={colors.subtle} />
             </Pressable>
@@ -69,6 +69,7 @@ const styles = StyleSheet.create({
   logoText: { fontSize: 12, fontWeight: '900' },
   copy: { flex: 1, marginLeft: spacing.md },
   name: { color: colors.ink, fontSize: 12, fontWeight: '900' },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   owner: { color: colors.muted, fontSize: 8, marginTop: 3 },
   stats: { color: colors.brandBlue, fontSize: 8, fontWeight: '700', marginTop: 4 },
   empty: { alignItems: 'center', padding: spacing.xxxl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },

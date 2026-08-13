@@ -11,6 +11,7 @@ import { maxCommissionRate, inventorySlots, activeConsignmentLimit } from './lib
 import { ensureVehicleCondition } from './lib/inspection';
 import { vehicleMatchesRequest } from './buyRequests';
 import { assertVehicleAvailable } from './lib/vehicleAvailability';
+import { notifyGalleryFollowers } from './lib/galleryFollowers';
 
 const uuid = () => crypto.randomUUID();
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -127,6 +128,58 @@ export const requestToGallery = mutation({
       title: args.mode === 'outright' ? 'Galerinize araç satış teklifi' : 'Galerinize konsinye teklifi',
       message: `${seller.displayName}, ${vehicle.brand} ${vehicle.model} için ${fmt(args.price)} ₺ teklif etti.`,
       read: false, createdAt: now,
+    });
+    return id;
+  },
+});
+
+// Galeri, alım talebine uyan dış envanter sahibine tek tıkla doğrudan alım teklifi gönderir.
+export const inviteVehicle = mutation({
+  args: { vehicleGameId: v.string(), price: v.number(), buyRequestId: v.optional(v.id('buyRequests')) },
+  handler: async (ctx, args) => {
+    const gallery = await requirePlayer(ctx);
+    if (!gallery.gallery) throw new Error('Bu işlem yalnızca galerilere açıktır.');
+    await checkRateLimit(ctx, gallery._id, 'galleryInvite', 15, 60_000);
+    assertAmount(args.price, 'Alım teklifi');
+    if (availableBalance(gallery) < args.price) throw new Error('Galerinin kullanılabilir bakiyesi bu teklif için yetersiz.');
+    const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', args.vehicleGameId)).unique();
+    if (!vehicle || vehicle.ownerType !== 'player') throw new Error('Teklif verilebilir oyuncu aracı bulunamadı.');
+    if (vehicle.ownerId === gallery._id) throw new Error('Kendi aracınıza alım teklifi gönderemezsiniz.');
+    await assertVehicleAvailable(ctx, vehicle.gameId);
+    const seller = await ctx.db.get(vehicle.ownerId as Id<'players'>);
+    if (!seller) throw new Error('Araç sahibi bulunamadı.');
+    if (args.buyRequestId) {
+      const request = await ctx.db.get(args.buyRequestId);
+      if (!request || request.galleryOwnerId !== gallery._id || request.status !== 'active' || request.expiresAt <= Date.now()) throw new Error('Alım talebi aktif değil.');
+      if (!vehicleMatchesRequest(vehicle, request) || args.price > request.maxPrice) throw new Error('Araç veya teklif tutarı alım talebiyle eşleşmiyor.');
+    }
+    const existing = await ctx.db.query('galleryDeals').withIndex('by_vehicle', (q) => q.eq('vehicleGameId', vehicle.gameId)).collect();
+    if (existing.some((deal) => deal.status === 'pending' || deal.status === 'countered')) throw new Error('Bu araç için zaten aktif bir galeri anlaşması var.');
+    const now = Date.now();
+    const id = await ctx.db.insert('galleryDeals', {
+      vehicleGameId: vehicle.gameId,
+      galleryOwnerId: gallery._id,
+      galleryName: gallery.gallery.name,
+      sellerId: seller._id,
+      sellerName: seller.displayName,
+      mode: 'outright',
+      initiatedBy: 'gallery',
+      buyRequestId: args.buyRequestId,
+      price: args.price,
+      counterPrice: args.price,
+      status: 'countered',
+      events: [{ id: `ev-${uuid()}`, type: 'counter', actorName: gallery.displayName, price: args.price, createdAt: now }],
+      createdAt: now,
+      updatedAt: now,
+    });
+    await ctx.db.insert('notifications', {
+      playerId: seller._id,
+      vehicleGameId: vehicle.gameId,
+      type: 'gallery_deal',
+      title: `${gallery.gallery.name} aracınıza talip`,
+      message: `${vehicle.brand} ${vehicle.model} için ${fmt(args.price)} ₺ doğrudan alım teklifi aldınız.`,
+      read: false,
+      createdAt: now,
     });
     return id;
   },
@@ -259,5 +312,11 @@ async function executeDeal(ctx: MutationCtx, deal: Doc<'galleryDeals'>, finalPri
     title: 'Aracınız galeride listelendi',
     message: `${gallery.gallery.name}, ${vehicle.brand} ${vehicle.model} aracınızı ${fmt(finalPrice)} ₺'ye konsinye listeledi.`,
     read: false, createdAt: now,
+  });
+  await notifyGalleryFollowers(ctx, gallery._id, {
+    listingGameId: gameId,
+    vehicleGameId: vehicle.gameId,
+    title: `${gallery.gallery.name} yeni konsinye araç ekledi`,
+    message: `${vehicle.brand} ${vehicle.model} ${fmt(finalPrice)} ₺ fiyatla galeri vitrininde.`,
   });
 }

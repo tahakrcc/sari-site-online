@@ -14,6 +14,7 @@ export default function ShowcaseScreen() {
   const player = usePlayerStore((state) => state.player);
   const vehicles = useAllVehicles();
   const toggleShowcase = useToggleShowcaseMutation();
+  const showcaseLimit = player.gallery?.benefits?.showcaseSlots ?? 3;
   const toggleShowcaseVehicle = (vehicleId: string) => { toggleShowcase({ vehicleGameId: vehicleId }).catch(() => {}); };
   const ownedVehicles = player.ownedVehicleIds
     .map((id) => vehicles.find((vehicle) => vehicle.id === id))
@@ -24,12 +25,12 @@ export default function ShowcaseScreen() {
       <MarketHeader title="Araç Vitrini" compact onBack={() => router.back()} />
       <View style={styles.counter}>
         <Text style={styles.counterTitle}>Profilinde sergilenecek araçları seç</Text>
-        <Text style={styles.counterValue}>{player.showcaseVehicleIds.length} / 3</Text>
+        <Text style={styles.counterValue}>{player.showcaseVehicleIds.length} / {showcaseLimit}</Text>
       </View>
       <ScrollView contentContainerStyle={styles.content}>
         {ownedVehicles.map((vehicle) => {
           const selected = player.showcaseVehicleIds.includes(vehicle.id);
-          const disabled = !selected && player.showcaseVehicleIds.length >= 3;
+          const disabled = !selected && player.showcaseVehicleIds.length >= showcaseLimit;
           return (
             <Pressable
               key={vehicle.id}

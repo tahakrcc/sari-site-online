@@ -71,6 +71,7 @@ export type PublicPlayerProfile = {
   followerCount: number;
   profileFrame: ProfileFrame;
   showcaseVehicleIds: string[];
+  gallery?: PlayerGallery;
 };
 import type { PlayerGallery } from './gallery';
 import type { GarageContestAward } from './garageContest';

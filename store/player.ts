@@ -79,7 +79,8 @@ export const usePlayerStore = create<PlayerStore>()(
         if (!player.ownedVehicleIds.includes(vehicleId)) return false;
 
         const isSelected = player.showcaseVehicleIds.includes(vehicleId);
-        if (!isSelected && player.showcaseVehicleIds.length >= 3) return false;
+        const showcaseLimit = player.gallery?.benefits?.showcaseSlots ?? 3;
+        if (!isSelected && player.showcaseVehicleIds.length >= showcaseLimit) return false;
 
         set({
           player: {

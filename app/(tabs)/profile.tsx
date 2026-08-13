@@ -124,7 +124,7 @@ export default function ProfileScreen() {
 
         <Pressable accessibilityLabel={player.gallery ? 'Galerimi aç' : 'Galeri kur'} onPress={() => router.push(player.gallery ? `/gallery/${player.id}` : '/gallery/manage')} style={styles.galleryLink}><View style={styles.galleryIcon}><Text style={styles.galleryMonogram}>SS</Text></View><View style={styles.reputationCopy}><Text style={styles.reputationTitle}>{player.gallery?.name ?? 'Kendi galerini kur'}</Text><Text style={styles.reputationText}>{player.gallery ? `${player.gallery.slug} · Galeri profilin aktif` : player.level >= 8 ? 'Galeri adı, vitrin ve sosyal kimlik oluştur' : 'Seviye 8’de açılır'}</Text></View><AppIcon name={player.level >= 8 ? 'right' : 'lock'} size={15} color={colors.subtle} /></Pressable>
         {player.gallery ? (
-          <Pressable accessibilityLabel="Galeri panelini aç" onPress={() => router.push('/gallery/deals')} style={styles.reputationLink}><View style={styles.reputationIcon}><AppIcon name="document" size={18} color={colors.brandBlue} /></View><View style={styles.reputationCopy}><Text style={styles.reputationTitle}>Galeri Paneli</Text><Text style={styles.reputationText}>Gelen teklifler · konsinye · alım talepleri</Text></View><AppIcon name="right" size={15} color={colors.subtle} /></Pressable>
+          <Pressable accessibilityLabel="Galeri kontrol merkezini aç" onPress={() => router.push('/gallery/dashboard')} style={styles.reputationLink}><View style={styles.reputationIcon}><AppIcon name="document" size={18} color={colors.brandBlue} /></View><View style={styles.reputationCopy}><Text style={styles.reputationTitle}>Galeri Kontrol Merkezi</Text><Text style={styles.reputationText}>Analiz · toplu ilan · fırsat ve duyurular</Text></View><AppIcon name="right" size={15} color={colors.subtle} /></Pressable>
         ) : null}
         <Pressable accessibilityLabel="Galeri alım taleplerini aç" onPress={() => router.push('/buy-requests')} style={styles.reputationLink}><View style={styles.reputationIcon}><AppIcon name="rare" size={18} color={colors.brandBlue} /></View><View style={styles.reputationCopy}><Text style={styles.reputationTitle}>Galeri Alım Talepleri</Text><Text style={styles.reputationText}>Galerilere araç sat · aracını değerlendir</Text></View><AppIcon name="right" size={15} color={colors.subtle} /></Pressable>
         <Pressable accessibilityLabel="Haftalık garaj yarışmasını aç" onPress={() => router.push('/garage-contest')} style={styles.contestLink}><Text style={styles.contestCrown}>♛</Text><View style={styles.reputationCopy}><Text style={styles.reputationTitle}>Haftanın En Güzel Garajı</Text><Text style={styles.reputationText}>Vitrininle katıl · Haftada bir oy kullan</Text></View><AppIcon name="right" size={15} color={colors.subtle} /></Pressable>
@@ -133,7 +133,7 @@ export default function ProfileScreen() {
 
         <View style={styles.sectionRow}>
           <Text style={styles.sectionTitle}>Araç vitrinim</Text>
-          <Pressable accessibilityLabel="Araç vitrinini düzenle" onPress={() => router.push('/profile/showcase')}><Text style={styles.sectionAction}>Düzenle · {showcaseVehicles.length}/3</Text></Pressable>
+          <Pressable accessibilityLabel="Araç vitrinini düzenle" onPress={() => router.push('/profile/showcase')}><Text style={styles.sectionAction}>Düzenle · {showcaseVehicles.length}/{player.gallery?.benefits?.showcaseSlots ?? 3}</Text></Pressable>
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.showcase}>
           {showcaseVehicles.map((vehicle) => (
@@ -147,7 +147,7 @@ export default function ProfileScreen() {
               </View>
             </View>
           ))}
-          {Array.from({ length: Math.max(0, 3 - showcaseVehicles.length) }).map((_, index) => (
+          {Array.from({ length: Math.min(3, Math.max(0, (player.gallery?.benefits?.showcaseSlots ?? 3) - showcaseVehicles.length)) }).map((_, index) => (
             <Pressable key={`empty-${index}`} style={styles.emptySlot} onPress={() => router.push('/profile/showcase')}>
               <AppIcon name="add" size={21} color={colors.subtle} />
               <Text style={styles.emptyText}>Araç ekle</Text>

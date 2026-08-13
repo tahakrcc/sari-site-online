@@ -5,6 +5,7 @@ import { currentPlayer, requirePlayer } from './lib/players';
 import { levelFromXp, levelTitleFor, nextLevelXpFor, unlockedFramesForLevel } from './lib/leveling';
 import { checkAchievements } from './lib/achievements';
 import { availableBalance } from './lib/balance';
+import { galleryTier, galleryTrustScore, inventorySlots, activeConsignmentLimit, maxCommissionRate, showcaseSlots } from './lib/gallery';
 
 const STARTING_BALANCE = 2_500_000;
 export const GALLERY_COST = 750_000;
@@ -47,6 +48,15 @@ function toClientPlayer(player: NonNullable<Awaited<ReturnType<typeof currentPla
           description: player.gallery.description,
           foundedAt: new Date(player.gallery.foundedAt).toISOString(),
           theme: player.gallery.theme,
+          plateText: player.gallery.plateText,
+          announcement: player.gallery.announcement,
+          benefits: {
+            tier: galleryTier(player.level),
+            inventorySlots: inventorySlots(player.level),
+            consignmentSlots: activeConsignmentLimit(player.level),
+            showcaseSlots: showcaseSlots(player.level),
+            maxCommissionRate: maxCommissionRate(player.level),
+          },
         }
       : undefined,
     garageContestAwards: (player.garageContestAwards ?? []).map((award) => ({
@@ -194,7 +204,8 @@ export const toggleShowcase = mutation({
       .unique();
     if (!owns || owns.ownerId !== player._id) throw new Error('Yalnızca sahip olduğunuz aracı vitrine koyabilirsiniz.');
     const selected = player.showcaseVehicleIds.includes(args.vehicleGameId);
-    if (!selected && player.showcaseVehicleIds.length >= 3) throw new Error('Vitrinde en fazla 3 araç olabilir.');
+    const limit = player.gallery ? showcaseSlots(player.level) : 3;
+    if (!selected && player.showcaseVehicleIds.length >= limit) throw new Error(`Vitrinde en fazla ${limit} araç olabilir.`);
     await ctx.db.patch(player._id, {
       showcaseVehicleIds: selected
         ? player.showcaseVehicleIds.filter((id) => id !== args.vehicleGameId)
@@ -270,11 +281,26 @@ export const createGallery = mutation({
 export const galleries = query({
   args: {},
   handler: async (ctx) => {
-    const players = await ctx.db.query('players').collect();
-    return players
-      .filter((p) => p.gallery)
-      .sort((a, b) => b.followerCount - a.followerCount || b.level - a.level)
-      .map((p) => ({
+    const players = (await ctx.db.query('players').take(100)).filter((player) => player.gallery);
+    const ranked = await Promise.all(players.map(async (player) => {
+      const [listings, deals] = await Promise.all([
+        ctx.db.query('listings').withIndex('by_seller', (q) => q.eq('sellerId', player._id)).collect(),
+        ctx.db.query('galleryDeals').withIndex('by_gallery', (q) => q.eq('galleryOwnerId', player._id)).collect(),
+      ]);
+      const active = listings.filter((listing) => listing.status === 'active');
+      const trustScore = galleryTrustScore({
+        rating: player.reputationRating,
+        successfulSales: player.successfulSaleCount,
+        totalSales: player.saleCount,
+        inspectionShareRate: active.length ? active.filter((listing) => listing.inspectionShared).length / active.length : 0,
+        acceptedDeals: deals.filter((deal) => deal.status === 'accepted').length,
+        cancelledDeals: deals.filter((deal) => deal.status === 'cancelled' || deal.status === 'rejected').length,
+      });
+      return { player, trustScore };
+    }));
+    return ranked
+      .sort((a, b) => b.trustScore - a.trustScore || b.player.followerCount - a.player.followerCount)
+      .map(({ player: p, trustScore }) => ({
         ownerId: p._id,
         name: p.gallery!.name,
         slug: p.gallery!.slug,
@@ -287,6 +313,9 @@ export const galleries = query({
         rating: p.reputationRating,
         followerCount: p.followerCount,
         showcaseCount: p.showcaseVehicleIds.length,
+        tier: galleryTier(p.level),
+        trustScore,
+        verified: trustScore >= 80 && p.successfulSaleCount >= 5,
       }));
   },
 });
@@ -341,6 +370,26 @@ export const publicProfile = query({
     const player = await ctx.db.get(args.playerId);
     if (!player) return null;
     const me = await currentPlayer(ctx);
+    let galleryStanding: { trustScore: number; verified: boolean } | undefined;
+    if (player.gallery) {
+      const [listings, deals] = await Promise.all([
+        ctx.db.query('listings').withIndex('by_seller', (q) => q.eq('sellerId', player._id)).collect(),
+        ctx.db.query('galleryDeals').withIndex('by_gallery', (q) => q.eq('galleryOwnerId', player._id)).collect(),
+      ]);
+      const activeListings = listings.filter((listing) => listing.status === 'active');
+      const inspectionShareRate = activeListings.length
+        ? activeListings.filter((listing) => listing.inspectionShared).length / activeListings.length
+        : 0;
+      const trustScore = galleryTrustScore({
+        rating: player.reputationRating,
+        successfulSales: player.successfulSaleCount,
+        totalSales: player.saleCount,
+        inspectionShareRate,
+        acceptedDeals: deals.filter((deal) => deal.status === 'accepted').length,
+        cancelledDeals: deals.filter((deal) => deal.status === 'cancelled' || deal.status === 'rejected').length,
+      });
+      galleryStanding = { trustScore, verified: trustScore >= 80 && player.successfulSaleCount >= 5 };
+    }
     return {
       id: player._id,
       displayName: player.displayName,
@@ -356,7 +405,22 @@ export const publicProfile = query({
       followerCount: player.followerCount,
       profileFrame: player.profileFrame,
       showcaseVehicleIds: player.showcaseVehicleIds,
-      gallery: player.gallery ? { name: player.gallery.name, slug: player.gallery.slug, description: player.gallery.description, theme: player.gallery.theme, plateText: player.gallery.plateText } : undefined,
+      gallery: player.gallery ? {
+        name: player.gallery.name,
+        slug: player.gallery.slug,
+        description: player.gallery.description,
+        theme: player.gallery.theme,
+        plateText: player.gallery.plateText,
+        announcement: player.gallery.announcement,
+        ...galleryStanding,
+        benefits: {
+          tier: galleryTier(player.level),
+          inventorySlots: inventorySlots(player.level),
+          consignmentSlots: activeConsignmentLimit(player.level),
+          showcaseSlots: showcaseSlots(player.level),
+          maxCommissionRate: maxCommissionRate(player.level),
+        },
+      } : undefined,
       isFollowing: me ? me.followingPlayerIds.includes(player._id) : false,
       isSelf: me ? me._id === player._id : false,
     };

@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Linking, Pressable, ScrollView, Share, StyleSheet, Text, View, Image, Dimensions, NativeSyntheticEvent, NativeScrollEvent } from 'react-native';
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 
 import { AppIcon, AppIconName } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
@@ -10,7 +10,7 @@ import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
 import { BodyConditionSelector } from '@/components/vehicle/BodyConditionSelector';
 import { colors, radius, spacing } from '@/constants/theme';
 import { formatMileage, formatPrice } from '@/data/mock';
-import { useAnyListing, useListingMutations, useMyAlerts, useMyFavorites, useMyReports, useSharedReport, useWatchlistMutations } from '@/hooks/api';
+import { useAnyListing, useListingMutations, useMyAlerts, useMyFavorites, useMyReports, useRecordListingViewMutation, useSharedReport, useWatchlistMutations } from '@/hooks/api';
 import { useListingById } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { VehicleRarity } from '@/types/vehicle';
@@ -31,9 +31,13 @@ export default function ListingDetailScreen() {
   const { toggleFavorite } = useWatchlistMutations();
   const sharedReport = useSharedReport(id);
   const { setInspectionShared: setShared } = useListingMutations();
+  const recordListingView = useRecordListingViewMutation();
   const declaration = listing?.sellerDeclaration;
   const category = listing ? categoryMeta(listing.category) : categoryMeta('automobile');
   const [activeTab, setActiveTab] = useState<'info' | 'description' | 'history'>('info');
+  useEffect(() => {
+    if (id && activeListing && activeListing.sellerId !== playerId) recordListingView({ listingGameId: id }).catch(() => {});
+  }, [activeListing, id, playerId, recordListingView]);
 
   if (!listing) {
     return (

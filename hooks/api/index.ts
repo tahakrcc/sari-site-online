@@ -11,6 +11,7 @@ export * from './useListings';
 export * from './useClassifieds';
 export * from './useRentals';
 export * from './useGalleryDeals';
+export * from './useGalleryDashboard';
 export * from './useBuyRequests';
 export * from './useGarageContest';
 export * from './useReports';

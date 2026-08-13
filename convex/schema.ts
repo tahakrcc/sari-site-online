@@ -74,6 +74,8 @@ export default defineSchema({
         foundedAt: v.number(),
         theme: v.string(),
         plateText: v.optional(v.string()),
+        announcement: v.optional(v.string()),
+        announcementUpdatedAt: v.optional(v.number()),
       }),
     ),
     garageContestAwards: v.optional(
@@ -364,7 +366,8 @@ export default defineSchema({
     completedAt: v.number(),
   })
     .index('by_buyer', ['buyerId'])
-    .index('by_seller', ['sellerId']),
+    .index('by_seller', ['sellerId'])
+    .index('by_gallery', ['galleryId']),
 
   // Mesajlaşma — alıcı/satıcı arasında hazır cümlelerle güvenli sohbet.
   messageThreads: defineTable({
@@ -453,6 +456,13 @@ export default defineSchema({
     .index('by_player', ['playerId'])
     .index('by_listing', ['listingGameId'])
     .index('by_player_listing', ['playerId', 'listingGameId']),
+
+  listingStats: defineTable({
+    listingGameId: v.string(),
+    viewCount: v.number(),
+    recentViewerIds: v.optional(v.array(v.id('players'))),
+    lastViewedAt: v.number(),
+  }).index('by_listing', ['listingGameId']),
 
   // Fiyat alarmları
   priceAlerts: defineTable({
