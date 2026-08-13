@@ -1,0 +1,63 @@
+import { useRouter } from 'expo-router';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useQuery } from 'convex/react';
+
+import { AppIcon } from '@/components/ui/AppIcon';
+import { MarketHeader } from '@/components/ui/MarketHeader';
+import { colors, spacing } from '@/constants/theme';
+import { formatPrice } from '@/data/mock';
+import { api } from '@/convex/_generated/api';
+
+export default function BuyRequestsScreen() {
+  const router = useRouter();
+  const requests = useQuery(api.buyRequests.browse) ?? [];
+
+  return (
+    <View style={styles.screen}>
+      <MarketHeader title="Galeri Alım Talepleri" compact onBack={() => router.back()} />
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={styles.intro}>Galeriler belirli araçları almak istiyor. Uygun aracın varsa teklif verip galeriye satabilirsin.</Text>
+        {requests.length === 0 ? (
+          <View style={styles.empty}><Text style={styles.emptyText}>Şu anda aktif alım talebi yok.</Text></View>
+        ) : requests.map((r: any) => (
+          <View key={r.id} style={styles.card}>
+            <View style={styles.top}>
+              <Pressable onPress={() => router.push(`/gallery/${r.galleryOwnerId}`)}><Text style={styles.gallery}>{r.galleryName}</Text></Pressable>
+              <Text style={styles.budget}>{formatPrice(r.maxPrice)}</Text>
+            </View>
+            <Text style={styles.criteria}>
+              {[r.brand, r.model].filter(Boolean).join(' ') || 'Marka/model farketmez'}
+              {r.minYear || r.maxYear ? ` · ${r.minYear ?? '…'}-${r.maxYear ?? '…'}` : ''}
+              {r.maxMileage ? ` · ≤${new Intl.NumberFormat('tr-TR').format(r.maxMileage)} km` : ''}
+            </Text>
+            {r.note ? <Text style={styles.note}>{r.note}</Text> : null}
+            <Pressable
+              accessibilityLabel="Bu talebe aracımla teklif ver"
+              onPress={() => router.push({ pathname: '/gallery/sell', params: { galleryId: r.galleryOwnerId, buyRequestId: r.id, maxPrice: String(r.maxPrice) } })}
+              style={styles.respond}
+            >
+              <AppIcon name="right" size={14} color={colors.surface} />
+              <Text style={styles.respondText}>Aracımla Teklif Ver</Text>
+            </Pressable>
+          </View>
+        ))}
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.background },
+  content: { padding: spacing.lg, paddingBottom: spacing.xxxl },
+  intro: { color: colors.muted, fontSize: 10, lineHeight: 15, marginBottom: spacing.lg },
+  empty: { padding: spacing.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  emptyText: { color: colors.muted, fontSize: 9 },
+  card: { padding: spacing.md, marginBottom: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  gallery: { color: colors.brandBlue, fontSize: 11, fontWeight: '900' },
+  budget: { color: colors.ink, fontSize: 13, fontWeight: '900' },
+  criteria: { color: colors.text, fontSize: 10, fontWeight: '600', marginTop: 6 },
+  note: { color: colors.muted, fontSize: 9, marginTop: 4, lineHeight: 13 },
+  respond: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 40, marginTop: spacing.md, backgroundColor: colors.brandBlue },
+  respondText: { color: colors.surface, fontSize: 10, fontWeight: '900' },
+});

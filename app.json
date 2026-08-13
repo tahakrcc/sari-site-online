@@ -1,18 +1,29 @@
 {
   "expo": {
-    "name": "sahibinden-oyun",
-    "slug": "sahibinden-oyun",
+    "name": "Sarı Site Online",
+    "slug": "sari-site-online",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "sahibindenoyun",
-    "userInterfaceStyle": "automatic",
+    "scheme": "sarisiteonline",
+    "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.sarisite.online",
+      "infoPlist": {
+        "NSCameraUsageDescription": "İlan verirken aracınızın fotoğrafını çekebilmeniz için kameraya erişim izni gereklidir.",
+        "NSPhotoLibraryUsageDescription": "İlan verirken galerinizden fotoğraf seçebilmeniz için fotoğraf kitaplığına erişim izni gereklidir."
+      }
     },
     "android": {
+      "package": "com.sarisite.online",
+      "permissions": [
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE"
+      ],
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#F4C430",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -31,9 +42,11 @@
         {
           "image": "./assets/images/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#ffffff"
+          "backgroundColor": "#F4C430"
         }
-      ]
+      ],
+      "expo-sharing",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true

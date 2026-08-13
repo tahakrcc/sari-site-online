@@ -1,0 +1,10 @@
+export type PlayerGallery = {
+  id: string;
+  ownerId: string;
+  name: string;
+  slug: string;
+  description: string;
+  foundedAt: string;
+  theme: 'official' | 'midnight' | 'heritage';
+  plateText?: string;
+};

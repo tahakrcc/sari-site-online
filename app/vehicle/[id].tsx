@@ -1,0 +1,222 @@
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { AppIcon } from '@/components/ui/AppIcon';
+import { MarketHeader } from '@/components/ui/MarketHeader';
+import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
+import { colors, radius, spacing } from '@/constants/theme';
+import { formatMileage, formatPrice } from '@/data/mock';
+import { useVehicleById } from '@/hooks/useMarketData';
+import { VehicleOwnershipRecord } from '@/types/vehicle';
+import { usePlayerStore } from '@/store/player';
+
+export default function VehicleProfileScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
+  const vehicle = useVehicleById(id);
+  const playerId = usePlayerStore((state) => state.player.id);
+
+  if (!vehicle) {
+    return (
+      <View style={styles.screen}>
+        <MarketHeader title="Araç Profili" compact onBack={() => router.back()} />
+        <View style={styles.notFound}><Text style={styles.notFoundTitle}>Araç kaydı bulunamadı.</Text><Text style={styles.notFoundText}>Araç kimliği geçersiz veya kayıt artık erişilebilir değil.</Text></View>
+      </View>
+    );
+  }
+
+  const transfers = vehicle.ownershipHistory.slice(1).map((record, index) => ({
+    id: `transfer-${record.id}`,
+    previousOwner: vehicle.ownershipHistory[index].owner,
+    newOwner: record.owner,
+    transferredAt: record.acquiredAt,
+    price: record.acquiredPrice,
+  }));
+  const firstPrice = vehicle.ownershipHistory[0]?.acquiredPrice ?? vehicle.lastSalePrice;
+  const valueChange = firstPrice > 0 ? Math.round(((vehicle.lastSalePrice - firstPrice) / firstPrice) * 100) : 0;
+
+  return (
+    <View style={styles.screen}>
+      <MarketHeader title="Araç Profili" compact onBack={() => router.back()} />
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <View style={{ height: 220, margin: spacing.md, overflow: 'hidden', borderRadius: radius.md, borderWidth: 1, borderColor: colors.border }}>
+          <VehicleCanvas color={vehicle.color} category={vehicle.category} autoRotate={true} />
+        </View>
+
+        <View style={styles.identityHeader}>
+          <View style={styles.verifiedIcon}><AppIcon name="verified" size={20} color={colors.brandBlue} /></View>
+          <View style={styles.identityCopy}>
+            <Text style={styles.vehicleName}>{vehicle.brand} {vehicle.model}{vehicle.specialName ? ` ${vehicle.specialName}` : ''} {vehicle.trim}</Text>
+            <Text style={styles.vehicleId}>{vehicle.id}</Text>
+          </View>
+          <View style={styles.rarityBadge}><Text style={styles.rarityText}>{rarityLabel(vehicle.rarity)}</Text></View>
+        </View>
+        {vehicle.currentOwner.id === playerId && <Pressable accessibilityLabel="Bu araçla paylaşım görseli oluştur" onPress={() => router.push({ pathname: '/share-studio', params: { vehicleId: vehicle.id } })} style={styles.shareStudioLink}><AppIcon name="share" size={18} color={colors.brandBlue} /><View style={styles.shareStudioCopy}><Text style={styles.shareStudioTitle}>Bu araçla paylaşım görseli oluştur</Text><Text style={styles.shareStudioText}>Hazır sahne, poz ve özel plaka seç</Text></View><AppIcon name="right" size={14} color={colors.subtle} /></Pressable>}
+
+        <Section title="Araç kimliği">
+          <InfoRow label="Marka / Model" value={`${vehicle.brand} ${vehicle.model}`} />
+          <InfoRow label="Paket" value={vehicle.trim} />
+          <InfoRow label="Model yılı" value={`${vehicle.year}`} />
+          <InfoRow label="Kilometre" value={formatMileage(vehicle.mileage)} />
+          <InfoRow label="Renk" value={vehicle.colorName} />
+          <InfoRow label="Yakıt" value={vehicle.fuel} />
+          <InfoRow label="Vites" value={vehicle.transmission} />
+          <InfoRow label="Oluşturulma" value={formatDate(vehicle.createdAt)} />
+        </Section>
+
+        {vehicle.rarity !== 'standard' && <Section title="Koleksiyon kimliği"><InfoRow label="Özel ad" value={vehicle.specialName ?? 'Belirtilmedi'} /><InfoRow label="Nadirlik seviyesi" value={rarityLabel(vehicle.rarity)} accent />{vehicle.serialNumber && <InfoRow label="Seri numarası" value={vehicle.serialNumber} accent />}{vehicle.editionSize && <InfoRow label="Üretim adedi" value={`${vehicle.editionSize} adet`} />}<View style={styles.collectionProtection}><AppIcon name="shield" size={17} color={colors.primaryDark} /><Text style={styles.collectionProtectionText}>{vehicle.rarity === 'unique' ? 'Tekil koleksiyon kimliği sistem tarafından korunur; bu araç yeniden üretilemez.' : 'Seri numarası bu aracın koleksiyon geçmişi boyunca değişmez.'}</Text></View></Section>}
+
+        <Section title="Değer bilgileri">
+          <InfoRow label="Tahmini piyasa değeri" value={formatPrice(vehicle.marketValue)} accent />
+          <InfoRow label="Son satış fiyatı" value={formatPrice(vehicle.lastSalePrice)} />
+        </Section>
+
+        <Section title="Mevcut sahip">
+          <View style={styles.ownerRow}>
+            <View style={styles.ownerAvatar}><Text style={styles.ownerInitials}>{initials(vehicle.currentOwner.displayName)}</Text></View>
+            <View style={styles.ownerCopy}><Text style={styles.ownerName}>{vehicle.currentOwner.displayName}</Text><Text style={styles.ownerMeta}>{vehicle.currentOwner.type === 'system' ? 'Sistem hesabı' : 'Doğrulanmış oyuncu'}</Text></View>
+          </View>
+        </Section>
+
+        <View style={styles.lockedCondition}>
+          <View style={styles.lockIcon}><AppIcon name="lock" size={21} color={colors.brandBlue} /></View>
+          <View style={styles.lockCopy}>
+            <Text style={styles.lockTitle}>Gerçek kondisyon bilgisi gizli</Text>
+            <Text style={styles.lockText}>Motor, şanzıman, boya, değişen, hasar kaydı ve airbag durumu yalnızca ekspertiz sonrasında gösterilir.</Text>
+          </View>
+        </View>
+
+        <View style={styles.sectionHeading}>
+          <Text style={styles.sectionHeadingText}>Sahiplik geçmişi</Text>
+          <Text style={styles.sectionHeadingCount}>{vehicle.ownershipHistory.length} kayıt</Text>
+        </View>
+        <View style={styles.timeline}>
+          {vehicle.ownershipHistory.map((record, index) => (
+            <OwnershipItem key={record.id} record={record} current={index === vehicle.ownershipHistory.length - 1} first={index === 0} />
+          ))}
+        </View>
+
+        <View style={styles.historySummary}>
+          <HistoryStat label="İlk kayıt değeri" value={formatPrice(firstPrice)} />
+          <HistoryStat label="Son devir değeri" value={formatPrice(vehicle.lastSalePrice)} />
+          <HistoryStat label="Değer değişimi" value={`${valueChange >= 0 ? '+' : ''}%${valueChange}`} positive={valueChange >= 0} />
+        </View>
+
+        <View style={styles.sectionHeading}>
+          <Text style={styles.sectionHeadingText}>Devir işlemleri</Text>
+          <Text style={styles.sectionHeadingCount}>{transfers.length} satış</Text>
+        </View>
+        <View style={styles.transfers}>
+          {transfers.map((transfer, index) => <View key={transfer.id} style={[styles.transferCard, index > 0 && styles.transferBorder]}><View style={styles.transferNumber}><Text style={styles.transferNumberText}>{String(index + 1).padStart(2, '0')}</Text></View><View style={styles.transferCopy}><View style={styles.transferOwners}><Text style={styles.transferOwner}>{transfer.previousOwner.displayName}</Text><AppIcon name="right" size={13} color={colors.subtle} /><Text style={[styles.transferOwner, styles.transferNewOwner]}>{transfer.newOwner.displayName}</Text></View><Text style={styles.transferDate}>{formatFullDate(transfer.transferredAt)}</Text><Text style={styles.transferId}>DOĞRULANMIŞ SAHİPLİK DEVRİ</Text></View><Text style={styles.transferPrice}>{formatPrice(transfer.price)}</Text></View>)}
+          {transfers.length === 0 && <View style={styles.noTransfer}><Text style={styles.noTransferText}>Araç henüz ilk sahibinden başka bir oyuncuya devredilmedi.</Text></View>}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+function HistoryStat({ label, value, positive = false }: { label: string; value: string; positive?: boolean }) {
+  return <View style={styles.historyStat}><Text style={styles.historyStatValue}>{value}</Text><Text style={styles.historyStatLabel}>{label}</Text>{positive && <View style={styles.positiveLine} />}</View>;
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return <View style={styles.section}><Text style={styles.sectionTitle}>{title}</Text>{children}</View>;
+}
+
+function InfoRow({ label, value, accent = false }: { label: string; value: string; accent?: boolean }) {
+  return <View style={styles.infoRow}><Text style={styles.infoLabel}>{label}</Text><Text style={[styles.infoValue, accent && styles.infoAccent]}>{value}</Text></View>;
+}
+
+function OwnershipItem({ record, current, first }: { record: VehicleOwnershipRecord; current: boolean; first: boolean }) {
+  return (
+    <View style={styles.historyItem}>
+      <View style={styles.timelineRail}>
+        <View style={[styles.timelineDot, current && styles.timelineDotCurrent]} />
+        {!current && <View style={styles.timelineLine} />}
+      </View>
+      <View style={styles.historyCard}>
+        <View style={styles.historyTop}><Text style={styles.historyOwner}>{record.owner.displayName}</Text><Text style={[styles.historyStatus, current && styles.currentStatus]}>{current ? 'ŞU AN' : first ? 'İLK SAHİP' : 'ÖNCEKİ SAHİP'}</Text></View>
+        <Text style={styles.historyDate}>{formatDate(record.acquiredAt)} tarihinde devraldı</Text>
+        <Text style={styles.historyPrice}>{formatPrice(record.acquiredPrice)}</Text>
+      </View>
+    </View>
+  );
+}
+
+const rarityLabel = (rarity: 'standard' | 'special' | 'rare' | 'unique') => ({ standard: 'STANDART', special: 'ÖZEL', rare: 'NADİR', unique: 'TEKİL' })[rarity];
+const formatDate = (value: string) => new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(value));
+const formatFullDate = (value: string) => new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
+const initials = (value: string) => value.split(' ').slice(0, 2).map((part) => part[0]).join('').toLocaleUpperCase('tr-TR');
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.background },
+  content: { paddingBottom: spacing.xxxl },
+  identityHeader: { flexDirection: 'row', alignItems: 'center', padding: spacing.lg, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  verifiedIcon: { width: 36, height: 36, borderWidth: 1, borderColor: '#D5E2E9', backgroundColor: '#F5F9FB', alignItems: 'center', justifyContent: 'center' },
+  identityCopy: { flex: 1, marginLeft: spacing.md },
+  shareStudioLink: { minHeight: 58, flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.lg, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: '#F4F8FA' },
+  shareStudioCopy: { flex: 1, marginLeft: spacing.md },
+  shareStudioTitle: { color: colors.brandBlue, fontSize: 10, fontWeight: '800' },
+  shareStudioText: { color: colors.muted, fontSize: 8, marginTop: 3 },
+  vehicleName: { color: colors.ink, fontSize: 16, fontWeight: '700' },
+  vehicleId: { color: colors.brandBlue, fontSize: 10, fontWeight: '700', letterSpacing: 0.6, marginTop: 4 },
+  rarityBadge: { borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F2F7F9', paddingHorizontal: 7, paddingVertical: 5 },
+  rarityText: { color: colors.brandBlue, fontSize: 8, fontWeight: '700', letterSpacing: 0.5 },
+  section: { marginTop: spacing.sm, paddingHorizontal: spacing.lg, paddingTop: spacing.lg, backgroundColor: colors.surface },
+  sectionTitle: { color: colors.ink, fontSize: 13, fontWeight: '700', marginBottom: spacing.sm },
+  collectionProtection: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderTopWidth: 1, borderTopColor: '#E2CB6E', backgroundColor: '#FFF9E2' },
+  collectionProtectionText: { flex: 1, color: '#67591B', fontSize: 8, lineHeight: 13 },
+  infoRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: '#ECECEC' },
+  infoLabel: { color: colors.muted, fontSize: 10 },
+  infoValue: { maxWidth: '58%', color: colors.text, fontSize: 10, fontWeight: '600', textAlign: 'right' },
+  infoAccent: { color: colors.brandBlue, fontSize: 12, fontWeight: '700' },
+  ownerRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#ECECEC' },
+  ownerAvatar: { width: 38, height: 38, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F2F7F9', alignItems: 'center', justifyContent: 'center' },
+  ownerInitials: { color: colors.brandBlue, fontSize: 10, fontWeight: '700' },
+  ownerCopy: { marginLeft: spacing.md },
+  ownerName: { color: colors.text, fontSize: 11, fontWeight: '700' },
+  ownerMeta: { color: colors.muted, fontSize: 9, marginTop: 3 },
+  lockedCondition: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm, padding: spacing.lg, borderTopWidth: 1, borderBottomWidth: 1, borderColor: '#D6E3E9', backgroundColor: '#F4F8FA' },
+  lockIcon: { width: 40, height: 40, borderWidth: 1, borderColor: '#CADCE5', alignItems: 'center', justifyContent: 'center' },
+  lockCopy: { flex: 1, marginLeft: spacing.md },
+  lockTitle: { color: colors.brandBlue, fontSize: 11, fontWeight: '700' },
+  lockText: { color: colors.muted, fontSize: 9, lineHeight: 14, marginTop: 4 },
+  sectionHeading: { flexDirection: 'row', justifyContent: 'space-between', marginTop: spacing.xxl, marginBottom: spacing.sm, paddingHorizontal: spacing.lg },
+  sectionHeadingText: { color: colors.ink, fontSize: 14, fontWeight: '700' },
+  sectionHeadingCount: { color: colors.brandBlue, fontSize: 9, fontWeight: '600' },
+  timeline: { marginHorizontal: spacing.lg, padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  historySummary: { flexDirection: 'row', marginHorizontal: spacing.lg, marginTop: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  historyStat: { flex: 1, minHeight: 66, alignItems: 'center', justifyContent: 'center', borderRightWidth: 1, borderRightColor: colors.border },
+  historyStatValue: { color: colors.ink, fontSize: 10, fontWeight: '800' },
+  historyStatLabel: { color: colors.muted, fontSize: 7, marginTop: 4 },
+  positiveLine: { width: 20, height: 2, marginTop: 5, backgroundColor: colors.success },
+  historyItem: { flexDirection: 'row', minHeight: 82 },
+  timelineRail: { width: 24, alignItems: 'center' },
+  timelineDot: { width: 10, height: 10, marginTop: 5, borderRadius: 5, borderWidth: 2, borderColor: colors.subtle, backgroundColor: colors.surface },
+  timelineDotCurrent: { borderColor: colors.brandBlue, backgroundColor: colors.brandBlue },
+  timelineLine: { width: 1, flex: 1, backgroundColor: colors.border },
+  historyCard: { flex: 1, paddingBottom: spacing.lg, marginLeft: spacing.sm },
+  historyTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  historyOwner: { color: colors.text, fontSize: 11, fontWeight: '700' },
+  historyStatus: { color: colors.muted, fontSize: 7, fontWeight: '700', letterSpacing: 0.5 },
+  currentStatus: { color: colors.brandBlue },
+  historyDate: { color: colors.muted, fontSize: 9, marginTop: 5 },
+  historyPrice: { color: colors.ink, fontSize: 10, fontWeight: '700', marginTop: 5 },
+  transfers: { marginHorizontal: spacing.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  transferCard: { minHeight: 78, flexDirection: 'row', alignItems: 'center', padding: spacing.md },
+  transferBorder: { borderTopWidth: 1, borderTopColor: colors.border },
+  transferNumber: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F4F8FA' },
+  transferNumberText: { color: colors.brandBlue, fontSize: 8, fontWeight: '900' },
+  transferCopy: { flex: 1, marginLeft: spacing.md },
+  transferOwners: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  transferOwner: { color: colors.muted, fontSize: 8, fontWeight: '700' },
+  transferNewOwner: { color: colors.ink },
+  transferDate: { color: colors.muted, fontSize: 7, marginTop: 5 },
+  transferId: { color: colors.success, fontSize: 6, fontWeight: '800', letterSpacing: 0.4, marginTop: 4 },
+  transferPrice: { color: colors.brandBlue, fontSize: 10, fontWeight: '900', marginLeft: spacing.sm },
+  noTransfer: { minHeight: 62, alignItems: 'center', justifyContent: 'center', padding: spacing.md },
+  noTransferText: { color: colors.muted, fontSize: 8, textAlign: 'center' },
+  notFound: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
+  notFoundTitle: { color: colors.ink, fontSize: 16, fontWeight: '700' },
+  notFoundText: { color: colors.muted, fontSize: 10, textAlign: 'center', marginTop: spacing.sm },
+});

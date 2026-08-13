@@ -1,40 +1,22 @@
 import { Link, Stack } from 'expo-router';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
-import { Text, View } from '@/components/Themed';
+import { colors, radius, spacing } from '@/constants/theme';
 
 export default function NotFoundScreen() {
   return (
-    <>
-      <Stack.Screen options={{ title: 'Oops!' }} />
-      <View style={styles.container}>
-        <Text style={styles.title}>This screen doesn't exist.</Text>
-
-        <Link href="/" style={styles.link}>
-          <Text style={styles.linkText}>Go to home screen!</Text>
-        </Link>
-      </View>
-    </>
+    <View style={styles.screen}>
+      <Stack.Screen options={{ title: 'Sayfa bulunamadı' }} />
+      <Text style={styles.code}>404</Text>
+      <Text style={styles.title}>Bu ilan artık burada değil.</Text>
+      <Link href="/" style={styles.link}>Ana sayfaya dön</Link>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: 'bold',
-  },
-  link: {
-    marginTop: 15,
-    paddingVertical: 15,
-  },
-  linkText: {
-    fontSize: 14,
-    color: '#2e78b7',
-  },
+  screen: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, backgroundColor: colors.background },
+  code: { color: colors.primaryDark, fontSize: 52, fontWeight: '900' },
+  title: { color: colors.ink, fontSize: 18, fontWeight: '800', marginTop: spacing.sm },
+  link: { color: colors.ink, fontSize: 12, fontWeight: '900', overflow: 'hidden', backgroundColor: colors.primary, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderRadius: radius.md, marginTop: spacing.xl },
 });
