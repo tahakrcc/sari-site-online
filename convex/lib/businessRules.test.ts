@@ -9,7 +9,7 @@ import { hasInspectionAccess } from './inspectionAccess';
 import { levelFromXp, unlockedFramesForLevel, xpRequiredForLevel } from './leveling';
 import { assertAmount } from './validate';
 import { xpPatch } from './xp';
-import { settleSale } from './trade';
+import { settleDirectSale, settleSale } from './trade';
 
 describe('vehicle availability', () => {
   it('blocks a vehicle with an active sale listing', async () => {
@@ -162,6 +162,35 @@ describe('consignment settlement', () => {
       expect((await ctx.db.get(galleryId))?.balance).toBe(2_600_000);
       expect((await ctx.db.get(vehicleId))?.ownerId).toBe(buyerId);
       expect((await ctx.db.get(listingId))?.status).toBe('closed');
+    });
+  });
+});
+
+describe('direct settlement safeguards', () => {
+  it('refuses to transfer a player vehicle without the matching seller', async () => {
+    const t = convexTest(schema, modules);
+
+    await t.run(async (ctx) => {
+      const ownerUserId = await ctx.db.insert('users', { email: 'direct-owner@example.com' });
+      const buyerUserId = await ctx.db.insert('users', { email: 'direct-buyer@example.com' });
+      const ownerId = await ctx.db.insert('players', playerDocument(ownerUserId, 'Owner'));
+      const buyerId = await ctx.db.insert('players', playerDocument(buyerUserId, 'Buyer'));
+      const now = Date.now();
+      const vehicleId = await ctx.db.insert('vehicles', {
+        gameId: 'vehicle-direct', brand: 'Nord', model: 'XR', trim: 'GT', year: 2025,
+        mileage: 1_000, color: 'blue', colorName: 'Mavi', fuel: 'Hibrit', transmission: 'Otomatik',
+        marketValue: 900_000, lastSalePrice: 700_000, rarity: 'standard', ownerType: 'player',
+        ownerId, ownerName: 'Owner',
+        ownershipHistory: [{ id: 'own-direct', ownerType: 'player', ownerId, ownerName: 'Owner', acquiredAt: now, acquiredPrice: 700_000 }],
+        createdAt: now,
+      });
+      const buyer = (await ctx.db.get(buyerId))!;
+      const vehicle = (await ctx.db.get(vehicleId))!;
+
+      await expect(settleDirectSale(ctx, { buyer, seller: null, vehicle, price: 900_000, source: 'direct' }))
+        .rejects.toThrow('Araç sahipliği');
+      expect((await ctx.db.get(vehicleId))?.ownerId).toBe(ownerId);
+      expect((await ctx.db.get(buyerId))?.balance).toBe(2_500_000);
     });
   });
 });

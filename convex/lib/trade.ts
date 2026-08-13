@@ -82,6 +82,12 @@ export async function settleSale(
   if (isConsignment && (!listing.listedByGalleryId || listing.commissionRate === undefined)) {
     throw new Error('Konsinye ilan bilgileri eksik.');
   }
+  const standardSeller = !isConsignment && vehicle.ownerType === 'player'
+    ? await ctx.db.get(vehicle.ownerId as Id<'players'>)
+    : null;
+  if (!isConsignment && vehicle.ownerType === 'player' && !standardSeller) {
+    throw new Error('Satıcı hesabı bulunamadı; satış güvenle tamamlanamıyor.');
+  }
 
   // --- Alıcı: bakiye düş, istatistik + XP ---
   const buyerXp = applyXp(buyer, [{ reason: 'purchase', label: 'Başarılı araç satın alma', amount: xpRewards.purchase }]);
@@ -151,10 +157,7 @@ export async function settleSale(
   }
 
   // --- Standart satış: satıcı gerçek oyuncuysa öde ---
-  if (vehicle.ownerType === 'player') {
-    const seller = await ctx.db.get(vehicle.ownerId as Id<'players'>);
-    if (seller) await paySeller(ctx, seller, price, vehicle.lastSalePrice, price, vehicle.gameId);
-  }
+  if (standardSeller) await paySeller(ctx, standardSeller, price, vehicle.lastSalePrice, price, vehicle.gameId);
 
   await transferVehicle(ctx, vehicle, buyer, price, now);
   await ctx.db.patch(listing._id, { status: 'closed' });
@@ -202,6 +205,12 @@ export async function settleDirectSale(
 ) {
   const { buyer, seller, vehicle, price } = params;
   const now = Date.now();
+  assertAmount(price, 'Satış tutarı');
+  if (availableBalance(buyer) < price) throw new Error('Alıcının kullanılabilir bakiyesi bu satış için yetersiz.');
+  if (vehicle.ownerType === 'player' && (!seller || seller._id !== vehicle.ownerId)) {
+    throw new Error('Araç sahipliği satıcı hesabıyla eşleşmiyor.');
+  }
+  if (seller?._id === buyer._id) throw new Error('Kendi aracınızı satın alamazsınız.');
 
   const buyerXp = applyXp(buyer, [{ reason: 'purchase', label: 'Araç alımı', amount: xpRewards.purchase }]);
   await ctx.db.patch(buyer._id, {

@@ -27,8 +27,11 @@ export const myGivenTransactionIds = query({
   handler: async (ctx) => {
     const player = await currentPlayer(ctx);
     if (!player) return [];
-    const all = await ctx.db.query('reviews').collect();
-    return all.filter((r) => r.reviewerId === player._id).map((r) => r.transactionId as string);
+    const given = await ctx.db
+      .query('reviews')
+      .withIndex('by_reviewer', (q) => q.eq('reviewerId', player._id))
+      .take(250);
+    return given.map((r) => r.transactionId as string);
   },
 });
 

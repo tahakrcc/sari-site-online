@@ -526,7 +526,8 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index('by_transaction', ['transactionId'])
-    .index('by_reviewee', ['revieweeId']),
+    .index('by_reviewee', ['revieweeId'])
+    .index('by_reviewer', ['reviewerId']),
 
   // Haftalık garaj yarışması katılımları ve oyları.
   contestEntries: defineTable({

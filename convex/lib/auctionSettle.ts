@@ -2,6 +2,7 @@ import { MutationCtx } from '../_generated/server';
 import { Doc, Id } from '../_generated/dataModel';
 import { applyXp } from './xp';
 import { xpRewards } from './leveling';
+import { checkAchievements } from './achievements';
 
 const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
 
@@ -27,6 +28,9 @@ export async function settleAuctionDoc(ctx: MutationCtx, auction: Doc<'auctions'
     .withIndex('by_gameId', (q) => q.eq('gameId', auction.vehicleGameId))
     .unique();
   const winner = await ctx.db.get(winningBid.bidderId);
+  const seller = auction.sellerType === 'player'
+    ? await ctx.db.get(auction.sellerId as Id<'players'>)
+    : null;
   const price = winningBid.amount;
 
   // Kazananın bu açık artırma için bloke ettiği (escrow) tutarı serbest bırakmak için yardımcı.
@@ -37,7 +41,7 @@ export async function settleAuctionDoc(ctx: MutationCtx, auction: Doc<'auctions'
 
   // Araç/satıcı durumu değiştiyse veya bakiye yetmezse: kazanansız kapat,
   // fakat kazananın açık artırma blokesini mutlaka çöz.
-  if (!vehicle || !sellerStillOwnsVehicle || !winner || winner.balance < price) {
+  if (!vehicle || !sellerStillOwnsVehicle || !winner || winner.balance < price || (auction.sellerType === 'player' && !seller)) {
     if (winner) await ctx.db.patch(winner._id, { reservedBalance: releaseHold(winner.reservedBalance ?? 0) });
     await ctx.db.patch(auction._id, { status: 'ended', settledAt: nowMs });
     return { ...auction, status: 'ended' as const, settledAt: nowMs };
@@ -55,10 +59,10 @@ export async function settleAuctionDoc(ctx: MutationCtx, auction: Doc<'auctions'
     totalTradeVolume: winner.totalTradeVolume + price,
     ...winnerXp,
   });
+  await checkAchievements(ctx, winner._id);
 
   // Satıcı: gerçek oyuncuysa bakiye + satış istatistiği + XP
   if (auction.sellerType === 'player') {
-    const seller = await ctx.db.get(auction.sellerId as Id<'players'>);
     if (seller) {
       const profit = price - vehicle.lastSalePrice;
       const nextSaleCount = seller.saleCount + 1;
@@ -75,6 +79,7 @@ export async function settleAuctionDoc(ctx: MutationCtx, auction: Doc<'auctions'
         showcaseVehicleIds: seller.showcaseVehicleIds.filter((id) => id !== vehicle.gameId),
         ...sellerXp,
       });
+      await checkAchievements(ctx, seller._id);
     }
   }
 
