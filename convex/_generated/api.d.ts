@@ -42,6 +42,7 @@ import type * as messaging from "../messaging.js";
 import type * as notifications from "../notifications.js";
 import type * as offers from "../offers.js";
 import type * as players from "../players.js";
+import type * as promotions from "../promotions.js";
 import type * as purchases from "../purchases.js";
 import type * as rentals from "../rentals.js";
 import type * as reports from "../reports.js";
@@ -92,6 +93,7 @@ declare const fullApi: ApiFromModules<{
   notifications: typeof notifications;
   offers: typeof offers;
   players: typeof players;
+  promotions: typeof promotions;
   purchases: typeof purchases;
   rentals: typeof rentals;
   reports: typeof reports;

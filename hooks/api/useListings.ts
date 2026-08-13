@@ -6,6 +6,10 @@ export function useMyListings() {
   return useQuery(api.listings.mine) ?? [];
 }
 
+export function usePromotionStatus() {
+  return useQuery(api.promotions.mineToday);
+}
+
 export function useAnyListing(gameId?: string) {
   return useQuery(api.listings.getAny, gameId ? { gameId } : 'skip');
 }
