@@ -49,6 +49,7 @@ function toClientPlayer(player: NonNullable<Awaited<ReturnType<typeof currentPla
           foundedAt: new Date(player.gallery.foundedAt).toISOString(),
           theme: player.gallery.theme,
           plateText: player.gallery.plateText,
+          logoText: player.gallery.logoText ?? 'SS',
           announcement: player.gallery.announcement,
           benefits: {
             tier: galleryTier(player.level),
@@ -254,7 +255,7 @@ export const selectFrame = mutation({
 });
 
 export const createGallery = mutation({
-  args: { name: v.string(), description: v.string(), theme: v.string(), plateText: v.optional(v.string()) },
+  args: { name: v.string(), description: v.string(), theme: v.string(), plateText: v.optional(v.string()), logoText: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     if (player.level < 8) throw new Error('Galeri kurmak için Seviye 8 olmalısınız.');
@@ -272,6 +273,7 @@ export const createGallery = mutation({
         foundedAt: Date.now(),
         theme: args.theme,
         plateText: args.plateText?.trim() || name.substring(0, 8).toUpperCase(),
+        logoText: args.logoText?.trim().slice(0, 2).toLocaleUpperCase('tr-TR') || 'SS',
       },
     });
   },
@@ -314,6 +316,7 @@ export const galleries = query({
         followerCount: p.followerCount,
         showcaseCount: p.showcaseVehicleIds.length,
         tier: galleryTier(p.level),
+        logoText: p.gallery!.logoText ?? 'SS',
         trustScore,
         verified: trustScore >= 80 && p.successfulSaleCount >= 5,
       }));
@@ -321,14 +324,14 @@ export const galleries = query({
 });
 
 export const updateGallery = mutation({
-  args: { name: v.string(), description: v.string(), theme: v.string(), plateText: v.optional(v.string()) },
+  args: { name: v.string(), description: v.string(), theme: v.string(), plateText: v.optional(v.string()), logoText: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     if (!player.gallery) throw new Error('Önce galeri kurmalısınız.');
     const name = args.name.trim();
     if (name.length < 3 || name.length > 30) throw new Error('Galeri adı 3–30 karakter olmalıdır.');
     await ctx.db.patch(player._id, {
-      gallery: { ...player.gallery, name, slug: slugify(name), description: args.description.trim().slice(0, 120), theme: args.theme, plateText: args.plateText?.trim() || player.gallery.plateText },
+      gallery: { ...player.gallery, name, slug: slugify(name), description: args.description.trim().slice(0, 120), theme: args.theme, plateText: args.plateText?.trim() || player.gallery.plateText, logoText: args.logoText?.trim().slice(0, 2).toLocaleUpperCase('tr-TR') || player.gallery.logoText || 'SS' },
     });
   },
 });
@@ -411,6 +414,7 @@ export const publicProfile = query({
         description: player.gallery.description,
         theme: player.gallery.theme,
         plateText: player.gallery.plateText,
+        logoText: player.gallery.logoText ?? 'SS',
         announcement: player.gallery.announcement,
         ...galleryStanding,
         benefits: {

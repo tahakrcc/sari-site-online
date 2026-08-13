@@ -75,7 +75,7 @@ export default function GalleryProfileScreen() {
   {/* Profil Bilgileri (Hero'dan taşındı) */}
   <View style={styles.profileInfo}>
     <View style={styles.profileHeader}>
-      <View style={styles.logo}><Text style={styles.logoText}>SS</Text></View>
+      <View style={styles.logo}><Text style={styles.logoText}>{gallery.logoText ?? 'SS'}</Text></View>
       <View style={styles.profileTexts}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Text style={styles.galleryNameBlack}>{gallery.name}</Text>

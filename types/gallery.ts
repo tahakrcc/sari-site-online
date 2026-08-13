@@ -7,6 +7,7 @@ export type PlayerGallery = {
   foundedAt: string;
   theme: 'official' | 'midnight' | 'heritage';
   plateText?: string;
+  logoText?: string;
   announcement?: string;
   trustScore?: number;
   verified?: boolean;

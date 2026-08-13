@@ -42,7 +42,7 @@ export default function GalleriesScreen() {
           const t = themeStyle[g.theme] ?? themeStyle.official;
           return (
             <Pressable accessibilityLabel={`${g.name} galerisini aç`} onPress={() => router.push(`/gallery/${g.ownerId}`)} style={styles.card}>
-              <View style={[styles.logo, { backgroundColor: t.bg }]}><Text style={[styles.logoText, { color: t.fg }]}>SS</Text></View>
+              <View style={[styles.logo, { backgroundColor: t.bg }]}><Text style={[styles.logoText, { color: t.fg }]}>{g.logoText ?? 'SS'}</Text></View>
               <View style={styles.copy}>
                 <View style={styles.nameRow}><Text style={styles.name}>{g.name}</Text>{g.verified ? <AppIcon name="verified" size={13} color={colors.success} /> : null}</View>
                 <Text style={styles.owner}>{g.ownerName} · @{g.username} · {g.city}</Text>

@@ -74,6 +74,7 @@ export default defineSchema({
         foundedAt: v.number(),
         theme: v.string(),
         plateText: v.optional(v.string()),
+        logoText: v.optional(v.string()),
         announcement: v.optional(v.string()),
         announcementUpdatedAt: v.optional(v.number()),
       }),
