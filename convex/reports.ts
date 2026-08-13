@@ -1,6 +1,7 @@
 import { v } from 'convex/values';
 import { mutation, query } from './_generated/server';
 import { currentPlayer, requirePlayer } from './lib/players';
+import { checkRateLimit } from './lib/rateLimit';
 
 export const REPORT_REASONS = [
   'Yanıltıcı bilgi / sahte ilan',
@@ -21,10 +22,21 @@ export const submit = mutation({
   },
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
+    await checkRateLimit(ctx, player._id, 'submitReport', 10, 60_000);
     if (!REPORT_REASONS.includes(args.reason)) throw new Error('Geçersiz şikâyet nedeni.');
-    const existing = (
-      await ctx.db.query('reports').withIndex('by_listing', (q) => q.eq('listingGameId', args.listingGameId)).collect()
-    ).some((r) => r.reporterId === player._id);
+    const vehicleListing = args.listingKind === 'vehicle'
+      ? await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId)).unique()
+      : null;
+    const classifiedListing = args.listingKind === 'classified'
+      ? await ctx.db.query('classifiedListings').withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId)).unique()
+      : null;
+    const listing = vehicleListing ?? classifiedListing;
+    if (!listing || listing.status !== 'active') throw new Error('Şikâyet edilecek aktif ilan bulunamadı.');
+    if (listing.sellerId === player._id) throw new Error('Kendi ilanınızı şikâyet edemezsiniz.');
+    const existing = await ctx.db
+      .query('reports')
+      .withIndex('by_listing_reporter', (q) => q.eq('listingGameId', args.listingGameId).eq('reporterId', player._id))
+      .unique();
     if (existing) throw new Error('Bu ilanı zaten şikâyet ettiniz.');
     await ctx.db.insert('reports', {
       listingGameId: args.listingGameId,
@@ -46,9 +58,9 @@ export const didReport = query({
     if (!player) return false;
     const items = await ctx.db
       .query('reports')
-      .withIndex('by_listing', (q) => q.eq('listingGameId', args.listingGameId))
-      .collect();
-    return items.some((r) => r.reporterId === player._id);
+      .withIndex('by_listing_reporter', (q) => q.eq('listingGameId', args.listingGameId).eq('reporterId', player._id))
+      .unique();
+    return Boolean(items);
   },
 });
 
@@ -58,7 +70,11 @@ export const openReports = query({
   handler: async (ctx) => {
     const player = await currentPlayer(ctx);
     if (!player || player.role !== 'admin') return [];
-    const items = (await ctx.db.query('reports').collect()).filter((r) => r.status === 'open');
+    const items = await ctx.db
+      .query('reports')
+      .withIndex('by_status', (q) => q.eq('status', 'open'))
+      .order('desc')
+      .take(200);
     const enriched = await Promise.all(
       items
         .sort((a, b) => b.createdAt - a.createdAt)

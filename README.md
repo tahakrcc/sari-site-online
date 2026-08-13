@@ -23,6 +23,8 @@ Oyuncu bakiyesi, araç sahipliği, ilanlar, teklifler ve işlemler Convex üzeri
 
 Aktif pazar bölümleri vasıta satışı ve araç kiralamadır. Emlak ve ikinci el eşya özellikleri arşivlenmiş olup aktif uygulama akışında kullanılmaz.
 
+Admin yetkisi yeni profillerde otomatik verilmez. Yetkili e-posta adresleri Convex ortamında virgülle ayrılmış `ADMIN_EMAILS` değişkeniyle tanımlanmalıdır. Mevcut oyuncu rolleri bu değişkenden geriye dönük etkilenmez.
+
 ## Mağaza derlemeleri
 
 Yerel native yapılandırma ve üretim bundle kontrolü:

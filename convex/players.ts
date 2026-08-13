@@ -116,6 +116,7 @@ export const ensureProfile = mutation({
       .withIndex('by_user', (q) => q.eq('userId', userId))
       .unique();
     if (existing) return existing._id;
+    const authUser = await ctx.db.get(userId);
 
     const displayName = args.displayName.trim().slice(0, 30) || 'Yeni Oyuncu';
     let username = slugifyUsername(displayName);
@@ -132,10 +133,16 @@ export const ensureProfile = mutation({
     if (suffix) username = `${username}${suffix}`;
 
     const level = levelFromXp(0);
-    const playerCount = (await ctx.db.query('players').take(1)).length;
+    const adminEmails = new Set(
+      (process.env.ADMIN_EMAILS ?? '')
+        .split(',')
+        .map((email) => email.trim().toLocaleLowerCase('tr-TR'))
+        .filter(Boolean),
+    );
+    const role = authUser?.email && adminEmails.has(authUser.email.toLocaleLowerCase('tr-TR')) ? 'admin' : 'player';
     return ctx.db.insert('players', {
       userId,
-      role: playerCount === 0 ? 'admin' : 'player', // ilk hesap admin (seed yetkisi)
+      role,
       displayName,
       username,
       avatarInitials: initialsOf(displayName),

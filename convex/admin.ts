@@ -1,8 +1,57 @@
 import { v } from 'convex/values';
 import { mutation } from './_generated/server';
 import { requirePlayer } from './lib/players';
+import { assertAmount } from './lib/validate';
 
 const SYSTEM = { type: 'system' as const, id: 'system-market', name: 'Sistem Pazarı' };
+const vehicleDraft = v.object({
+  brand: v.string(),
+  model: v.string(),
+  trim: v.string(),
+  year: v.number(),
+  mileage: v.number(),
+  color: v.string(),
+  colorName: v.string(),
+  fuel: v.string(),
+  transmission: v.string(),
+  bodyType: v.string(),
+  motorPower: v.number(),
+  engineVolume: v.number(),
+  traction: v.string(),
+  marketValue: v.number(),
+  salePrice: v.number(),
+  rarity: v.union(v.literal('standard'), v.literal('special'), v.literal('rare'), v.literal('unique')),
+  specialName: v.optional(v.string()),
+  editionSize: v.optional(v.number()),
+  publishAsListing: v.boolean(),
+  auction: v.optional(v.object({
+    startingPrice: v.number(),
+    minimumIncrement: v.number(),
+    startsAt: v.string(),
+    endsAt: v.string(),
+  })),
+  condition: v.optional(v.object({
+    enginePercent: v.number(),
+    transmissionPercent: v.number(),
+    bodyPercent: v.number(),
+    paintedParts: v.array(v.string()),
+    replacedParts: v.array(v.string()),
+    damageRecord: v.number(),
+    airbagStatus: v.string(),
+    mileageVerified: v.boolean(),
+    overallPercent: v.number(),
+  })),
+});
+
+const cleanText = (value: string, label: string, maxLength = 50) => {
+  const cleaned = value.trim().slice(0, maxLength);
+  if (!cleaned) throw new Error(`${label} boş olamaz.`);
+  return cleaned;
+};
+
+const assertPercent = (value: number, label: string) => {
+  if (!Number.isFinite(value) || value < 0 || value > 100) throw new Error(`${label} 0–100 arasında olmalıdır.`);
+};
 
 function makeCollectionKey(brand: string, model: string, specialName: string) {
   return `${brand}-${model}-${specialName}`
@@ -25,18 +74,38 @@ async function makeVehicleId(ctx: any) {
 
 // Admin: sistem pazarına yeni araç üretir (opsiyonel ilan veya açık artırma ile).
 export const createSystemVehicle = mutation({
-  args: { draft: v.any() },
+  args: { draft: vehicleDraft },
   handler: async (ctx, { draft }) => {
     const player = await requirePlayer(ctx);
     if (player.role !== 'admin') throw new Error('Yalnızca admin araç üretebilir.');
-    if (!draft?.brand || !draft?.model || !draft?.trim) throw new Error('Geçersiz marka, model veya paket.');
+    const brand = cleanText(draft.brand, 'Marka');
+    const model = cleanText(draft.model, 'Model');
+    const trim = cleanText(draft.trim, 'Paket');
+    if (!Number.isInteger(draft.year) || draft.year < 1950 || draft.year > new Date().getFullYear() + 2) throw new Error('Model yılı geçersiz.');
+    if (!Number.isFinite(draft.mileage) || draft.mileage < 0 || draft.mileage > 5_000_000) throw new Error('Kilometre geçersiz.');
+    if (!Number.isFinite(draft.motorPower) || draft.motorPower <= 0 || draft.motorPower > 5_000) throw new Error('Motor gücü geçersiz.');
+    if (draft.fuel !== 'Elektrik' && (!Number.isFinite(draft.engineVolume) || draft.engineVolume <= 0 || draft.engineVolume > 20_000)) throw new Error('Motor hacmi geçersiz.');
+    if (!['Benzin', 'Dizel', 'Hibrit', 'Elektrik'].includes(draft.fuel)) throw new Error('Yakıt türü geçersiz.');
+    if (!['Otomatik', 'Manuel'].includes(draft.transmission)) throw new Error('Vites türü geçersiz.');
+    assertAmount(draft.marketValue, 'Piyasa değeri');
+    assertAmount(draft.salePrice, 'Satış fiyatı');
+    if (draft.condition) {
+      assertPercent(draft.condition.enginePercent, 'Motor kondisyonu');
+      assertPercent(draft.condition.transmissionPercent, 'Şanzıman kondisyonu');
+      assertPercent(draft.condition.bodyPercent, 'Gövde kondisyonu');
+      assertPercent(draft.condition.overallPercent, 'Genel kondisyon');
+      if (!Number.isFinite(draft.condition.damageRecord) || draft.condition.damageRecord < 0) throw new Error('Hasar kaydı geçersiz.');
+      if (draft.condition.paintedParts.length > 20 || draft.condition.replacedParts.length > 20) throw new Error('Parça listesi çok uzun.');
+    }
 
-    const rarity: string = draft.rarity ?? 'standard';
+    const rarity = draft.rarity;
     const specialName: string | undefined = draft.specialName?.trim() || undefined;
     if ((rarity === 'rare' || rarity === 'unique') && !specialName) throw new Error('Nadir ve tekil araçlarda özel isim zorunludur.');
+    if (specialName && specialName.length > 40) throw new Error('Özel araç adı en fazla 40 karakter olabilir.');
+    if (rarity === 'rare' && (!Number.isInteger(draft.editionSize) || (draft.editionSize ?? 0) < 2 || (draft.editionSize ?? 0) > 999)) throw new Error('Limitli üretim adedi 2–999 arasında olmalıdır.');
 
     const allVehicles = await ctx.db.query('vehicles').collect();
-    const collectionKey = rarity === 'rare' || rarity === 'unique' ? makeCollectionKey(draft.brand, draft.model, specialName ?? '') : undefined;
+    const collectionKey = rarity === 'rare' || rarity === 'unique' ? makeCollectionKey(brand, model, specialName ?? '') : undefined;
     if (rarity === 'unique' && allVehicles.some((vh) => vh.collectionKey === collectionKey)) throw new Error('Bu tekil koleksiyon aracı daha önce üretildi.');
 
     const editionSize = rarity === 'unique' ? 1 : rarity === 'rare' ? Math.min(999, Math.max(2, Number(draft.editionSize) || 25)) : undefined;
@@ -53,9 +122,9 @@ export const createSystemVehicle = mutation({
 
     await ctx.db.insert('vehicles', {
       gameId: vehicleId,
-      brand: draft.brand,
-      model: draft.model,
-      trim: draft.trim,
+      brand,
+      model,
+      trim,
       year: Number(draft.year),
       mileage: Number(draft.mileage),
       color: draft.color,
@@ -108,9 +177,9 @@ export const createSystemVehicle = mutation({
       await ctx.db.insert('listings', {
         gameId: listingId,
         vehicleGameId: vehicleId,
-        brand: draft.brand,
-        model: draft.model,
-        trim: draft.trim,
+        brand,
+        model,
+        trim,
         year: Number(draft.year),
         mileage: Number(draft.mileage),
         price: Number(draft.salePrice),
@@ -142,7 +211,8 @@ export const createSystemVehicle = mutation({
       const startsAt = Date.parse(draft.auction.startsAt);
       const endsAt = Date.parse(draft.auction.endsAt);
       if (!Number.isFinite(startsAt) || !Number.isFinite(endsAt) || endsAt <= startsAt) throw new Error('Açık artırma zamanları geçersiz.');
-      if (Number(draft.auction.startingPrice) <= 0 || Number(draft.auction.minimumIncrement) <= 0) throw new Error('Açık artırma fiyat ayarları geçersiz.');
+      assertAmount(draft.auction.startingPrice, 'Başlangıç fiyatı');
+      assertAmount(draft.auction.minimumIncrement, 'Minimum artış');
       auctionId = `auction-${vehicleId}`;
       await ctx.db.insert('auctions', {
         gameId: auctionId,

@@ -43,7 +43,7 @@ export const list = query({
   args: {},
   handler: async (ctx) => {
     const now = Date.now();
-    const auctions = await ctx.db.query('auctions').collect();
+    const auctions = await ctx.db.query('auctions').order('desc').take(250);
     return auctions.map((a) => toClient(a, now));
   },
 });
@@ -156,6 +156,7 @@ export const createAuction = mutation({
 export const settle = mutation({
   args: { gameId: v.string() },
   handler: async (ctx, args) => {
+    await requirePlayer(ctx);
     const auction = await ctx.db
       .query('auctions')
       .withIndex('by_gameId', (q) => q.eq('gameId', args.gameId))

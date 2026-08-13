@@ -257,6 +257,8 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index('by_listing', ['listingGameId'])
+    .index('by_listing_reporter', ['listingGameId', 'reporterId'])
+    .index('by_status', ['status'])
     .index('by_reporter', ['reporterId']),
 
   // Teklifler
