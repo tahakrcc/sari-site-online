@@ -56,6 +56,14 @@ export type Listing = {
   specialName?: string;
   serialNumber?: string;
   sellerDeclaration?: SellerVehicleDeclaration;
+  galleryName?: string;
+  galleryPlateText?: string;
+  galleryTier?: 1 | 2 | 3;
+  consignedById?: string;
+  listedByGalleryId?: string;
+  commissionRate?: number;
+  inspectionShared?: boolean;
+  isConsignment?: boolean;
 };
 
 export type CreatePlayerListingDraft = {

@@ -16,7 +16,7 @@ export function getGalleryTier(level: number): 1 | 2 | 3 {
 const wallMat = <meshStandardMaterial color="#1f2124" roughness={0.8} metalness={0.2} />;
 const pillarMat = <meshStandardMaterial color="#15171a" roughness={0.7} metalness={0.4} />;
 const roofMat = <meshStandardMaterial color="#111214" roughness={0.6} metalness={0.5} />;
-const interiorFloorMat = <meshStandardMaterial color="#c0c5ce" roughness={0.2} metalness={0.1} clearcoat={1.0} />;
+const interiorFloorMat = <meshPhysicalMaterial color="#c0c5ce" roughness={0.2} metalness={0.1} clearcoat={1.0} />;
 const glassMat = <meshPhysicalMaterial color="#c6e2ff" transmission={0.95} opacity={1} transparent roughness={0.05} metalness={0.4} clearcoat={1} thickness={0.1} ior={1.5} />;
 const frameMat = <meshStandardMaterial color="#0a0b0c" roughness={0.5} metalness={0.8} />;
 const groundMat = <meshStandardMaterial color="#151518" roughness={0.9} metalness={0.2} />;

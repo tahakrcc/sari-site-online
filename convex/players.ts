@@ -349,7 +349,7 @@ export const publicProfile = query({
       followerCount: player.followerCount,
       profileFrame: player.profileFrame,
       showcaseVehicleIds: player.showcaseVehicleIds,
-      gallery: player.gallery ? { name: player.gallery.name, slug: player.gallery.slug, description: player.gallery.description, theme: player.gallery.theme } : undefined,
+      gallery: player.gallery ? { name: player.gallery.name, slug: player.gallery.slug, description: player.gallery.description, theme: player.gallery.theme, plateText: player.gallery.plateText } : undefined,
       isFollowing: me ? me.followingPlayerIds.includes(player._id) : false,
       isSelf: me ? me._id === player._id : false,
     };

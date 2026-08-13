@@ -73,7 +73,7 @@ export function ListingCard({ listing, onPress, horizontal = false }: Props) {
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: colors.surface, borderRadius: radius.lg, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, ...shadow.sm },
+  card: { backgroundColor: colors.surface, borderRadius: radius.lg, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, ...shadow },
   pressed: { opacity: 0.8 },
   coverImage: { width: '100%', height: 160, resizeMode: 'cover' },
   content: { padding: spacing.md },

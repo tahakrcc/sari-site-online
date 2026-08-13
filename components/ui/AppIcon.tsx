@@ -13,6 +13,8 @@ const iconMap = {
   rare: { ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' },
   location: { ios: 'location', android: 'location_on', web: 'location_on' },
   back: { ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' },
+  left: { ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' },
+  close: { ios: 'xmark', android: 'close', web: 'close' },
   down: { ios: 'chevron.down', android: 'expand_more', web: 'expand_more' },
   right: { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' },
   add: { ios: 'plus', android: 'add', web: 'add' },
