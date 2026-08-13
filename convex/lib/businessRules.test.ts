@@ -1,0 +1,120 @@
+import { convexTest } from 'convex-test';
+import { describe, expect, it } from 'vitest';
+
+import schema from '../schema';
+import { Id } from '../_generated/dataModel';
+import { modules } from '../test.setup';
+import { assertVehicleAvailable } from './vehicleAvailability';
+import { levelFromXp, unlockedFramesForLevel, xpRequiredForLevel } from './leveling';
+import { assertAmount } from './validate';
+import { xpPatch } from './xp';
+
+describe('vehicle availability', () => {
+  it('blocks a vehicle with an active sale listing', async () => {
+    const t = convexTest(schema, modules);
+
+    await t.run(async (ctx) => {
+      await ctx.db.insert('listings', {
+        gameId: 'listing-active',
+        vehicleGameId: 'vehicle-1',
+        brand: 'Auron',
+        model: 'A5',
+        trim: 'Prime',
+        year: 2024,
+        mileage: 10_000,
+        price: 2_000_000,
+        location: 'İstanbul',
+        sellerType: 'system',
+        sellerId: 'system-market',
+        sellerName: 'Sistem Pazarı',
+        sellerRating: 5,
+        status: 'active',
+        fuel: 'Benzin',
+        transmission: 'Otomatik',
+        color: 'blue',
+        postedAtLabel: 'Şimdi',
+        publishedAt: Date.now(),
+      });
+
+      await expect(assertVehicleAvailable(ctx, 'vehicle-1')).rejects.toThrow('aktif bir satış ilanında');
+    });
+  });
+
+  it('blocks a vehicle until its confirmed rental is returned', async () => {
+    const t = convexTest(schema, modules);
+
+    await t.run(async (ctx) => {
+      const ownerUserId = await ctx.db.insert('users', { email: 'owner@example.com' });
+      const renterUserId = await ctx.db.insert('users', { email: 'renter@example.com' });
+      const ownerId = await ctx.db.insert('players', playerDocument(ownerUserId, 'Owner'));
+      const renterId = await ctx.db.insert('players', playerDocument(renterUserId, 'Renter'));
+      const bookingId = await ctx.db.insert('rentalBookings', {
+        listingGameId: 'rental-1',
+        section: 'rental',
+        title: 'Auron A5',
+        vehicleGameId: 'vehicle-2',
+        ownerId,
+        renterId,
+        renterName: 'Renter',
+        startDate: Date.now(),
+        endDate: Date.now() + 86_400_000,
+        days: 1,
+        unitPrice: 2_000,
+        total: 2_000,
+        status: 'confirmed',
+        createdAt: Date.now(),
+      });
+
+      await expect(assertVehicleAvailable(ctx, 'vehicle-2')).rejects.toThrow('devam eden bir kiralaması');
+      await ctx.db.patch(bookingId, { status: 'completed' });
+      await expect(assertVehicleAvailable(ctx, 'vehicle-2')).resolves.toBeUndefined();
+    });
+  });
+});
+
+describe('economy and leveling rules', () => {
+  it('rejects invalid economy amounts', () => {
+    expect(() => assertAmount(Number.NaN)).toThrow('geçersiz');
+    expect(() => assertAmount(0)).toThrow('sıfırdan büyük');
+    expect(() => assertAmount(1_000_000_000_001)).toThrow('çok yüksek');
+    expect(assertAmount(25_000)).toBe(25_000);
+  });
+
+  it('recomputes level and unlocked frames from awarded XP', () => {
+    const patch = xpPatch(900, 'standard', [{ amount: 100 }]);
+    expect(patch.xp).toBe(1_000);
+    expect(patch.level).toBe(levelFromXp(1_000));
+    expect(patch.unlockedProfileFrames).toEqual(unlockedFramesForLevel(patch.level));
+    expect(xpRequiredForLevel(patch.level)).toBeLessThanOrEqual(patch.xp);
+  });
+});
+
+function playerDocument(userId: Id<'users'>, name: string) {
+  return {
+    userId,
+    role: 'player' as const,
+    displayName: name,
+    username: name.toLocaleLowerCase('en-US'),
+    avatarInitials: name.slice(0, 2).toUpperCase(),
+    city: 'İstanbul',
+    balance: 2_500_000,
+    reservedBalance: 0,
+    xp: 0,
+    level: 1,
+    levelTitle: 'Acemi Satıcı',
+    reputationRating: 0,
+    reputationReviewCount: 0,
+    purchaseCount: 0,
+    saleCount: 0,
+    successfulSaleCount: 0,
+    totalTradeVolume: 0,
+    totalProfit: 0,
+    followerCount: 0,
+    followingPlayerIds: [],
+    achievements: [],
+    profileFrame: 'standard',
+    unlockedProfileFrames: ['standard'],
+    showcaseVehicleIds: [],
+    createdAt: Date.now(),
+  };
+}

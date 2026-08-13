@@ -38,9 +38,12 @@
     "zustand": "^5.0.14"
   },
   "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
     "@types/node": "^26.2.0",
     "@types/react": "~19.2.2",
-    "typescript": "~6.0.3"
+    "convex-test": "^0.0.55",
+    "typescript": "~6.0.3",
+    "vitest": "^4.1.10"
   },
   "scripts": {
     "dev": "trap 'kill 0' EXIT; convex dev & expo start",
@@ -48,9 +51,11 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
+    "test": "vitest",
+    "test:once": "vitest run",
     "typecheck": "tsc --noEmit",
     "doctor": "npx expo-doctor@latest",
-    "check": "npm run typecheck && npx expo install --check && npm run doctor"
+    "check": "npm run typecheck && npm run test:once && npx expo install --check && npm run doctor"
   },
   "private": true
 }

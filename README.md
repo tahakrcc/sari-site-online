@@ -15,9 +15,12 @@ Ardından Expo terminalinden iOS, Android veya web hedefi seçilebilir.
 
 ```bash
 npm run typecheck
+npm run test:once
 npm run doctor
 npm run check
 ```
+
+`npm run check`, TypeScript ve Expo kontrollerine ek olarak kritik ekonomi, seviye, araç uygunluğu ve kiralama regresyon testlerini de çalıştırır.
 
 Oyuncu bakiyesi, araç sahipliği, ilanlar, teklifler ve işlemler Convex üzerinde sunucu otoritesiyle tutulur. Statik kataloglar yalnızca admin seed işlemi ve sunum yardımcıları için kullanılır.
 
