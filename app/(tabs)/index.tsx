@@ -10,12 +10,11 @@ import { colors, spacing } from '@/constants/theme';
 import { marketCategories } from '@/data/categories';
 import { classifiedSections, ClassifiedSection } from '@/data/classifieds';
 import { formatPrice } from '@/data/mock';
+import { usePreviousGarageContestWinner } from '@/hooks/api';
 import { useClassifiedListings } from '@/hooks/useClassifiedData';
 import { useMarketActivity } from '@/hooks/useMarketActivity';
 import { useAllListings } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
-import { useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 const categories = marketCategories.filter((category) => category.id !== 'all');
 const departments = [
@@ -31,7 +30,7 @@ export default function HomeScreen() {
   const listings = useAllListings();
   const classifiedListings = useClassifiedListings();
   const marketActivity = useMarketActivity();
-  const previousGarageWinner = useQuery(api.garageContest.previousWinner);
+  const previousGarageWinner = usePreviousGarageContestWinner();
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryDrawerOpen, setCategoryDrawerOpen] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({ vehicle: true, rental: true });

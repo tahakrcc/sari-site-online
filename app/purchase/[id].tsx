@@ -9,17 +9,16 @@ import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
 import { colors, spacing } from '@/constants/theme';
 import { formatMileage, formatPrice } from '@/data/mock';
 import { formatGameDateTime } from '@/data/gameTime';
+import { useMyReports, useMyTransactions, usePurchaseMutations } from '@/hooks/api';
 import { useListingById, useVehicleById } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 export default function PurchaseScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const listing = useListingById(id);
-  const myTransactions = useQuery(api.transactions.mine) ?? [];
-  const purchaseListing = useMutation(api.purchases.purchaseListing);
+  const myTransactions = useMyTransactions();
+  const { purchaseListing } = usePurchaseMutations();
   const player = usePlayerStore((state) => state.player);
   const raw = myTransactions.find((item) => item.listingGameId === id && item.buyerId === player.id);
   const transaction = raw
@@ -33,7 +32,7 @@ export default function PurchaseScreen() {
       }
     : undefined;
   const vehicle = useVehicleById(transaction?.vehicleId ?? listing?.vehicleId);
-  const myReports = useQuery(api.inspections.myReports) ?? [];
+  const myReports = useMyReports();
   const inspectionDone = myReports.some((report) => report.listingId === id);
   const [error, setError] = useState('');
 

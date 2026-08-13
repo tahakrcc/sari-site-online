@@ -13,10 +13,9 @@ import { PhotoWatermark } from '@/components/ui/PhotoWatermark';
 import { colors, spacing } from '@/constants/theme';
 import { classifiedSections } from '@/data/classifieds';
 import { formatPrice } from '@/data/mock';
+import { useMyFavorites, useWatchlistMutations } from '@/hooks/api';
 import { useClassifiedListing } from '@/hooks/useClassifiedData';
 import { usePlayerStore } from '@/store/player';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 export default function ClassifiedDetailScreen() {
   const router = useRouter();
@@ -24,9 +23,8 @@ export default function ClassifiedDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [activePhoto, setActivePhoto] = useState(0);
   const listing = useClassifiedListing(id);
-  const favorites = useQuery(api.watchlist.myFavorites) ?? [];
-  const toggleFavorite = useMutation(api.watchlist.toggleFavorite);
-  const setPriceAlert = useMutation(api.watchlist.setPriceAlert);
+  const favorites = useMyFavorites();
+  const { toggleFavorite, setPriceAlert } = useWatchlistMutations();
   const favorite = favorites.some((item) => item.listingId === id);
   const [alertOpen, setAlertOpen] = useState(false);
   const [rentalOpen, setRentalOpen] = useState(false);

@@ -2,10 +2,10 @@ import { useRouter } from 'expo-router';
 import { useEffect } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { AppIcon } from '@/components/ui/AppIcon'; import { MarketHeader } from '@/components/ui/MarketHeader'; import { colors, spacing } from '@/constants/theme'; import { useMutation, useQuery } from 'convex/react'; import { api } from '@/convex/_generated/api';
+import { AppIcon } from '@/components/ui/AppIcon'; import { MarketHeader } from '@/components/ui/MarketHeader'; import { colors, spacing } from '@/constants/theme'; import { useMyNotifications, useNotificationMutations } from '@/hooks/api';
 
 export default function NotificationsScreen() {
-  const router = useRouter(); const notifications = useQuery(api.notifications.mine) ?? []; const markRead = useMutation(api.notifications.markAllRead);
+  const router = useRouter(); const notifications = useMyNotifications(); const { markAllRead: markRead } = useNotificationMutations();
   useEffect(() => { markRead({}); }, [markRead]);
   return <View style={styles.screen}><MarketHeader title="Bildirimler" compact onBack={() => router.back()} /><ScrollView contentContainerStyle={styles.content}>{notifications.map((item) => <Pressable accessibilityLabel={`${item.title} ilanını aç`} key={item.id} onPress={() => item.listingGameId && router.push(`/listing/${item.listingGameId}`)} style={({ pressed }) => [styles.card, !item.read && styles.unread, pressed && styles.pressed]}><View style={styles.icon}><AppIcon name={item.type === 'followed_listing' ? 'document' : item.type === 'price_drop' ? 'bell' : item.type === 'sold' ? 'verified' : 'warning'} size={20} color={item.type === 'removed' ? colors.danger : colors.brandBlue} /></View><View style={styles.copy}><Text style={styles.title}>{item.title}</Text><Text style={styles.message}>{item.message}</Text><Text style={styles.time}>{formatNotificationDate(item.createdAt)}</Text></View><AppIcon name="right" size={14} color={colors.subtle} /></Pressable>)}{notifications.length === 0 && <View style={styles.empty}><AppIcon name="bell" size={30} color={colors.subtle} /><Text style={styles.emptyTitle}>Yeni bildirim yok</Text><Text style={styles.emptyText}>Fiyat alarmları, takip edilen satıcılar ve favori ilan hareketleri burada görünür.</Text></View>}</ScrollView></View>;
 }

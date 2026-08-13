@@ -7,16 +7,15 @@ import { MarketHeader } from '@/components/ui/MarketHeader';
 import { VehicleArtwork } from '@/components/ui/VehicleArtwork';
 import { colors, radius, spacing } from '@/constants/theme';
 import { reviewTagLabel } from '@/data/reputation';
+import { usePlayerReviews, usePublicProfile, useToggleFollowMutation } from '@/hooks/api';
 import { useAllListings, useAllVehicles } from '@/hooks/useMarketData';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 export default function PublicPlayerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const profile = useQuery(api.players.publicProfile, id ? { playerId: id as any } : 'skip');
-  const profileReviews = useQuery(api.reviews.forPlayer, id ? { playerId: id as any } : 'skip') ?? [];
-  const toggleFollowPlayer = useMutation(api.players.toggleFollow);
+  const profile = usePublicProfile(id);
+  const profileReviews = usePlayerReviews(id);
+  const toggleFollowPlayer = useToggleFollowMutation();
   const listings = useAllListings().filter((listing) => listing.sellerId === id);
   const vehicles = useAllVehicles();
   const isFollowing = profile?.isFollowing ?? false;

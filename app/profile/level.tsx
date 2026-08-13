@@ -5,10 +5,9 @@ import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
 import { levelProgressPercent, profileFrameUnlocks, xpRewards, xpRequiredForLevel } from '@/data/levels';
+import { useSelectFrameMutation } from '@/hooks/api';
 import { usePlayerStore } from '@/store/player';
 import { PlayerXpReason, ProfileFrame } from '@/types/player';
-import { useMutation } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 const rewardRows: { reason: PlayerXpReason; label: string }[] = [
   { reason: 'purchase', label: 'Başarılı araç satın alma' },
@@ -23,7 +22,7 @@ const rewardRows: { reason: PlayerXpReason; label: string }[] = [
 export default function LevelScreen() {
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
-  const selectFrame = useMutation(api.players.selectFrame);
+  const selectFrame = useSelectFrameMutation();
   const selectProfileFrame = (frame: ProfileFrame) => { selectFrame({ frame }).catch(() => {}); };
   const progress = levelProgressPercent(player.xp, player.level);
   const currentFloor = xpRequiredForLevel(player.level);

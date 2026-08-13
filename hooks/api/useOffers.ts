@@ -2,14 +2,27 @@ import { useQuery, useMutation } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { VehicleOffer } from '@/types/offer';
 
+const toVehicleOffer = (offer: any): VehicleOffer => ({
+  ...offer,
+  id: String(offer.id ?? offer._id),
+  listingId: offer.listingGameId,
+  vehicleId: offer.vehicleGameId,
+  createdAt: new Date(offer.createdAt).toISOString(),
+  updatedAt: new Date(offer.updatedAt).toISOString(),
+  events: offer.events.map((event: any) => ({
+    ...event,
+    createdAt: new Date(event.createdAt).toISOString(),
+  })),
+});
+
 export function useOffersForListing(listingId?: string): VehicleOffer[] {
   const offers = useQuery(api.offers.forListing, listingId ? { listingGameId: listingId } : 'skip');
-  return (offers ?? []) as unknown as VehicleOffer[];
+  return (offers ?? []).map(toVehicleOffer);
 }
 
 export function useMyOffers(): VehicleOffer[] {
   const offers = useQuery(api.offers.mine);
-  return (offers ?? []) as unknown as VehicleOffer[];
+  return (offers ?? []).map(toVehicleOffer);
 }
 
 export function useOfferMutations() {

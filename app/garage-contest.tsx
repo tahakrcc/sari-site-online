@@ -6,14 +6,13 @@ import { MarketHeader } from '@/components/ui/MarketHeader';
 import { VehicleArtwork } from '@/components/ui/VehicleArtwork';
 import { colors, spacing } from '@/constants/theme';
 import { formatAuctionCountdown } from '@/data/auctions';
+import { useCurrentGarageContest, useGarageContestMutations, usePreviousGarageContestWinner } from '@/hooks/api';
 import { useAllVehicles } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 export default function GarageContestScreen() {
-  const router = useRouter(); const player = usePlayerStore((state) => state.player); const contest = useQuery(api.garageContest.current); const joinContest = useMutation(api.garageContest.join); const voteForEntry = useMutation(api.garageContest.vote); const vehicles = useAllVehicles(); const [now, setNow] = useState(Date.now()); const [error, setError] = useState('');
-  const previousGarageWinner = useQuery(api.garageContest.previousWinner);
+  const router = useRouter(); const player = usePlayerStore((state) => state.player); const contest = useCurrentGarageContest(); const { joinContest, voteInContest: voteForEntry } = useGarageContestMutations(); const vehicles = useAllVehicles(); const [now, setNow] = useState(Date.now()); const [error, setError] = useState('');
+  const previousGarageWinner = usePreviousGarageContestWinner();
   const ranked = contest?.entries ?? []; const endsAt = contest?.endsAt ?? new Date().toISOString(); const joined = Boolean(contest?.myEntryId); const votedEntryId = contest?.myVoteEntryId ?? null; const usedVote = Boolean(votedEntryId); const canVote = player.level >= 5;
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1_000); return () => clearInterval(timer); }, []);
   const join = async () => { setError(''); try { await joinContest({}); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Katılım tamamlanamadı.'); } };

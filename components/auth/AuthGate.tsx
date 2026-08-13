@@ -1,11 +1,11 @@
 import { ReactNode, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Authenticated, AuthLoading, Unauthenticated, useQuery, useMutation } from 'convex/react';
+import { Authenticated, AuthLoading, Unauthenticated } from 'convex/react';
 import { useAuthActions } from '@convex-dev/auth/react';
 
-import { api } from '@/convex/_generated/api';
 import { colors, spacing } from '@/constants/theme';
 import { PlayerSync } from '@/components/auth/PlayerSync';
+import { useEnsureProfileMutation, useMe } from '@/hooks/api';
 
 // Uygulamanın kök kapısı: yükleniyor / girişsiz / girişli durumlarını yönetir.
 export function AuthGate({ children }: { children: ReactNode }) {
@@ -36,7 +36,7 @@ function Splash({ label }: { label: string }) {
 
 // Girişten sonra oyuncu profili yoksa oluşturma adımını gösterir.
 function ProfileGate({ children }: { children: ReactNode }) {
-  const me = useQuery(api.players.me);
+  const me = useMe();
   if (me === undefined) return <Splash label="Profil yükleniyor…" />;
   if (me === null) return <OnboardingScreen />;
   return (
@@ -117,7 +117,7 @@ function SignInScreen() {
 }
 
 function OnboardingScreen() {
-  const ensureProfile = useMutation(api.players.ensureProfile);
+  const ensureProfile = useEnsureProfileMutation();
   const [displayName, setDisplayName] = useState('');
   const [city, setCity] = useState('');
   const [busy, setBusy] = useState(false);

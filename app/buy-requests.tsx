@@ -1,16 +1,15 @@
 import { useRouter } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useQuery } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
-import { api } from '@/convex/_generated/api';
+import { useBuyRequests } from '@/hooks/api';
 
 export default function BuyRequestsScreen() {
   const router = useRouter();
-  const requests = useQuery(api.buyRequests.browse) ?? [];
+  const requests = useBuyRequests();
 
   return (
     <View style={styles.screen}>

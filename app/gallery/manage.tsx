@@ -8,8 +8,7 @@ import { colors, spacing } from '@/constants/theme';
 import { usePlayerStore } from '@/store/player';
 import { PlayerGallery } from '@/types/gallery';
 import { formatPrice } from '@/data/mock';
-import { useMutation } from 'convex/react';
-import { api } from '@/convex/_generated/api';
+import { useGalleryProfileMutations } from '@/hooks/api';
 import { GalleryTiersPreview } from '@/components/gallery/GalleryTiersPreview';
 import { getGalleryTier } from '@/components/3d/GalleryBuilding';
 
@@ -19,8 +18,7 @@ const GALLERY_COST = 750_000;
 export default function ManageGalleryScreen() {
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
-  const createGallery = useMutation(api.players.createGallery);
-  const updateGallery = useMutation(api.players.updateGallery);
+  const { createGallery, updateGallery } = useGalleryProfileMutations();
   const [name, setName] = useState(player.gallery?.name ?? `${player.displayName} Galeri`);
   const [description, setDescription] = useState(player.gallery?.description ?? 'Seçkin araçlar, doğrulanmış geçmiş ve güvenilir ticaret.');
   const [plateText, setPlateText] = useState(player.gallery?.plateText ?? '');

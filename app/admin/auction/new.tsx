@@ -1,14 +1,13 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useMutation } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { VehicleArtwork } from '@/components/ui/VehicleArtwork';
 import { colors, spacing } from '@/constants/theme';
-import { api } from '@/convex/_generated/api';
 import { formatPrice } from '@/data/mock';
+import { useAdminMutations } from '@/hooks/api';
 import { useAllVehicles } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 
@@ -23,7 +22,7 @@ export default function NewAuctionScreen() {
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
   const vehicles = useAllVehicles();
-  const createAuction = useMutation(api.auctions.createAuction);
+  const { createAuction } = useAdminMutations();
 
   // Admin sistem araçlarını veya kendi araçlarını açık artırmaya çıkarabilir.
   const eligible = useMemo(

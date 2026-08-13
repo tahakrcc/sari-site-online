@@ -1,12 +1,11 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useQuery } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
-import { api } from '@/convex/_generated/api';
+import { usePlayerGalleries } from '@/hooks/api';
 
 const themeStyle: Record<string, { bg: string; fg: string }> = {
   official: { bg: colors.brandBlue, fg: colors.surface },
@@ -16,7 +15,7 @@ const themeStyle: Record<string, { bg: string; fg: string }> = {
 
 export default function GalleriesScreen() {
   const router = useRouter();
-  const galleries = useQuery(api.players.galleries) ?? [];
+  const galleries = usePlayerGalleries();
   const [query, setQuery] = useState('');
   const filtered = useMemo(() => {
     const q = query.trim().toLocaleLowerCase('tr-TR');

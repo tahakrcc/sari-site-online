@@ -12,21 +12,17 @@ import { PresetMessageId } from '@/types/messaging';
 import { VehicleOffer } from '@/types/offer';
 import { formatPrice } from '@/data/mock';
 import { classifiedSections } from '@/data/classifieds';
+import { useMessagingMutations, useOfferMutations, useOffersForListing, useThread } from '@/hooks/api';
 import { useClassifiedListing } from '@/hooks/useClassifiedData';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 export default function ConversationScreen() {
   const { id, buyerId } = useLocalSearchParams<{ id: string; buyerId?: string }>();
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
-  const thread = useQuery(api.messaging.getThread, id ? { listingGameId: id, buyerId } : 'skip');
-  const ensureThread = useMutation(api.messaging.ensureThread);
-  const sendPreset = useMutation(api.messaging.sendPreset);
-  const markRead = useMutation(api.messaging.markRead);
-  const rawOffers = useQuery(api.offers.forListing, id ? { listingGameId: id } : 'skip') ?? [];
-  const submitOffer = useMutation(api.offers.submit);
-  const respondToOffer = useMutation(api.offers.respond);
+  const thread = useThread(id, buyerId);
+  const { ensureThread, sendPreset, markRead } = useMessagingMutations();
+  const offers = useOffersForListing(id);
+  const { submitOffer, respondToOffer } = useOfferMutations();
   const [error, setError] = useState('');
   const [offerAmount, setOfferAmount] = useState('');
   const [counterAmount, setCounterAmount] = useState('');
@@ -37,7 +33,6 @@ export default function ConversationScreen() {
   const audience = thread?.sellerId === player.id ? 'seller' : 'buyer';
   const hasInspection = false; // ekspertiz sonraki aşamada sunucuya taşınacak
   const presets = useMemo(() => presetsForAudience(audience, hasInspection).filter((preset) => thread?.listingKind !== 'classified' || !['inspection_request', 'inspection_allowed'].includes(preset.id)), [audience, hasInspection, thread?.listingKind]);
-  const offers = rawOffers.map((offer) => ({ ...offer, listingId: offer.listingGameId, vehicleId: offer.vehicleGameId, createdAt: new Date(offer.createdAt).toISOString(), updatedAt: new Date(offer.updatedAt).toISOString(), events: offer.events.map((event) => ({ ...event, createdAt: new Date(event.createdAt).toISOString() })) })) as unknown as VehicleOffer[];
   const threadOffer = offers.filter((offer) => offer.buyerId === thread?.buyerId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   const canSendOffer = thread?.listingKind === 'vehicle' && audience === 'buyer' && thread.sellerId !== 'system-market' && (!threadOffer || threadOffer.status === 'rejected');
   const visibleMessages = thread?.messages.filter((message) => message.presetId !== 'system_reply') ?? [];

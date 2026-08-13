@@ -1,7 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useMutation } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
@@ -11,17 +10,15 @@ import { useAllVehicles } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { VehicleOffer } from '@/types/offer';
 import { MessageThread } from '@/types/messaging';
-import { useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 import { useClassifiedListings } from '@/hooks/useClassifiedData';
+import { useMessagingMutations, useMyOffers, useMyThreads } from '@/hooks/api';
 
 export default function MessagesScreen() {
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
-  const rawOffers = useQuery(api.offers.mine) ?? [];
-  const offers = rawOffers.map((offer) => ({ ...offer, listingId: offer.listingGameId, vehicleId: offer.vehicleGameId, updatedAt: new Date(offer.updatedAt).toISOString() })) as unknown as VehicleOffer[];
-  const threads = (useQuery(api.messaging.myThreads) ?? []) as unknown as MessageThread[];
-  const deleteThread = useMutation(api.messaging.deleteThread);
+  const offers = useMyOffers();
+  const threads = useMyThreads() as unknown as MessageThread[];
+  const { deleteThread } = useMessagingMutations();
   const confirmDelete = (threadId: string, otherName: string) =>
     Alert.alert('Sohbeti sil', `${otherName} ile konuşma listenden kaldırılsın mı? Yeni mesaj gelirse geri döner.`, [
       { text: 'Vazgeç', style: 'cancel' },

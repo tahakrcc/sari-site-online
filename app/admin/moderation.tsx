@@ -1,23 +1,22 @@
 import { useRouter } from 'expo-router';
 import { useMemo } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useMutation, useQuery } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
-import { api } from '@/convex/_generated/api';
 import { classifiedSections } from '@/data/classifieds';
+import { useAdminMutations, useOpenReports, useReportMutations } from '@/hooks/api';
 import { useClassifiedListings } from '@/hooks/useClassifiedData';
 import { usePlayerStore } from '@/store/player';
 
 export default function ModerationScreen() {
   const router = useRouter();
   const role = usePlayerStore((state) => state.player.role);
-  const reports = useQuery(api.reports.openReports) ?? [];
+  const reports = useOpenReports();
   const classifieds = useClassifiedListings();
-  const markReviewed = useMutation(api.reports.markReviewed);
-  const forceRemove = useMutation(api.admin.forceRemoveListing);
+  const { markReportReviewed: markReviewed } = useReportMutations();
+  const { forceRemoveListing: forceRemove } = useAdminMutations();
 
   const overview = useMemo(() => (['rental'] as const).map((section) => {
     const meta = classifiedSections[section];

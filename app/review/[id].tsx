@@ -7,22 +7,21 @@ import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { reviewTags } from '@/data/reputation';
+import { useMyTransactions, useReviewMutations } from '@/hooks/api';
 import { useVehicleById } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { ReviewTagId, TradeRating } from '@/types/reputation';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 export default function ReviewTransactionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
-  const transactions = useQuery(api.transactions.mine) ?? [];
+  const transactions = useMyTransactions();
   const raw = transactions.find((item) => item.id === id);
   const transaction = raw
     ? { id: raw.id, price: raw.price, completedAt: new Date(raw.completedAt).toISOString(), vehicleId: raw.vehicleGameId, buyer: { id: raw.buyerId, displayName: raw.buyerName, type: raw.buyerType }, seller: { id: raw.sellerId, displayName: raw.sellerName, type: raw.sellerType } }
     : undefined;
-  const submitReview = useMutation(api.reviews.submitReview);
+  const { submitReview } = useReviewMutations();
   const vehicle = useVehicleById(transaction?.vehicleId);
   const [rating, setRating] = useState<TradeRating>(5);
   const [tagIds, setTagIds] = useState<ReviewTagId[]>([]);

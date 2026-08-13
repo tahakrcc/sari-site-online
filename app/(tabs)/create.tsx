@@ -12,12 +12,11 @@ import { formatPrice } from '@/data/mock';
 import { useAllListings, useAllVehicles } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { createOriginalBodyCondition } from '@/types/market';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 import { AmountDialog } from '@/components/ui/AmountDialog';
 import { PhotoStudioModal } from '@/components/vehicle/PhotoStudioModal';
 import { getGalleryTier } from '@/components/3d/GalleryBuilding';
 import { Id } from '@/convex/_generated/dataModel';
+import { useClassifiedMutations, useListingMutations } from '@/hooks/api';
 
 const otherListingTypes = [
   { id: 'rental', label: 'Araç Kiralama', description: 'Günlük, haftalık, aylık kiralık araçlar', monogram: 'AK' },
@@ -26,8 +25,7 @@ const otherListingTypes = [
 export default function CreateScreen() {
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
-  const createPlayerListing = useMutation(api.listings.create);
-  const createRentalListing = useMutation(api.listings.rentVehicle);
+  const { createListing: createPlayerListing, createRentalListing } = useListingMutations();
   const listings = useAllListings();
   const vehicles = useAllVehicles();
   const availableVehicles = useMemo(() => vehicles.filter((vehicle) => player.ownedVehicleIds.includes(vehicle.id) && !listings.some((listing) => listing.vehicleId === vehicle.id)), [listings, player.ownedVehicleIds, vehicles]);
@@ -45,7 +43,7 @@ export default function CreateScreen() {
   const usesBodyMap = ['automobile', 'suv', 'electric', 'classic', 'commercial'].includes(selectedVehicle?.category ?? 'automobile');
   const numericPrice = Number(price);
   const valid = Boolean(selectedVehicle && numericPrice > 0 && description.trim().length >= 10 && photos.length > 0);
-  const generateUploadUrl = useMutation(api.classifieds.generateUploadUrl);
+  const { generateUploadUrl } = useClassifiedMutations();
 
   const selectVehicle = (vehicleId: string) => {
     const vehicle = availableVehicles.find((item) => item.id === vehicleId);

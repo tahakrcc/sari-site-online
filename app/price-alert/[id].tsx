@@ -6,20 +6,19 @@ import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
+import { useMyAlerts, useWatchlistMutations } from '@/hooks/api';
 import { useListingById } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
+import { useListingMutations } from '@/hooks/api';
 
 export default function PriceAlertScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const listing = useListingById(id);
   const player = usePlayerStore((state) => state.player);
-  const alerts = useQuery(api.watchlist.myAlerts) ?? [];
-  const setPriceAlert = useMutation(api.watchlist.setPriceAlert);
-  const updateListingPrice = useMutation(api.listings.updatePrice);
-  const removeListing = useMutation(api.listings.remove);
+  const alerts = useMyAlerts();
+  const { setPriceAlert } = useWatchlistMutations();
+  const { updateListingPrice, removeListing } = useListingMutations();
   const previous = alerts.find((alert) => alert.listingId === id);
   const isSeller = listing?.sellerId === player.id;
   const [value, setValue] = useState(String(isSeller ? listing?.price ?? 0 : previous?.targetPrice ?? Math.round(((listing?.price ?? 0) * 0.95) / 1000) * 1000));

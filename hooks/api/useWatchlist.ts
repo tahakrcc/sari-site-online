@@ -11,6 +11,6 @@ export function useMyAlerts() {
 
 export function useWatchlistMutations() {
   const toggleFavorite = useMutation(api.watchlist.toggleFavorite);
-  const setAlert = useMutation(api.watchlist.setPriceAlert);
-  return { toggleFavorite, setAlert };
+  const setPriceAlert = useMutation(api.watchlist.setPriceAlert);
+  return { toggleFavorite, setPriceAlert };
 }

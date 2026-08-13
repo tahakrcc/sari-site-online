@@ -1,11 +1,10 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useMutation } from 'convex/react';
 
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
-import { api } from '@/convex/_generated/api';
+import { useAdminMutations } from '@/hooks/api';
 import { allSeedListings, allSeedVehicles } from '@/lib/seedData';
 import { seedPrivateConditions } from '@/data/privateConditions';
 import { classifiedListings } from '@/data/classifieds';
@@ -14,7 +13,7 @@ import { classifiedListings } from '@/data/classifieds';
 // mülkiyetinde başlar; gerçek oyuncular satın alabilir.
 export default function AdminSeedScreen() {
   const router = useRouter();
-  const importMarket = useMutation(api.seed.importMarket);
+  const { importMarket } = useAdminMutations();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

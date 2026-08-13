@@ -12,7 +12,6 @@ import { useAllVehicles } from '@/hooks/useMarketData';
 import { VehicleAuction } from '@/types/auction';
 import { usePlayerStore } from '@/store/player';
 import { useAuctions } from '@/hooks/api';
-import { api } from '@/convex/_generated/api';
 
 export default function AuctionsScreen() {
   const router = useRouter();

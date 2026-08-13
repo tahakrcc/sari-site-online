@@ -5,15 +5,14 @@ import { formatMileage, formatPrice } from '@/data/mock';
 import { Listing } from '@/types/market';
 import { VehicleCanvas } from '../3d/VehicleCanvas';
 import { AppIcon } from './AppIcon';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
+import { useMyFavorites, useWatchlistMutations } from '@/hooks/api';
 
 type Props = { listing: Listing; onPress: () => void; horizontal?: boolean };
 
 export function ListingCard({ listing, onPress, horizontal = false }: Props) {
-  const favorites = useQuery(api.watchlist.myFavorites) ?? [];
+  const favorites = useMyFavorites();
   const isFavorite = favorites.some((item) => item.listingId === listing.id);
-  const toggleFavorite = useMutation(api.watchlist.toggleFavorite);
+  const { toggleFavorite } = useWatchlistMutations();
   const favorite = () => { toggleFavorite({ listingGameId: listing.id }).catch(() => {}); };
 
   if (horizontal) {

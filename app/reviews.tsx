@@ -5,16 +5,15 @@ import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
+import { useMyGivenReviews, useMyTransactions } from '@/hooks/api';
 import { useAllVehicles } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
-import { useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 export default function ReviewsScreen() {
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
-  const transactions = useQuery(api.transactions.mine) ?? [];
-  const reviewedIds = useQuery(api.reviews.myGivenTransactionIds) ?? [];
+  const transactions = useMyTransactions();
+  const reviewedIds = useMyGivenReviews();
   const vehicles = useAllVehicles();
   const eligible = transactions
     .filter((transaction) => (transaction.buyerId === player.id && transaction.sellerType === 'player') || (transaction.sellerId === player.id && transaction.buyerType === 'player'))

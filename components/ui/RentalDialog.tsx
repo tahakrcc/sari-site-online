@@ -1,10 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useMutation, useQuery } from 'convex/react';
 
 import { colors, spacing } from '@/constants/theme';
-import { api } from '@/convex/_generated/api';
 import { formatPrice } from '@/data/mock';
+import { useRentalMutations, useRentalRequestsForListing } from '@/hooks/api';
 
 const DAY = 24 * 60 * 60 * 1000;
 const WEEKDAYS = ['Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct', 'Pz'];
@@ -21,8 +20,8 @@ function monthGrid(year: number, month: number) {
 }
 
 export function RentalDialog({ visible, listingGameId, unitPrice, unitLabel = 'gün', onClose }: { visible: boolean; listingGameId: string; unitPrice: number; unitLabel?: string; onClose: () => void }) {
-  const booked = useQuery(api.rentals.forListing, visible ? { listingGameId } : 'skip') ?? [];
-  const request = useMutation(api.rentals.request);
+  const booked = useRentalRequestsForListing(visible ? listingGameId : undefined);
+  const { requestRental: request } = useRentalMutations();
   const [startDate, setStartDate] = useState<number | null>(null);
   const [days, setDays] = useState(1);
   const [monthOffset, setMonthOffset] = useState(0);

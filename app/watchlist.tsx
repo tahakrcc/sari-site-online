@@ -5,14 +5,13 @@ import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
+import { useMyAlerts, useMyFavorites } from '@/hooks/api';
 import { useAllListings } from '@/hooks/useMarketData';
 import { useClassifiedListings } from '@/hooks/useClassifiedData';
-import { useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 export default function WatchlistScreen() {
   const router = useRouter(); const listings = useAllListings(); const classifiedListings = useClassifiedListings();
-  const favorites = useQuery(api.watchlist.myFavorites) ?? []; const alerts = useQuery(api.watchlist.myAlerts) ?? [];
+  const favorites = useMyFavorites(); const alerts = useMyAlerts();
   return <View style={styles.screen}><MarketHeader title="Favorilerim" compact onBack={() => router.back()} /><ScrollView contentContainerStyle={styles.content}>
     <View style={styles.summary}><Text style={styles.summaryValue}>{favorites.length}</Text><Text style={styles.summaryText}>favori ilan · {alerts.filter((alert) => alert.active).length} aktif fiyat alarmı</Text></View>
     {favorites.map((favorite) => { const listing = listings.find((item) => item.id === favorite.listingId); const classified = classifiedListings.find((item) => item.id === favorite.listingId); const active = Boolean(listing || classified); const alert = alerts.find((item) => item.listingId === favorite.listingId); return <Pressable key={favorite.id} accessibilityLabel={`${favorite.title} favorisi`} onPress={() => classified ? router.push(`/classified/${classified.id}`) : listing ? router.push(`/listing/${listing.id}`) : undefined} style={styles.card}><View style={styles.icon}><AppIcon name="heart" size={20} color={colors.brandBlue} /></View><View style={styles.copy}><View style={styles.top}><Text style={styles.title}>{favorite.title}</Text><Text style={[styles.status, !active && styles.closed]}>{active ? 'AKTİF' : 'KAPANDI'}</Text></View><Text style={styles.id}>{classified ? 'GENEL İLAN' : favorite.vehicleId ?? 'İLAN'}</Text><Text style={styles.price}>{formatPrice(listing?.price ?? classified?.price ?? favorite.priceAtSave)}</Text>{alert && <Text style={styles.alert}>{alert.active ? `Alarm: ${formatPrice(alert.targetPrice)}` : 'Alarm tamamlandı'}</Text>}</View><AppIcon name="right" size={15} color={colors.subtle} /></Pressable>; })}

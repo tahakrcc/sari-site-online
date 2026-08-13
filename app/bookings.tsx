@@ -1,13 +1,12 @@
 import { useRouter } from 'expo-router';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useState } from 'react';
-import { useMutation, useQuery } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
-import { api } from '@/convex/_generated/api';
 import { formatPrice } from '@/data/mock';
+import { useMyRentals, useRentalMutations } from '@/hooks/api';
 
 const MONTHS = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
 const fmt = (ms: number) => { const d = new Date(ms); return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`; };
@@ -17,10 +16,8 @@ const STATUS: Record<string, [string, string]> = {
 
 export default function BookingsScreen() {
   const router = useRouter();
-  const data = useQuery(api.rentals.mine) ?? { asRenter: [], asOwner: [] };
-  const respond = useMutation(api.rentals.respond);
-  const repair = useMutation(api.rentals.repairRental);
-  const clean = useMutation(api.rentals.cleanRental);
+  const data = useMyRentals();
+  const { respondToRental: respond, repairRental: repair, cleanRental: clean } = useRentalMutations();
   const [tab, setTab] = useState<'incoming' | 'sent'>('incoming');
 
   const act = (bookingId: string, action: 'confirm' | 'reject' | 'cancel') =>

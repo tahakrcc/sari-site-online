@@ -1,16 +1,15 @@
 import { StyleSheet, Text, Pressable } from 'react-native';
-import { useMutation, useQuery } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { colors } from '@/constants/theme';
-import { api } from '@/convex/_generated/api';
+import { usePublicProfile, useToggleFollowMutation } from '@/hooks/api';
 
 // İlan sahibinin yanında takip et / takip ediliyor rozeti. Sistem hesabı veya
 // kendi ilanında görünmez.
 export function FollowButton({ playerId }: { playerId?: string }) {
   const valid = Boolean(playerId && playerId !== 'system-market');
-  const profile = useQuery(api.players.publicProfile, valid ? { playerId: playerId as any } : 'skip');
-  const toggleFollow = useMutation(api.players.toggleFollow);
+  const profile = usePublicProfile(valid ? playerId : undefined);
+  const toggleFollow = useToggleFollowMutation();
   if (!valid || !profile || profile.isSelf) return null;
   const following = profile.isFollowing;
   return (

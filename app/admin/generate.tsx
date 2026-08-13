@@ -1,12 +1,11 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useMutation } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
-import { api } from '@/convex/_generated/api';
+import { useAdminMutations } from '@/hooks/api';
 import { usePlayerStore } from '@/store/player';
 
 type Kind = 'vehicle-sale' | 'vehicle-rent';
@@ -18,7 +17,7 @@ const KINDS: { id: Kind; label: string; sub: string; mono: string; owner: string
 export default function GenerateScreen() {
   const router = useRouter();
   const role = usePlayerStore((state) => state.player.role);
-  const generate = useMutation(api.admin.generateRandom);
+  const { generateRandomListings: generate } = useAdminMutations();
   const [kind, setKind] = useState<Kind>('vehicle-sale');
   const [count, setCount] = useState(5);
   const [busy, setBusy] = useState(false);

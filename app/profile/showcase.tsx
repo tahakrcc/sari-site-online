@@ -5,16 +5,15 @@ import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { VehicleArtwork } from '@/components/ui/VehicleArtwork';
 import { colors, radius, spacing } from '@/constants/theme';
+import { useToggleShowcaseMutation } from '@/hooks/api';
 import { useAllVehicles } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
-import { useMutation } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 export default function ShowcaseScreen() {
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
   const vehicles = useAllVehicles();
-  const toggleShowcase = useMutation(api.players.toggleShowcase);
+  const toggleShowcase = useToggleShowcaseMutation();
   const toggleShowcaseVehicle = (vehicleId: string) => { toggleShowcase({ vehicleGameId: vehicleId }).catch(() => {}); };
   const ownedVehicles = player.ownedVehicleIds
     .map((id) => vehicles.find((vehicle) => vehicle.id === id))

@@ -7,11 +7,10 @@ import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
 import { colors, radius, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { levelProgressPercent } from '@/data/levels';
+import { useIncomingRentalCount, useMyClassifiedListings, useMyListings } from '@/hooks/api';
 import { useAllVehicles } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { useAuthActions } from '@convex-dev/auth/react';
-import { useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 import { classifiedSections } from '@/data/classifieds';
 
 const achievementGoals = [
@@ -39,9 +38,9 @@ export default function ProfileScreen() {
   const portfolio = [
     { key: 'garage', label: 'Garaj', sub: 'araç', count: ownedVehicles.length, mono: 'VA' },
   ];
-  const activeVehicleListings = (useQuery(api.listings.mine) ?? []).length;
-  const activeClassifiedListings = (useQuery(api.classifieds.mine) ?? []).filter((l: any) => l.section in classifiedSections).length;
-  const pendingRentals = useQuery(api.rentals.incomingPendingCount) ?? 0;
+  const activeVehicleListings = useMyListings().length;
+  const activeClassifiedListings = useMyClassifiedListings().filter((l: any) => l.section in classifiedSections).length;
+  const pendingRentals = useIncomingRentalCount();
   const totalActiveListings = activeVehicleListings + activeClassifiedListings;
 
   const stats = [

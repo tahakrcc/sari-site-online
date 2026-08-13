@@ -15,15 +15,14 @@ import { useState, Suspense } from 'react';
 import { Modal, SafeAreaView } from 'react-native';
 import { useIsFocused } from '@/hooks/useIsFocused';
 import { colors, spacing } from '@/constants/theme';
+import { usePublicProfile, useToggleFollowMutation } from '@/hooks/api';
 import { useAllListings, useAllVehicles } from '@/hooks/useMarketData';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 export default function GalleryProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const profile = useQuery(api.players.publicProfile, id ? { playerId: id as any } : 'skip');
-  const toggleFollowPlayer = useMutation(api.players.toggleFollow);
+  const profile = usePublicProfile(id);
+  const toggleFollowPlayer = useToggleFollowMutation();
   const listings = useAllListings().filter((listing) => listing.sellerId === id);
   const vehicles = useAllVehicles();
   const isOwn = profile?.isSelf ?? false;

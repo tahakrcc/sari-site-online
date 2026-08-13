@@ -9,8 +9,7 @@ import { vehicleCatalog, vehicleColors } from '@/data/catalog';
 import { formatPrice } from '@/data/mock';
 import { usePlayerStore } from '@/store/player';
 import { VehicleFuel, VehicleRarity, VehicleTransmission } from '@/types/vehicle';
-import { useMutation } from 'convex/react';
-import { api } from '@/convex/_generated/api';
+import { useAdminMutations } from '@/hooks/api';
 
 const conditionPresets = [
   { label: 'Çok iyi', value: 92 },
@@ -38,7 +37,7 @@ const initialAuctionEnd = toLocalDateTimeInput(new Date(Date.now() + 10 * 60_000
 export default function NewAdminVehicleScreen() {
   const router = useRouter();
   const role = usePlayerStore((state) => state.player.role);
-  const createSystemVehicle = useMutation(api.admin.createSystemVehicle);
+  const { createSystemVehicle } = useAdminMutations();
   const [brandIndex, setBrandIndex] = useState(0);
   const [modelIndex, setModelIndex] = useState(0);
   const [trimIndex, setTrimIndex] = useState(0);

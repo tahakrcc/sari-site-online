@@ -7,12 +7,11 @@ import { MarketHeader } from '@/components/ui/MarketHeader';
 import { BodyConditionSelector } from '@/components/vehicle/BodyConditionSelector';
 import { colors, spacing } from '@/constants/theme';
 import { formatMileage, formatPrice } from '@/data/mock';
+import { useInspectionMutations, useMyReports } from '@/hooks/api';
 import { useListingById, useVehicleById } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { calculateInspectionFee } from '@/types/inspection';
 import { createOriginalBodyCondition } from '@/types/market';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 export default function InspectionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -20,8 +19,8 @@ export default function InspectionScreen() {
   const listing = useListingById(id);
   const vehicle = useVehicleById(listing?.vehicleId);
   const player = usePlayerStore((state) => state.player);
-  const reports = useQuery(api.inspections.myReports) ?? [];
-  const runInspection = useMutation(api.inspections.runInspection);
+  const reports = useMyReports();
+  const { runInspection } = useInspectionMutations();
   const [error, setError] = useState('');
   const report = reports.find((item) => item.listingId === id);
   const fee = calculateInspectionFee(listing?.price ?? 0);

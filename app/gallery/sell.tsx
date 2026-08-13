@@ -1,14 +1,13 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useMutation, useQuery } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
+import { useGalleryDealMutations, usePublicProfile } from '@/hooks/api';
 import { useMyVehicles } from '@/hooks/useMarketData';
-import { api } from '@/convex/_generated/api';
 
 const commissionCapForLevel = (level: number) => (level >= 25 ? 6 : level >= 15 ? 8 : 10);
 
@@ -17,9 +16,9 @@ export default function GallerySellScreen() {
   const params = useLocalSearchParams<{ galleryId?: string; vehicleId?: string; buyRequestId?: string; maxPrice?: string }>();
   const galleryId = params.galleryId;
   const buyRequestId = params.buyRequestId;
-  const gallery = useQuery(api.players.publicProfile, galleryId ? { playerId: galleryId as any } : 'skip');
+  const gallery = usePublicProfile(galleryId);
   const myVehicles = useMyVehicles();
-  const request = useMutation(api.galleryDeals.requestToGallery);
+  const { requestToGallery: request } = useGalleryDealMutations();
 
   const [vehicleId, setVehicleId] = useState<string | undefined>(params.vehicleId);
   const [mode, setMode] = useState<'outright' | 'consignment'>(buyRequestId ? 'outright' : 'outright');

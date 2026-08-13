@@ -1,16 +1,15 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useQuery } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
 import { colors, radius, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
+import { useActiveRentals } from '@/hooks/api';
 import { useAllListings, useAllVehicles } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
-import { api } from '@/convex/_generated/api';
 
 type Tab = 'garage';
 const TABS: { id: Tab; label: string; mono: string }[] = [
@@ -22,7 +21,7 @@ export default function InventoryScreen() {
   const player = usePlayerStore((state) => state.player);
   const allVehicles = useAllVehicles();
   const allListings = useAllListings();
-  const rentals = useQuery(api.rentals.activeRentals) ?? { asRenter: [], asOwner: [] };
+  const rentals = useActiveRentals();
   const rentedOutByVehicle = new Map(rentals.asOwner.filter((r) => r.vehicleId).map((r) => [r.vehicleId, r]));
   const [tab, setTab] = useState<Tab>('garage');
 

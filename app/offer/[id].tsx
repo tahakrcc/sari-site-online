@@ -6,28 +6,18 @@ import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
+import { useOfferMutations, useOffersForListing } from '@/hooks/api';
 import { useListingById, useVehicleById } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { VehicleOffer } from '@/types/offer';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 export default function OfferScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const listing = useListingById(id);
   const player = usePlayerStore((state) => state.player);
-  const rawOffers = useQuery(api.offers.forListing, id ? { listingGameId: id } : 'skip') ?? [];
-  const submitOffer = useMutation(api.offers.submit);
-  const respondToOffer = useMutation(api.offers.respond);
-  // sunucu şeklini ekranın beklediği VehicleOffer şekline eşle (listingId/vehicleId)
-  const relatedOffers = rawOffers.map((offer) => ({
-    ...offer,
-    listingId: offer.listingGameId,
-    vehicleId: offer.vehicleGameId,
-    createdAt: new Date(offer.createdAt).toISOString(),
-    updatedAt: new Date(offer.updatedAt).toISOString(),
-  })) as unknown as VehicleOffer[];
+  const relatedOffers = useOffersForListing(id);
+  const { submitOffer, respondToOffer } = useOfferMutations();
   const vehicle = useVehicleById(listing?.vehicleId ?? relatedOffers[0]?.vehicleId);
   const isSeller = listing?.sellerId === player.id || relatedOffers.some((offer) => offer.sellerId === player.id);
   const ownOffer = relatedOffers.find((offer) => offer.buyerId === player.id);

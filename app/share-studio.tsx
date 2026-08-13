@@ -3,7 +3,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { captureRef } from 'react-native-view-shot';
-import { useQuery } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
@@ -11,7 +10,7 @@ import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
 import { colors, spacing } from '@/constants/theme';
 import { useAllVehicles } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
-import { api } from '@/convex/_generated/api';
+import { useMyTransactions } from '@/hooks/api';
 
 type Scene = 'studio' | 'sunset' | 'city' | 'track';
 type Pose = 'side' | 'front' | 'dynamic';
@@ -44,7 +43,7 @@ function buildShareTypes(opts: { vehicle?: { id: string; rarity?: string }; show
 }
 
 export default function ShareStudioScreen() {
-  const { vehicleId } = useLocalSearchParams<{ vehicleId?: string }>(); const router = useRouter(); const player = usePlayerStore((state) => state.player); const allVehicles = useAllVehicles(); const owned = player.ownedVehicleIds.map((id) => allVehicles.find((vehicle) => vehicle.id === id)).filter((vehicle) => vehicle !== undefined); const initialIndex = Math.max(0, owned.findIndex((vehicle) => vehicle.id === vehicleId)); const [vehicleIndex, setVehicleIndex] = useState(initialIndex); const [scene, setScene] = useState<Scene>('studio'); const [pose, setPose] = useState<Pose>('dynamic'); const [shareType, setShareType] = useState<ShareType>('new_car'); const [plate, setPlate] = useState('34 SS 001'); const [status, setStatus] = useState(''); const cardRef = useRef<View>(null); const vehicle = owned[vehicleIndex] ?? owned[0]; const myTx = useQuery(api.transactions.mine) ?? []; const wonAtAuction = !!vehicle && (myTx as any[]).some((t) => t.vehicleGameId === vehicle.id && t.buyerId === player.id && t.source === 'auction'); const milestone = player.stats.saleCount >= 10 ? Math.floor(player.stats.saleCount / 10) * 10 : 0; const available = buildShareTypes({ vehicle, showcaseIds: player.showcaseVehicleIds, awards: player.garageContestAwards?.length ?? 0, wonAtAuction, milestone }); const typeMeta = available.find((item) => item.id === shareType) ?? available[0];
+  const { vehicleId } = useLocalSearchParams<{ vehicleId?: string }>(); const router = useRouter(); const player = usePlayerStore((state) => state.player); const allVehicles = useAllVehicles(); const owned = player.ownedVehicleIds.map((id) => allVehicles.find((vehicle) => vehicle.id === id)).filter((vehicle) => vehicle !== undefined); const initialIndex = Math.max(0, owned.findIndex((vehicle) => vehicle.id === vehicleId)); const [vehicleIndex, setVehicleIndex] = useState(initialIndex); const [scene, setScene] = useState<Scene>('studio'); const [pose, setPose] = useState<Pose>('dynamic'); const [shareType, setShareType] = useState<ShareType>('new_car'); const [plate, setPlate] = useState('34 SS 001'); const [status, setStatus] = useState(''); const cardRef = useRef<View>(null); const vehicle = owned[vehicleIndex] ?? owned[0]; const myTx = useMyTransactions(); const wonAtAuction = !!vehicle && (myTx as any[]).some((t) => t.vehicleGameId === vehicle.id && t.buyerId === player.id && t.source === 'auction'); const milestone = player.stats.saleCount >= 10 ? Math.floor(player.stats.saleCount / 10) * 10 : 0; const available = buildShareTypes({ vehicle, showcaseIds: player.showcaseVehicleIds, awards: player.garageContestAwards?.length ?? 0, wonAtAuction, milestone }); const typeMeta = available.find((item) => item.id === shareType) ?? available[0];
   useEffect(() => { if (!available.some((a) => a.id === shareType)) setShareType('new_car'); }, [vehicleIndex, wonAtAuction, milestone]);
   const generate = async () => { if (!cardRef.current || !vehicle) return; setStatus('Görsel hazırlanıyor…'); try { if (Platform.OS === 'web') { let carImageBase64; const canvasEl = document.querySelector('canvas'); if (canvasEl) carImageBase64 = canvasEl.toDataURL('image/png'); await downloadWebCard({ vehicle, headline: typeMeta.headline, owner: player.gallery?.name ?? player.displayName, plate, scene, carImageBase64 }); setStatus('1080 × 1350 PNG indirildi.'); return; } const uri = await captureRef(cardRef, { format: 'png', quality: 1, width: 1080, height: 1350, result: 'tmpfile' }); if (await Sharing.isAvailableAsync()) { await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: 'Sarı Site Online paylaşım görseli', UTI: 'public.png' }); setStatus('Paylaşım görseli hazır.'); } else setStatus('1080 × 1350 PNG hazır. Paylaşım menüsü bu ortamda desteklenmiyor.'); } catch { setStatus('Görsel oluşturulamadı. Lütfen tekrar deneyin.'); } };
   if (!vehicle) return <View style={styles.screen}><MarketHeader title="Paylaşım Stüdyosu" compact onBack={() => router.back()} /><View style={styles.missing}><Text style={styles.missingTitle}>Paylaşım için sahip olduğunuz araç bulunmuyor.</Text></View></View>;

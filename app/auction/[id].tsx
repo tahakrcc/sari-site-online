@@ -12,7 +12,6 @@ import { useVehicleById } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { VehicleAuction } from '@/types/auction';
 import { useAuctionMutations, useAuctions, useAuction } from '@/hooks/api';
-import { api } from '@/convex/_generated/api';
 
 export default function AuctionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();

@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useMutation, useQuery } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { colors, spacing } from '@/constants/theme';
-import { api } from '@/convex/_generated/api';
+import { useDidReport, useReportMutations } from '@/hooks/api';
 
 const REASONS = ['Yanıltıcı bilgi / sahte ilan', 'Yanlış kategori veya konum', 'Uygunsuz içerik', 'Fiyat gerçekçi değil', 'Dolandırıcılık şüphesi', 'Diğer'];
 
@@ -14,8 +13,8 @@ export function ReportButton({ listingGameId, listingKind, style, textStyle }: {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const submit = useMutation(api.reports.submit);
-  const already = useQuery(api.reports.didReport, { listingGameId }) ?? false;
+  const { submitReport: submit } = useReportMutations();
+  const already = useDidReport(listingGameId) ?? false;
 
   const send = async () => {
     if (!reason) { setError('Bir neden seçin.'); return; }

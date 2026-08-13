@@ -11,7 +11,6 @@ import { useAllListings, useAllVehicles } from '@/hooks/useMarketData';
 import { VehicleRarity } from '@/types/vehicle';
 import { VehicleAuction } from '@/types/auction';
 import { useAuctions } from '@/hooks/api';
-import { api } from '@/convex/_generated/api';
 
 export default function CollectionsScreen() {
   const router = useRouter();

@@ -11,7 +11,8 @@ export function useThread(listingGameId?: string, buyerId?: string) {
 
 export function useMessagingMutations() {
   const ensureThread = useMutation(api.messaging.ensureThread);
-  const sendMessage = useMutation(api.messaging.sendPreset);
+  const sendPreset = useMutation(api.messaging.sendPreset);
   const markRead = useMutation(api.messaging.markRead);
-  return { ensureThread, sendMessage, markRead };
+  const deleteThread = useMutation(api.messaging.deleteThread);
+  return { ensureThread, sendPreset, markRead, deleteThread };
 }

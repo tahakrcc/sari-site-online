@@ -6,11 +6,10 @@ import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
-import { useMutation, useQuery } from 'convex/react';
-import { api } from '@/convex/_generated/api';
+import { useListingMutations, useMyListings } from '@/hooks/api';
 
 export default function PromoteListingScreen() {
-  const router = useRouter(); const ownListings = useQuery(api.listings.mine) ?? []; const promoteListing = useMutation(api.listings.promoteListing); const [selectedId, setSelectedId] = useState(''); const [watching, setWatching] = useState(false); const [seconds, setSeconds] = useState(5); const [message, setMessage] = useState(''); const usedToday = ownListings.some((listing) => listing.promotionExpiresAt && Date.parse(listing.promotionExpiresAt) > Date.now()); const selected = ownListings.find((listing) => listing.id === (selectedId || ownListings[0]?.id));
+  const router = useRouter(); const ownListings = useMyListings(); const { promoteListing } = useListingMutations(); const [selectedId, setSelectedId] = useState(''); const [watching, setWatching] = useState(false); const [seconds, setSeconds] = useState(5); const [message, setMessage] = useState(''); const usedToday = ownListings.some((listing) => listing.promotionExpiresAt && Date.parse(listing.promotionExpiresAt) > Date.now()); const selected = ownListings.find((listing) => listing.id === (selectedId || ownListings[0]?.id));
   useEffect(() => { if (!selectedId && ownListings[0]) setSelectedId(ownListings[0].id); }, [ownListings, selectedId]);
   useEffect(() => { if (!watching) return; if (seconds <= 0) { const target = selectedId || ownListings[0]?.id; if (target) promoteListing({ gameId: target }).then(() => setMessage('İlanınız 6 saat boyunca öne çıkarıldı.')).catch((error) => setMessage(error instanceof Error ? error.message : 'İlan öne çıkarılamadı.')); setWatching(false); return; } const timer = setTimeout(() => setSeconds((value) => value - 1), 1000); return () => clearTimeout(timer); }, [ownListings, promoteListing, seconds, selectedId, watching]);
   const buttonLabel = useMemo(() => usedToday ? 'Bugünkü hak kullanıldı' : watching ? `Ödüllü reklam · ${seconds}` : 'İsteğe bağlı reklamı izle', [seconds, usedToday, watching]);

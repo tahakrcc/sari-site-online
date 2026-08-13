@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
-import { useMutation, useQuery } from 'convex/react';
 
-import { api } from '@/convex/_generated/api';
+import { useMe, useSyncAchievementsMutation } from '@/hooks/api';
+import { useMyVehicles } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { Player, ProfileFrame } from '@/types/player';
 
@@ -9,9 +9,9 @@ import { Player, ProfileFrame } from '@/types/player';
 // state.player okuyan tüm mevcut ekranlar hiç değişmeden canlı/çok oyunculu veriye geçer.
 // Yazma işlemleri Convex mutation'ları üzerinden yapılır (store action'ları değil).
 export function PlayerSync() {
-  const me = useQuery(api.players.me);
-  const mine = useQuery(api.vehicles.mine);
-  const syncAchievements = useMutation(api.players.syncAchievements);
+  const me = useMe();
+  const mine = useMyVehicles();
+  const syncAchievements = useSyncAchievementsMutation();
 
   useEffect(() => {
     if (me) syncAchievements({}).catch(() => undefined);

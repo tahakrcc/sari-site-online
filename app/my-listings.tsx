@@ -1,16 +1,15 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useMutation, useQuery } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
 import { AmountDialog } from '@/components/ui/AmountDialog';
 import { colors, spacing } from '@/constants/theme';
-import { api } from '@/convex/_generated/api';
 import { formatPrice } from '@/data/mock';
 import { classifiedSections } from '@/data/classifieds';
+import { useClassifiedMutations, useListingMutations, useMyClassifiedListings, useMyListings } from '@/hooks/api';
 
 function confirmAction(title: string, message: string, onConfirm: () => void) {
   if (Platform.OS === 'web') {
@@ -25,13 +24,10 @@ function confirmAction(title: string, message: string, onConfirm: () => void) {
 
 export default function MyListingsScreen() {
   const router = useRouter();
-  const listings = useQuery(api.listings.mine) ?? [];
-  const classifiedListings = (useQuery(api.classifieds.mine) ?? []).filter((l: any) => l.section in classifiedSections);
-  const promote = useMutation(api.listings.promoteListing);
-  const remove = useMutation(api.listings.remove);
-  const removeClassified = useMutation(api.classifieds.remove);
-  const promoteClassified = useMutation(api.classifieds.promote);
-  const updateClassifiedPrice = useMutation(api.classifieds.updatePrice);
+  const listings = useMyListings();
+  const classifiedListings = useMyClassifiedListings().filter((l: any) => l.section in classifiedSections);
+  const { promoteListing: promote, removeListing: remove } = useListingMutations();
+  const { removeClassified, promoteClassified, updateClassifiedPrice } = useClassifiedMutations();
   const [priceEdit, setPriceEdit] = useState<{ gameId: string; price: number } | null>(null);
   const now = Date.now();
 

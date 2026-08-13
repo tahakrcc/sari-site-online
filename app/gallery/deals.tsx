@@ -1,14 +1,13 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useMutation, useQuery } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { AmountDialog } from '@/components/ui/AmountDialog';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
-import { api } from '@/convex/_generated/api';
+import { useBuyRequestMutations, useGalleryDealMutations, useIncomingGalleryDeals, useMyBuyRequests, useMyGalleryDeals } from '@/hooks/api';
 
 const statusLabel: Record<string, string> = {
   pending: 'Bekliyor', countered: 'Karşı teklif', accepted: 'Kabul edildi', rejected: 'Reddedildi', cancelled: 'İptal',
@@ -16,11 +15,11 @@ const statusLabel: Record<string, string> = {
 
 export default function GalleryDealsScreen() {
   const router = useRouter();
-  const incoming = useQuery(api.galleryDeals.incoming) ?? [];
-  const mine = useQuery(api.galleryDeals.mine) ?? [];
-  const myRequests = useQuery(api.buyRequests.mine) ?? [];
-  const respond = useMutation(api.galleryDeals.respond);
-  const closeRequest = useMutation(api.buyRequests.close);
+  const incoming = useIncomingGalleryDeals();
+  const mine = useMyGalleryDeals();
+  const myRequests = useMyBuyRequests();
+  const { respondToGalleryDeal: respond } = useGalleryDealMutations();
+  const { closeBuyRequest: closeRequest } = useBuyRequestMutations();
 
   const [counterFor, setCounterFor] = useState<string | null>(null);
 

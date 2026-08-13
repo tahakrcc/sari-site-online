@@ -1,7 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useMutation } from 'convex/react';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
@@ -10,7 +9,7 @@ import { colors, radius, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { vehicleCatalog, vehicleColors } from '@/data/catalog';
 import { VehicleColor } from '@/types/vehicle';
-import { api } from '@/convex/_generated/api';
+import { useBuyRequestMutations } from '@/hooks/api';
 
 const SUV_BRANDS = new Set(['Nord', 'Nomad', 'Torq', 'Vektor']);
 function inferCategory(brand?: string, fuel?: string): 'automobile' | 'suv' | 'electric' {
@@ -21,7 +20,7 @@ function inferCategory(brand?: string, fuel?: string): 'automobile' | 'suv' | 'e
 
 export default function NewBuyRequestScreen() {
   const router = useRouter();
-  const create = useMutation(api.buyRequests.create);
+  const { createBuyRequest: create } = useBuyRequestMutations();
 
   const [open, setOpen] = useState<'brand' | 'model' | null>('brand');
   const [brand, setBrand] = useState<string | undefined>();

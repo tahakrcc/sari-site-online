@@ -4,14 +4,13 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text
 
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, radius, spacing } from '@/constants/theme';
+import { useUpdateProfileMutation } from '@/hooks/api';
 import { usePlayerStore } from '@/store/player';
-import { useMutation } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 
 export default function EditProfileScreen() {
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
-  const updateProfile = useMutation(api.players.updateProfile);
+  const updateProfile = useUpdateProfileMutation();
   const [displayName, setDisplayName] = useState(player.displayName);
   const [username, setUsername] = useState(player.username);
   const [city, setCity] = useState(player.city);
