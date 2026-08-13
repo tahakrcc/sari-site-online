@@ -22,3 +22,21 @@ npm run check
 Oyuncu bakiyesi, araç sahipliği, ilanlar, teklifler ve işlemler Convex üzerinde sunucu otoritesiyle tutulur. Statik kataloglar yalnızca admin seed işlemi ve sunum yardımcıları için kullanılır.
 
 Aktif pazar bölümleri vasıta satışı ve araç kiralamadır. Emlak ve ikinci el eşya özellikleri arşivlenmiş olup aktif uygulama akışında kullanılmaz.
+
+## Mağaza derlemeleri
+
+Yerel native yapılandırma ve üretim bundle kontrolü:
+
+```bash
+npx expo prebuild --clean
+npx expo export --platform all
+```
+
+EAS profilleri `eas.json` içinde tanımlıdır. Depo ilk kez bir EAS projesine bağlandıktan sonra mağaza derlemeleri şu komutla alınabilir:
+
+```bash
+npx eas-cli init
+npx eas-cli build --profile production --platform all
+```
+
+`eas init` hesap üzerinde proje oluşturduğu veya mevcut projeye bağlandığı için yalnızca yetkili hesapla bir kez çalıştırılmalıdır. Mağaza gönderiminden önce sürüm numarası, mağaza metinleri, ekran görüntüleri, gizlilik beyanları ve imzalama bilgileri ayrıca doğrulanmalıdır.

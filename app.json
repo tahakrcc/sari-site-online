@@ -10,18 +10,14 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.sarisite.online",
-      "infoPlist": {
-        "NSCameraUsageDescription": "İlan verirken aracınızın fotoğrafını çekebilmeniz için kameraya erişim izni gereklidir.",
-        "NSPhotoLibraryUsageDescription": "İlan verirken galerinizden fotoğraf seçebilmeniz için fotoğraf kitaplığına erişim izni gereklidir."
+      "buildNumber": "1",
+      "config": {
+        "usesNonExemptEncryption": false
       }
     },
     "android": {
       "package": "com.sarisite.online",
-      "permissions": [
-        "CAMERA",
-        "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE"
-      ],
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#F4C430",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -46,7 +42,12 @@
         }
       ],
       "expo-sharing",
-      "expo-secure-store"
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
