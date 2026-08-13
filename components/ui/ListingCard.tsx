@@ -1,15 +1,16 @@
 import { Pressable, StyleSheet, Text, View, Image } from 'react-native';
+import { memo } from 'react';
 
 import { colors, radius, shadow, spacing } from '@/constants/theme';
 import { formatMileage, formatPrice } from '@/data/mock';
 import { Listing } from '@/types/market';
-import { VehicleCanvas } from '../3d/VehicleCanvas';
 import { AppIcon } from './AppIcon';
+import { VehicleArtwork } from './VehicleArtwork';
 import { useMyFavorites, useWatchlistMutations } from '@/hooks/api';
 
 type Props = { listing: Listing; onPress: () => void; horizontal?: boolean };
 
-export function ListingCard({ listing, onPress, horizontal = false }: Props) {
+export const ListingCard = memo(function ListingCard({ listing, onPress, horizontal = false }: Props) {
   const favorites = useMyFavorites();
   const isFavorite = favorites.some((item) => item.listingId === listing.id);
   const { toggleFavorite } = useWatchlistMutations();
@@ -21,8 +22,8 @@ export function ListingCard({ listing, onPress, horizontal = false }: Props) {
         {listing.photoUrls && listing.photoUrls.length > 0 ? (
           <Image source={{ uri: listing.photoUrls[0] }} style={styles.thumbnail} />
         ) : (
-          <View style={{ width: 140, height: 90, borderRadius: radius.md, overflow: 'hidden' }}>
-            <VehicleCanvas color={listing.color as any} category={listing.category as any} brand={listing.brand} autoRotate={true} />
+          <View style={styles.artworkThumbnail}>
+            <VehicleArtwork color={listing.color} category={listing.category} compact />
           </View>
         )}
         <View style={styles.horizontalContent}>
@@ -45,9 +46,7 @@ export function ListingCard({ listing, onPress, horizontal = false }: Props) {
         {listing.photoUrls && listing.photoUrls.length > 0 ? (
           <Image source={{ uri: listing.photoUrls[0] }} style={styles.coverImage} />
         ) : (
-          <View style={{ width: '100%', height: 160, overflow: 'hidden' }}>
-            <VehicleCanvas color={listing.color as any} category={listing.category as any} brand={listing.brand} autoRotate={true} />
-          </View>
+          <VehicleArtwork color={listing.color} category={listing.category} />
         )}
         {listing.rarity && listing.rarity !== 'standard' ? <Text style={[styles.featured, listing.rarity === 'unique' && styles.uniqueBadge]}>{rarityLabel(listing.rarity)}{listing.serialNumber ? ` ${listing.serialNumber}` : ''}</Text> : listing.featured && <Text style={styles.featured}>ÖNE ÇIKAN</Text>}
         <Pressable accessibilityLabel={`${listing.brand} ${listing.model} ${isFavorite ? 'favoriden çıkar' : 'favoriye ekle'}`} onPress={(event) => { event.stopPropagation(); favorite(); }} style={styles.favorite}><AppIcon name="heart" size={19} color={isFavorite ? colors.danger : colors.ink} /></Pressable>
@@ -69,7 +68,7 @@ export function ListingCard({ listing, onPress, horizontal = false }: Props) {
       </View>
     </Pressable>
   );
-}
+}, (previous, next) => previous.listing === next.listing && previous.horizontal === next.horizontal);
 
 const styles = StyleSheet.create({
   card: { backgroundColor: colors.surface, borderRadius: radius.lg, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, ...shadow },
@@ -91,6 +90,7 @@ const styles = StyleSheet.create({
   favorite: { position: 'absolute', right: spacing.sm, top: spacing.sm, width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.88)', alignItems: 'center', justifyContent: 'center' },
   horizontal: { minHeight: 112, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, padding: spacing.sm },
   thumbnail: { width: 140, height: 90, borderRadius: radius.md, resizeMode: 'cover' },
+  artworkThumbnail: { width: 140, height: 90, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderRadius: radius.md, backgroundColor: '#E9EBEE' },
   horizontalContent: { flex: 1, paddingVertical: 1, paddingLeft: spacing.md },
   meta: { color: colors.muted, fontSize: 10, marginTop: 4 },
   promoted: { color: colors.primaryDark, fontSize: 8, fontWeight: '900', letterSpacing: 0.5, marginTop: 4 },

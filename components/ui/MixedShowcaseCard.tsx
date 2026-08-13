@@ -5,7 +5,7 @@ import { colors, spacing } from '@/constants/theme';
 import { ClassifiedListing, classifiedSections } from '@/data/classifieds';
 import { formatMileage, formatPrice } from '@/data/mock';
 import { Listing } from '@/types/market';
-import { VehicleCanvas } from '../3d/VehicleCanvas';
+import { VehicleArtwork } from './VehicleArtwork';
 
 export type MixedShowcaseItem =
   | { kind: 'vehicle'; id: string; listing: Listing }
@@ -22,7 +22,7 @@ export function MixedShowcaseCard({ item, onPress }: { item: MixedShowcaseItem; 
     title = `${listing.brand} ${listing.model} ${listing.trim}`;
     category = listing.categoryLabel ?? 'Vasıta';
     facts = `${listing.year} · ${formatMileage(listing.mileage)} · ${listing.transmission}`;
-    visual = <VehicleCanvas color={listing.color as any} category={listing.category as any} brand={listing.brand} autoRotate={true} />;
+    visual = <VehicleArtwork color={listing.color} category={listing.category} compact />;
   } else {
     const listing = item.listing;
     const section = classifiedSections[listing.section];
@@ -35,7 +35,7 @@ export function MixedShowcaseCard({ item, onPress }: { item: MixedShowcaseItem; 
     if (listing.section === 'rental') {
       const brand = listing.attributes.find((a) => a.label === 'Marka')?.value;
       const vehicleCategory = listing.category === 'motorcycle' ? 'motorcycle' : 'automobile';
-      visual = <VehicleCanvas color="white" category={vehicleCategory as any} brand={brand} autoRotate={true} />;
+      visual = <VehicleArtwork color="white" category={vehicleCategory} compact />;
     } else {
       visual = listing.photoUrls?.[0] ? <Image source={{ uri: listing.photoUrls[0] }} resizeMode="cover" style={styles.coverImage} /> : <><Text style={styles.visualSection}>{section.label.toLocaleUpperCase('tr-TR')}</Text><Text style={styles.monogram}>{listing.monogram}</Text></>;
     }

@@ -24,6 +24,7 @@ type Props = {
   controls?: boolean;
   // Çevre ışığı/yansıma preset'i (sahne seçimi). Aracın ışığını değiştirir.
   environmentPreset?: 'city' | 'sunset' | 'dawn' | 'night' | 'warehouse' | 'studio' | 'park' | 'lobby' | 'apartment' | 'forest';
+  preserveDrawingBuffer?: boolean;
 };
 
 // OrbitControls yerine kamerayı sabit bir poza yerleştirir (paylaşım pozları için).
@@ -37,13 +38,14 @@ function CameraRig({ position }: { position: [number, number, number] }) {
   return null;
 }
 
-export const VehicleCanvas = forwardRef<View, Props>(({ color, category = 'automobile', brand, autoRotate = true, style, plateText, galleryName, galleryTier = 1, backgroundColor, transparent = false, cameraPosition, controls = true, environmentPreset = 'city' }, ref) => {
+export const VehicleCanvas = forwardRef<View, Props>(({ color, category = 'automobile', brand, autoRotate = true, style, plateText, galleryName, galleryTier = 1, backgroundColor, transparent = false, cameraPosition, controls = true, environmentPreset = 'city', preserveDrawingBuffer = false }, ref) => {
   const isFocused = useIsFocused();
   const camPos = cameraPosition ?? [-5, 3, 6];
+  const animates = isFocused && controls && autoRotate;
 
   return (
     <View ref={ref} collapsable={false} style={[styles.container, style]}>
-      <Canvas frameloop={isFocused ? 'always' : 'never'} gl={{ preserveDrawingBuffer: true, alpha: true }} camera={{ position: camPos, fov: 45 }}>
+      <Canvas frameloop={animates ? 'always' : isFocused ? 'demand' : 'never'} dpr={[1, 1.5]} gl={{ preserveDrawingBuffer: preserveDrawingBuffer || !controls, alpha: true }} camera={{ position: camPos, fov: 45 }}>
         {!transparent && <color attach="background" args={[backgroundColor || '#E9EBEE']} />}
 
         {/* Işıklar */}
@@ -58,7 +60,7 @@ export const VehicleCanvas = forwardRef<View, Props>(({ color, category = 'autom
           {/* Çevre yansımaları için (daha gerçekçi metalik yüzeyler) */}
           <Environment preset={environmentPreset} />
           {/* Araba altı gölge */}
-          <ContactShadows resolution={1024} scale={20} blur={2} opacity={0.5} far={10} color="#000000" />
+          <ContactShadows resolution={512} scale={20} blur={2} opacity={0.5} far={10} color="#000000" />
         </Suspense>
 
         {/* Kontroller: sabit poz istenirse OrbitControls yerine kamerayı sabitle */}

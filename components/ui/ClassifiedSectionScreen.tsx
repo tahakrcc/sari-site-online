@@ -3,7 +3,6 @@ import { FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextIn
 import { useRouter } from 'expo-router';
 
 import { AppIcon } from '@/components/ui/AppIcon';
-import { AssetCanvas } from '@/components/3d/AssetCanvas';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { BottomTabBar } from '@/components/ui/BottomTabBar';
 import { colors, spacing } from '@/constants/theme';
@@ -74,7 +73,7 @@ export function ClassifiedSectionScreen({ section, initialCategory = '', embedde
 
   const renderCard = ({ item }: { item: (typeof source)[number] }) => (
     <Pressable accessibilityLabel={`${item.title} ilanını aç`} onPress={() => router.push(`/classified/${item.id}`)} style={styles.card}>
-      <View style={styles.visual}>{item.photoUrls?.[0] ? <Image source={{ uri: item.photoUrls[0] }} resizeMode="cover" style={styles.visualImage} /> : <AssetCanvas section={item.section} category={item.category} brand={item.title} autoRotate style={styles.visualImage} />}{item.featured ? <Text style={styles.featured}>ÖNE ÇIKAN</Text> : null}</View>
+      <View style={styles.visual}>{item.photoUrls?.[0] ? <Image source={{ uri: item.photoUrls[0] }} resizeMode="cover" style={styles.visualImage} /> : <View style={styles.visualMark}><Text style={styles.visualEyebrow}>KİRALIK</Text><Text style={styles.visualMonogram}>{item.monogram}</Text></View>}{item.featured ? <Text style={styles.featured}>ÖNE ÇIKAN</Text> : null}</View>
       <View style={styles.cardCopy}>
         <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
         <Text style={styles.cardMeta} numberOfLines={1}>{item.attributes.slice(0, 3).map((a) => `${a.value}`).join(' · ')}</Text>
@@ -91,7 +90,7 @@ export function ClassifiedSectionScreen({ section, initialCategory = '', embedde
 
     <View style={styles.resultRow}><View><Text style={styles.resultTitle}>{filters.category ? meta.categories.find((x) => x.id === filters.category)?.label : `Tüm ${meta.shortLabel} İlanları`}</Text><Text style={styles.resultCount}>{results.length} ilan bulundu</Text></View></View>
     <View style={styles.columnHeader}><Text style={styles.columnMain}>İLAN BİLGİLERİ</Text><Text style={styles.columnPrice}>FİYAT</Text></View>
-    <FlatList data={results.slice(0, 4)} keyExtractor={(item) => item.id} renderItem={renderCard} contentContainerStyle={styles.list} ItemSeparatorComponent={() => <View style={styles.separator} />} showsVerticalScrollIndicator={false} ListEmptyComponent={<View style={styles.empty}><Text style={styles.emptyTitle}>Bu ölçütlerde ilan bulunamadı.</Text><Text style={styles.emptyText}>Filtreleri değiştirerek yeniden arayın.</Text></View>} ListFooterComponent={results.length > 4 ? <View style={{ padding: 12, alignItems: 'center' }}><Text style={{ color: colors.muted, fontSize: 12, fontWeight: '500' }}>+ {results.length - 4} ilan daha var (3D limiti nedeniyle gizlendi)</Text></View> : null} />
+    <FlatList data={results} keyExtractor={(item) => item.id} renderItem={renderCard} contentContainerStyle={styles.list} ItemSeparatorComponent={() => <View style={styles.separator} />} initialNumToRender={8} maxToRenderPerBatch={8} windowSize={5} showsVerticalScrollIndicator={false} ListEmptyComponent={<View style={styles.empty}><Text style={styles.emptyTitle}>Bu ölçütlerde ilan bulunamadı.</Text><Text style={styles.emptyText}>Filtreleri değiştirerek yeniden arayın.</Text></View>} />
 
     <Modal visible={drawerOpen} transparent animationType="fade" onRequestClose={() => setDrawerOpen(false)}>
       <View style={styles.modalRow}><View style={styles.drawer}>
@@ -151,6 +150,7 @@ const styles = StyleSheet.create({
   list: { marginHorizontal: spacing.lg, borderLeftWidth: 1, borderRightWidth: 1, borderColor: colors.border, paddingBottom: 100 }, separator: { height: 1, backgroundColor: colors.border },
   card: { flexDirection: 'row', alignItems: 'center', padding: spacing.sm, backgroundColor: colors.surface },
   visual: { width: 96, height: 72, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E9EBEE' }, visualImage: { width: 96, height: 72 }, visualEyebrow: { color: colors.primaryDark, fontSize: 6, fontWeight: '900' }, visualMonogram: { color: colors.brandBlue, fontSize: 16, fontWeight: '900' }, featured: { position: 'absolute', left: 3, top: 3, paddingHorizontal: 4, paddingVertical: 2, color: colors.ink, fontSize: 6, fontWeight: '900', backgroundColor: colors.primary },
+  visualMark: { width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' },
   cardCopy: { flex: 1, marginLeft: spacing.md }, cardTitle: { color: colors.ink, fontSize: 11, fontWeight: '800' }, cardMeta: { color: colors.muted, fontSize: 8, marginTop: 4 }, locationRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 5 }, location: { color: colors.brandBlue, fontSize: 8, fontWeight: '600' },
   priceBox: { alignItems: 'flex-end', marginLeft: spacing.sm }, price: { color: colors.brandBlue, fontSize: 13, fontWeight: '900' }, priceSuffix: { color: colors.muted, fontSize: 7, marginTop: 2 }, cardTime: { color: colors.subtle, fontSize: 6, marginTop: 6 },
   empty: { alignItems: 'center', padding: spacing.xxxl, backgroundColor: colors.surface }, emptyTitle: { color: colors.ink, fontSize: 12, fontWeight: '800' }, emptyText: { color: colors.muted, fontSize: 8, marginTop: spacing.sm },

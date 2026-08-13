@@ -77,6 +77,7 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
               plateText={plateText} 
               galleryTier={galleryTier}
               viewMode={viewMode}
+              preserveDrawingBuffer
             />
           </View>
           

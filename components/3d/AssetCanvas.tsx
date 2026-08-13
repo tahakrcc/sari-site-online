@@ -20,6 +20,7 @@ type Props = {
   galleryName?: string;
   galleryTier?: 1 | 2 | 3;
   viewMode?: 'exterior' | 'interior';
+  preserveDrawingBuffer?: boolean;
 };
 
 export const AssetCanvas = forwardRef<View, Props>(({ 
@@ -32,7 +33,8 @@ export const AssetCanvas = forwardRef<View, Props>(({
   plateText, 
   galleryName, 
   galleryTier = 1,
-  viewMode = 'exterior'
+  viewMode = 'exterior',
+  preserveDrawingBuffer = false,
 }, ref) => {
   const isFocused = useIsFocused();
 
@@ -41,7 +43,7 @@ export const AssetCanvas = forwardRef<View, Props>(({
 
   return (
     <View ref={ref} collapsable={false} style={[styles.container, style]}>
-      <Canvas frameloop={isFocused ? 'always' : 'never'} gl={{ preserveDrawingBuffer: true }} camera={{ position: cameraPos, fov: 45 }}>
+      <Canvas frameloop={isFocused && autoRotate ? 'always' : isFocused ? 'demand' : 'never'} dpr={[1, 1.5]} gl={{ preserveDrawingBuffer }} camera={{ position: cameraPos, fov: 45 }}>
         <color attach="background" args={['#E9EBEE']} />
         
         <ambientLight intensity={0.5} />
@@ -57,7 +59,7 @@ export const AssetCanvas = forwardRef<View, Props>(({
 
           
           <Environment preset="city" />
-          {viewMode !== 'interior' && <ContactShadows resolution={1024} scale={20} blur={2} opacity={0.5} far={10} color="#000000" />}
+          {viewMode !== 'interior' && <ContactShadows resolution={512} scale={20} blur={2} opacity={0.5} far={10} color="#000000" />}
         </Suspense>
 
         <OrbitControls
