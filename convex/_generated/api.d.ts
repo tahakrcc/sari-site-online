@@ -26,6 +26,7 @@ import type * as lib_contest from "../lib/contest.js";
 import type * as lib_gallery from "../lib/gallery.js";
 import type * as lib_gameTime from "../lib/gameTime.js";
 import type * as lib_inspection from "../lib/inspection.js";
+import type * as lib_inspectionAccess from "../lib/inspectionAccess.js";
 import type * as lib_leveling from "../lib/leveling.js";
 import type * as lib_mappers from "../lib/mappers.js";
 import type * as lib_players from "../lib/players.js";
@@ -74,6 +75,7 @@ declare const fullApi: ApiFromModules<{
   "lib/gallery": typeof lib_gallery;
   "lib/gameTime": typeof lib_gameTime;
   "lib/inspection": typeof lib_inspection;
+  "lib/inspectionAccess": typeof lib_inspectionAccess;
   "lib/leveling": typeof lib_leveling;
   "lib/mappers": typeof lib_mappers;
   "lib/players": typeof lib_players;

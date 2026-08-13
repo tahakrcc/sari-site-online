@@ -4,6 +4,7 @@ import { Doc, Id } from './_generated/dataModel';
 import { currentPlayer, requirePlayer } from './lib/players';
 import { messagePresets } from './lib/presets';
 import { checkRateLimit } from './lib/rateLimit';
+import { hasInspectionAccess } from './lib/inspectionAccess';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const THREAD_LIST_LIMIT = 100;
@@ -145,7 +146,12 @@ export const sendPreset = mutation({
     const audience = player._id === thread.sellerId ? 'seller' : 'buyer';
     const preset = messagePresets.find((p) => p.id === args.presetId);
     if (!preset || preset.audience !== audience) throw new Error('Bu hazır mesaj rolünüz için kullanılamaz.');
-    if (preset.requiresInspection) throw new Error('Ekspertiz gerektiren mesajlar sonraki aşamada etkinleşecek.');
+    if (preset.requiresInspection) {
+      if (audience !== 'buyer' || thread.listingKind === 'classified') throw new Error('Bu mesaj için ekspertiz raporu gereklidir.');
+      if (!(await hasInspectionAccess(ctx, thread.listingGameId, player._id))) {
+        throw new Error('Bu mesaj için önce ekspertiz raporunu açmalısınız.');
+      }
+    }
 
     const now = Date.now();
     const message = {

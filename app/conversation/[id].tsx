@@ -12,7 +12,7 @@ import { PresetMessageId } from '@/types/messaging';
 import { VehicleOffer } from '@/types/offer';
 import { formatPrice } from '@/data/mock';
 import { classifiedSections } from '@/data/classifieds';
-import { useMessagingMutations, useOfferMutations, useOffersForListing, useThread } from '@/hooks/api';
+import { useMessagingMutations, useMyReports, useOfferMutations, useOffersForListing, useSharedReport, useThread } from '@/hooks/api';
 import { useClassifiedListing } from '@/hooks/useClassifiedData';
 
 export default function ConversationScreen() {
@@ -31,7 +31,11 @@ export default function ConversationScreen() {
   const listing = useListingById(id);
   const classifiedListing = useClassifiedListing(id);
   const audience = thread?.sellerId === player.id ? 'seller' : 'buyer';
-  const hasInspection = false; // ekspertiz sonraki aşamada sunucuya taşınacak
+  const inspectionReports = useMyReports();
+  const sharedInspection = useSharedReport(thread?.listingKind === 'vehicle' ? id : undefined);
+  const hasInspection = audience === 'buyer' && (
+    inspectionReports.some((report) => report.listingId === id) || Boolean(sharedInspection?.shared)
+  );
   const presets = useMemo(() => presetsForAudience(audience, hasInspection).filter((preset) => thread?.listingKind !== 'classified' || !['inspection_request', 'inspection_allowed'].includes(preset.id)), [audience, hasInspection, thread?.listingKind]);
   const threadOffer = offers.filter((offer) => offer.buyerId === thread?.buyerId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   const canSendOffer = thread?.listingKind === 'vehicle' && audience === 'buyer' && thread.sellerId !== 'system-market' && (!threadOffer || threadOffer.status === 'rejected');

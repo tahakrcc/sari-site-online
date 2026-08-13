@@ -5,6 +5,7 @@ import schema from '../schema';
 import { Id } from '../_generated/dataModel';
 import { modules } from '../test.setup';
 import { assertVehicleAvailable } from './vehicleAvailability';
+import { hasInspectionAccess } from './inspectionAccess';
 import { levelFromXp, unlockedFramesForLevel, xpRequiredForLevel } from './leveling';
 import { assertAmount } from './validate';
 import { xpPatch } from './xp';
@@ -86,6 +87,39 @@ describe('economy and leveling rules', () => {
     expect(patch.level).toBe(levelFromXp(1_000));
     expect(patch.unlockedProfileFrames).toEqual(unlockedFramesForLevel(patch.level));
     expect(xpRequiredForLevel(patch.level)).toBeLessThanOrEqual(patch.xp);
+  });
+});
+
+describe('inspection-gated messaging', () => {
+  it('grants access only after the buyer has an inspection', async () => {
+    const t = convexTest(schema, modules);
+
+    await t.run(async (ctx) => {
+      const userId = await ctx.db.insert('users', { email: 'buyer@example.com' });
+      const buyerId = await ctx.db.insert('players', playerDocument(userId, 'Buyer'));
+      expect(await hasInspectionAccess(ctx, 'listing-inspection', buyerId)).toBe(false);
+
+      await ctx.db.insert('inspections', {
+        listingGameId: 'listing-inspection',
+        vehicleGameId: 'vehicle-inspection',
+        requestedBy: buyerId,
+        fee: 7_500,
+        inspectedAt: Date.now(),
+        condition: {
+          enginePercent: 90,
+          transmissionPercent: 90,
+          bodyPercent: 85,
+          paintedParts: [],
+          replacedParts: [],
+          damageRecord: 0,
+          airbagStatus: 'original',
+          mileageVerified: true,
+          overallPercent: 88,
+        },
+      });
+
+      expect(await hasInspectionAccess(ctx, 'listing-inspection', buyerId)).toBe(true);
+    });
   });
 });
 
