@@ -10,6 +10,7 @@ import { checkRateLimit } from './lib/rateLimit';
 import { maxCommissionRate, inventorySlots, activeConsignmentLimit } from './lib/gallery';
 import { ensureVehicleCondition } from './lib/inspection';
 import { vehicleMatchesRequest } from './buyRequests';
+import { assertVehicleAvailable } from './lib/vehicleAvailability';
 
 const uuid = () => crypto.randomUUID();
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -35,16 +36,6 @@ function toClient(deal: Doc<'galleryDeals'>) {
     createdAt: iso(deal.createdAt),
     updatedAt: iso(deal.updatedAt),
   };
-}
-
-// Aracın şu an başka bir aktif satış/kiralık/açık artırma/konsinye ilanında olmadığını doğrular.
-async function assertVehicleFree(ctx: MutationCtx, vehicleGameId: string) {
-  const sale = await ctx.db.query('listings').withIndex('by_vehicle', (q) => q.eq('vehicleGameId', vehicleGameId)).collect();
-  if (sale.some((l) => l.status === 'active')) throw new Error('Bu araç şu anda bir ilanda; önce ilanı kaldırın.');
-  const rental = await ctx.db.query('classifiedListings').withIndex('by_vehicle', (q) => q.eq('vehicleGameId', vehicleGameId)).collect();
-  if (rental.some((l) => l.status === 'active')) throw new Error('Bu araç şu anda kiralık ilanda; önce kaldırın.');
-  const auction = await ctx.db.query('auctions').withIndex('by_gameId', (q) => q.eq('gameId', `auction-${vehicleGameId}`)).unique();
-  if (auction && auction.status !== 'ended') throw new Error('Bu araç açık artırmada.');
 }
 
 // --- Sorgular ---------------------------------------------------------------
@@ -95,7 +86,7 @@ export const requestToGallery = mutation({
     const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', args.vehicleGameId)).unique();
     if (!vehicle) throw new Error('Araç bulunamadı.');
     if (vehicle.ownerId !== seller._id) throw new Error('Yalnızca sahibi olduğunuz aracı teklif edebilirsiniz.');
-    await assertVehicleFree(ctx, args.vehicleGameId);
+    await assertVehicleAvailable(ctx, args.vehicleGameId);
 
     // Bir alım talebine yanıtsa: talep aktif olmalı, araç kriterlere uymalı, fiyat bütçeyi aşmamalı.
     if (args.buyRequestId) {
@@ -112,12 +103,6 @@ export const requestToGallery = mutation({
       const cap = maxCommissionRate(gallery.level);
       commissionRate = args.commissionRate ?? cap;
       if (commissionRate <= 0 || commissionRate > cap) throw new Error(`Komisyon %0 ile %${Math.round(cap * 100)} arasında olmalıdır.`);
-    }
-
-    // Aynı araç+galeri için zaten açık bir anlaşma varsa engelle.
-    const existing = await ctx.db.query('galleryDeals').withIndex('by_vehicle', (q) => q.eq('vehicleGameId', args.vehicleGameId)).collect();
-    if (existing.some((d) => d.galleryOwnerId === args.galleryOwnerId && (d.status === 'pending' || d.status === 'countered'))) {
-      throw new Error('Bu araç için bu galeriye zaten açık bir teklifiniz var.');
     }
 
     const now = Date.now();
@@ -222,7 +207,7 @@ async function executeDeal(ctx: MutationCtx, deal: Doc<'galleryDeals'>, finalPri
   const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', deal.vehicleGameId)).unique();
   if (!vehicle) throw new Error('Araç kaydı bulunamadı.');
   if (vehicle.ownerId !== deal.sellerId) throw new Error('Araç artık satıcıya ait değil; anlaşma geçersiz.');
-  await assertVehicleFree(ctx, deal.vehicleGameId);
+  await assertVehicleAvailable(ctx, deal.vehicleGameId, { ignoreGalleryDealId: deal._id });
   const gallery = await ctx.db.get(deal.galleryOwnerId);
   if (!gallery || !gallery.gallery) throw new Error('Galeri bulunamadı.');
 

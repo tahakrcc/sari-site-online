@@ -130,9 +130,10 @@ export const importMarket = mutation({
       insertedConditions += 1;
     }
 
-    // Emlak / ikinci el / kiralama örnek ilanları — seed'i çalıştıran admin sahipli olur.
+    // Araç kiralama örnek ilanları — seed'i çalıştıran admin sahipli olur.
     let insertedClassifieds = 0;
     for (const c of args.classifieds ?? []) {
+      if (c.section !== 'rental') continue;
       const gameId: string = c.id;
       if (!gameId) continue;
       const existing = await ctx.db

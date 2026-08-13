@@ -22,7 +22,6 @@ export default function InventoryScreen() {
   const player = usePlayerStore((state) => state.player);
   const allVehicles = useAllVehicles();
   const allListings = useAllListings();
-  const myAssets = useQuery(api.classifieds.myAssets) ?? [];
   const rentals = useQuery(api.rentals.activeRentals) ?? { asRenter: [], asOwner: [] };
   const rentedOutByVehicle = new Map(rentals.asOwner.filter((r) => r.vehicleId).map((r) => [r.vehicleId, r]));
   const [tab, setTab] = useState<Tab>('garage');

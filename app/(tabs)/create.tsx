@@ -206,7 +206,7 @@ export default function CreateScreen() {
         {player.role === 'admin' && (
           <Pressable accessibilityLabel="Rastgele ilan üret" style={styles.adminCard} onPress={() => router.push('/admin/generate' as any)}>
             <View style={styles.adminIcon}><AppIcon name="shield" size={21} color={colors.brandBlue} /></View>
-            <View style={styles.adminCopy}><Text style={styles.adminTitle}>Admin · Rastgele ilan üret</Text><Text style={styles.adminText}>Araç, emlak, eşya, kiralık ev/araç — sistem tarafından oluştur.</Text></View>
+            <View style={styles.adminCopy}><Text style={styles.adminTitle}>Admin · Rastgele ilan üret</Text><Text style={styles.adminText}>Satılık veya kiralık araç ilanları oluştur.</Text></View>
             <AppIcon name="right" size={16} color={colors.subtle} />
           </Pressable>
         )}

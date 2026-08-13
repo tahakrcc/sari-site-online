@@ -163,7 +163,7 @@ export const createSystemVehicle = mutation({
   },
 });
 
-// Admin moderasyon: herhangi bir ilanı (vasıta veya emlak/eşya) kaldırır.
+// Admin moderasyon: herhangi bir satış veya kiralama ilanını kaldırır.
 export const forceRemoveListing = mutation({
   args: { gameId: v.string(), kind: v.union(v.literal('vehicle'), v.literal('classified')) },
   handler: async (ctx, args) => {
@@ -201,21 +201,6 @@ const COLORS = [{ v: 'graphite', n: 'Grafit Gri' }, { v: 'blue', n: 'Lacivert' }
 
 const RENT_CARS = [{ brand: 'Auron', model: 'A5', cat: 'sedan' }, { brand: 'Nord', model: 'XR', cat: 'suv' }, { brand: 'Rivon', model: 'R3', cat: 'sedan' }];
 
-async function getSystemPlayer(ctx: any) {
-  const existing = await ctx.db.query('players').withIndex('by_username', (q: any) => q.eq('username', 'sistempazari')).unique();
-  if (existing) return existing;
-  const userId = await ctx.db.insert('users', { name: 'Sistem Pazarı' });
-  const now = Date.now();
-  const level = levelFromXp(0);
-  const id = await ctx.db.insert('players', {
-    userId, role: 'admin', displayName: 'Sistem Pazarı', username: 'sistempazari', avatarInitials: 'SP', city: 'Türkiye',
-    balance: 1_000_000_000_000, xp: 0, level, levelTitle: levelTitleFor(level), reputationRating: 5, reputationReviewCount: 0,
-    purchaseCount: 0, saleCount: 0, successfulSaleCount: 0, totalTradeVolume: 0, totalProfit: 0, followerCount: 0,
-    followingPlayerIds: [], achievements: [], profileFrame: 'standard', unlockedProfileFrames: unlockedFramesForLevel(level), showcaseVehicleIds: [], createdAt: now,
-  });
-  return ctx.db.get(id);
-}
-
 const attrsToArray = (obj: Record<string, string>) => Object.entries(obj).map(([label, value]) => ({ label, value }));
 
 export const generateRandom = mutation({
@@ -240,7 +225,6 @@ export const generateRandom = mutation({
       }
 
       // Araç kiralama (classified)
-      const system = await getSystemPlayer(ctx);
       const gameId = `gen-${crypto.randomUUID()}`;
       if (kind === 'vehicle-rent') {
         const c = pick(RENT_CARS);

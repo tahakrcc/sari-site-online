@@ -7,6 +7,7 @@ import { triggerPriceAlerts } from './watchlist';
 import { gameDayKey } from './lib/gameTime';
 import { assertAmount } from './lib/validate';
 import { ensureVehicleCondition } from './lib/inspection';
+import { assertVehicleAvailable } from './lib/vehicleAvailability';
 
 // Reaktif liste sorgularında istemciye gönderilen azami ilan sayısı. Bunun ötesi
 // için istemci tarafı sunucu-filtreli/paginate sorgulara geçilmeli (bkz. rapor).
@@ -114,20 +115,9 @@ export const create = mutation({
     if (vehicle.ownerId !== player._id) throw new Error('Yalnızca sahibi olduğunuz aracı ilana koyabilirsiniz.');
     assertAmount(args.price, 'Satış fiyatı');
     if ((args.mediaStorageIds?.length ?? 0) > MAX_MEDIA) throw new Error(`En fazla ${MAX_MEDIA} fotoğraf yüklenebilir.`);
+    await assertVehicleAvailable(ctx, args.vehicleGameId);
     // Rapor paylaşılacaksa gizli durum kaydını hazırla (yoksa deterministik üret).
     if (args.inspectionShared) await ensureVehicleCondition(ctx, vehicle);
-
-    const existing = await ctx.db
-      .query('listings')
-      .withIndex('by_vehicle', (q) => q.eq('vehicleGameId', args.vehicleGameId))
-      .collect();
-    if (existing.some((l) => l.status === 'active')) throw new Error('Bu araç için zaten aktif bir satış ilanı var.');
-
-    const existingRental = await ctx.db
-      .query('classifiedListings')
-      .withIndex('by_vehicle', (q) => q.eq('vehicleGameId', args.vehicleGameId))
-      .collect();
-    if (existingRental.some((l) => l.status === 'active')) throw new Error('Bu araç şu anda kiralık olarak ilanda. Önce kiralık ilanını kaldırmalısınız.');
 
     const gameId = `player-${crypto.randomUUID()}`;
     await ctx.db.insert('listings', {
@@ -206,18 +196,7 @@ export const rentVehicle = mutation({
     if (vehicle.ownerId !== player._id) throw new Error('Yalnızca sahibi olduğunuz aracı ilana koyabilirsiniz.');
     assertAmount(args.price, 'Kira bedeli');
     if ((args.mediaStorageIds?.length ?? 0) > MAX_MEDIA) throw new Error(`En fazla ${MAX_MEDIA} fotoğraf yüklenebilir.`);
-
-    const existingSale = await ctx.db
-      .query('listings')
-      .withIndex('by_vehicle', (q) => q.eq('vehicleGameId', args.vehicleGameId))
-      .collect();
-    if (existingSale.some((l) => l.status === 'active')) throw new Error('Bu araç şu anda satılık olarak ilanda. Önce satış ilanını kaldırmalısınız.');
-
-    const existingRental = await ctx.db
-      .query('classifiedListings')
-      .withIndex('by_vehicle', (q) => q.eq('vehicleGameId', args.vehicleGameId))
-      .collect();
-    if (existingRental.some((l) => l.status === 'active')) throw new Error('Bu araç zaten kiralık olarak ilanda.');
+    await assertVehicleAvailable(ctx, args.vehicleGameId);
 
     const gameId = `rental-${crypto.randomUUID()}`;
     const categoryMapping: Record<string, string> = {

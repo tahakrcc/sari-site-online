@@ -12,7 +12,7 @@ const TABS: { label: string; icon: AppIconName; route: string }[] = [
   { label: 'Profil', icon: 'settings', route: '/profile' },
 ];
 
-// Stack ekranlarında (emlak/eşya) ana sekmelere gitmek için kalıcı alt bar.
+// Stack ekranlarından ana sekmelere gitmek için kalıcı alt bar.
 export function BottomTabBar() {
   const router = useRouter();
   const pathname = usePathname();

@@ -30,7 +30,7 @@ export default function AdminSeedScreen() {
         conditions: seedPrivateConditions as unknown as any,
         classifieds: classifiedListings as unknown as any[],
       });
-      setResult(`${res.insertedVehicles} araç, ${res.insertedListings} vasıta ilanı, ${res.insertedConditions} ekspertiz ve ${res.insertedClassifieds} emlak/eşya ilanı yüklendi.`);
+      setResult(`${res.insertedVehicles} araç, ${res.insertedListings} satış ilanı, ${res.insertedConditions} ekspertiz ve ${res.insertedClassifieds} kiralama ilanı yüklendi.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Yükleme başarısız.');
     } finally {

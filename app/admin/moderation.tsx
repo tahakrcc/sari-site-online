@@ -7,7 +7,7 @@ import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
 import { api } from '@/convex/_generated/api';
-import { classifiedSections, ClassifiedSection } from '@/data/classifieds';
+import { classifiedSections } from '@/data/classifieds';
 import { useClassifiedListings } from '@/hooks/useClassifiedData';
 import { usePlayerStore } from '@/store/player';
 
@@ -19,7 +19,7 @@ export default function ModerationScreen() {
   const markReviewed = useMutation(api.reports.markReviewed);
   const forceRemove = useMutation(api.admin.forceRemoveListing);
 
-  const overview = useMemo(() => (['real-estate', 'second-hand', 'rental'] as ClassifiedSection[]).map((section) => {
+  const overview = useMemo(() => (['rental'] as const).map((section) => {
     const meta = classifiedSections[section];
     const list = classifieds.filter((c) => c.section === section);
     return { section, label: meta.label, total: list.length, categories: meta.categories.map((cat) => ({ label: cat.label, count: list.filter((c) => c.category === cat.id).length })) };

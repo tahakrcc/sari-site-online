@@ -39,7 +39,7 @@ export default function ConversationScreen() {
   const presets = useMemo(() => presetsForAudience(audience, hasInspection).filter((preset) => thread?.listingKind !== 'classified' || !['inspection_request', 'inspection_allowed'].includes(preset.id)), [audience, hasInspection, thread?.listingKind]);
   const offers = rawOffers.map((offer) => ({ ...offer, listingId: offer.listingGameId, vehicleId: offer.vehicleGameId, createdAt: new Date(offer.createdAt).toISOString(), updatedAt: new Date(offer.updatedAt).toISOString(), events: offer.events.map((event) => ({ ...event, createdAt: new Date(event.createdAt).toISOString() })) })) as unknown as VehicleOffer[];
   const threadOffer = offers.filter((offer) => offer.buyerId === thread?.buyerId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-  const canSendOffer = audience === 'buyer' && thread?.sellerId !== 'system-market' && (!threadOffer || threadOffer.status === 'rejected');
+  const canSendOffer = thread?.listingKind === 'vehicle' && audience === 'buyer' && thread.sellerId !== 'system-market' && (!threadOffer || threadOffer.status === 'rejected');
   const visibleMessages = thread?.messages.filter((message) => message.presetId !== 'system_reply') ?? [];
 
   useEffect(() => {

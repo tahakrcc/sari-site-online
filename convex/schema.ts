@@ -180,14 +180,10 @@ export default defineSchema({
     .index('by_seller', ['sellerId'])
     .index('by_consignor', ['consignedById']),
 
-  // Emlak, ikinci el eşya ve araç kiralama ilanları.
+  // Araç kiralama ilanları.
   classifiedListings: defineTable({
     gameId: v.string(),
-    // NOT: 'real-estate' ve 'second-hand' arşivlenen (kaldırılan) bölümlerden kalan
-    // ESKİ verilerle şema uyumu için geçici olarak kabul edilir. Aktif kod yalnızca
-    // 'rental' üretir. Eski kayıtlar `classifieds.purgeLegacy` ile temizlenip bu union
-    // tekrar sadece 'rental'a daraltılacaktır.
-    section: v.union(v.literal('rental'), v.literal('real-estate'), v.literal('second-hand')),
+    section: v.literal('rental'),
     category: v.string(),
     title: v.string(),
     price: v.number(),
@@ -201,8 +197,7 @@ export default defineSchema({
     description: v.string(),
     attributes: v.array(v.object({ label: v.string(), value: v.string() })),
     mediaStorageIds: v.optional(v.array(v.id('_storage'))),
-    // active = piyasada, owned = sahibinin envanterinde (Depo/Emlak), closed = kaldırıldı
-    status: v.union(v.literal('active'), v.literal('owned'), v.literal('closed')),
+    status: v.union(v.literal('active'), v.literal('closed')),
     featured: v.optional(v.boolean()),
     featuredUntil: v.optional(v.number()),
     publishedAt: v.number(),
@@ -250,7 +245,7 @@ export default defineSchema({
     .index('by_owner', ['ownerId'])
     .index('by_status', ['status']),
 
-  // İlan şikâyetleri (hem vasıta hem emlak/eşya).
+  // İlan şikâyetleri (satış ve kiralama ilanları).
   reports: defineTable({
     listingGameId: v.string(),
     listingKind: v.union(v.literal('vehicle'), v.literal('classified')),
@@ -423,6 +418,7 @@ export default defineSchema({
     settledAt: v.optional(v.number()),
   })
     .index('by_gameId', ['gameId'])
+    .index('by_vehicle', ['vehicleGameId'])
     .index('by_status', ['status']),
 
   // İlan öne çıkarmaları (günde 1 ücretsiz, ödüllü reklam sonrası).

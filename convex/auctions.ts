@@ -6,6 +6,7 @@ import { settleAuctionDoc } from './lib/auctionSettle';
 import { availableBalance } from './lib/balance';
 import { assertAmount } from './lib/validate';
 import { checkRateLimit } from './lib/rateLimit';
+import { assertVehicleAvailable } from './lib/vehicleAvailability';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -126,14 +127,10 @@ export const createAuction = mutation({
       .unique();
     if (!vehicle) throw new Error('Araç bulunamadı.');
     if (args.endsAt <= args.startsAt) throw new Error('Bitiş zamanı başlangıçtan sonra olmalıdır.');
+    if (args.endsAt <= Date.now()) throw new Error('Açık artırmanın bitiş zamanı gelecekte olmalıdır.');
     assertAmount(args.startingPrice, 'Başlangıç fiyatı');
     assertAmount(args.minimumIncrement, 'Minimum artış');
-
-    const existing = await ctx.db
-      .query('auctions')
-      .withIndex('by_gameId', (q) => q.eq('gameId', `auction-${vehicle.gameId}`))
-      .unique();
-    if (existing && existing.status !== 'ended') throw new Error('Bu araç için zaten aktif bir açık artırma var.');
+    await assertVehicleAvailable(ctx, vehicle.gameId);
 
     const gameId = `auction-${vehicle.gameId}-${crypto.randomUUID().slice(0, 6)}`;
     const now = Date.now();

@@ -35,7 +35,6 @@ export default function RootLayout() {
           <Stack.Screen name="listing/[id]" />
           <Stack.Screen name="market/[section]" />
           <Stack.Screen name="classified/[id]" />
-          <Stack.Screen name="classified/new" />
           <Stack.Screen name="search" />
           <Stack.Screen name="player/[id]" />
           <Stack.Screen name="inspection/[id]" />

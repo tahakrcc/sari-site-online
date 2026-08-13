@@ -15,7 +15,7 @@ import { api } from '@/convex/_generated/api';
 import { classifiedSections } from '@/data/classifieds';
 
 const achievementGoals = [
-  { id: 'first-purchase', title: 'İlk Alışveriş', description: 'İlk varlığını satın al (araç, emlak veya eşya).' },
+  { id: 'first-purchase', title: 'İlk Alışveriş', description: 'İlk aracını satın al.' },
   { id: 'first-sale', title: 'İlk Satış', description: 'İlk varlığını başarıyla sat.' },
   { id: 'ten-sales', title: 'Piyasa Isındı', description: '10 başarılı satış yap.' },
   { id: 'trusted-seller', title: 'Güvenilir Satıcı', description: 'Değerlendirmelerle 4.5 itibara ulaş.' },

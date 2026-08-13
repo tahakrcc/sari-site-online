@@ -33,6 +33,7 @@ import type * as lib_presets from "../lib/presets.js";
 import type * as lib_rateLimit from "../lib/rateLimit.js";
 import type * as lib_trade from "../lib/trade.js";
 import type * as lib_validate from "../lib/validate.js";
+import type * as lib_vehicleAvailability from "../lib/vehicleAvailability.js";
 import type * as lib_xp from "../lib/xp.js";
 import type * as listings from "../listings.js";
 import type * as messaging from "../messaging.js";
@@ -80,6 +81,7 @@ declare const fullApi: ApiFromModules<{
   "lib/rateLimit": typeof lib_rateLimit;
   "lib/trade": typeof lib_trade;
   "lib/validate": typeof lib_validate;
+  "lib/vehicleAvailability": typeof lib_vehicleAvailability;
   "lib/xp": typeof lib_xp;
   listings: typeof listings;
   messaging: typeof messaging;

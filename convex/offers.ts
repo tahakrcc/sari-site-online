@@ -58,6 +58,8 @@ export const submit = mutation({
       .unique();
     const listing = vehicleListing ?? classifiedListing;
     if (!listing || listing.status !== 'active') throw new Error('Bu ilan artık aktif değil.');
+    if (classifiedListing) throw new Error('Kiralık ilanlarda fiyat teklifi verilemez; tarih seçerek kiralama talebi gönderin.');
+    if (!vehicleListing) throw new Error('Araç ilanı bulunamadı.');
     if (vehicleListing?.sellerType === 'system') throw new Error('Bu ilan sabit fiyatlıdır.');
     if (listing.sellerId === buyer._id) throw new Error('Kendi ilanınıza teklif veremezsiniz.');
     if (args.amount <= 0 || args.amount >= listing.price) throw new Error('Teklif, ilan fiyatından düşük ve sıfırdan büyük olmalıdır.');
@@ -74,12 +76,11 @@ export const submit = mutation({
     const now = Date.now();
     const id = await ctx.db.insert('offers', {
       listingGameId: listing.gameId,
-      listingKind: vehicleListing ? 'vehicle' : 'classified',
-      vehicleGameId: vehicleListing?.vehicleGameId,
-      classifiedSection: classifiedListing?.section,
+      listingKind: 'vehicle',
+      vehicleGameId: vehicleListing.vehicleGameId,
       buyerId: buyer._id,
       buyerName: buyer.displayName,
-      sellerType: vehicleListing?.sellerType ?? 'player',
+      sellerType: vehicleListing.sellerType,
       sellerId: listing.sellerId,
       sellerName: listing.sellerName,
       askingPrice: listing.price,
@@ -90,9 +91,7 @@ export const submit = mutation({
       updatedAt: now,
     });
     // satıcıya bildirim
-    if (!vehicleListing || vehicleListing.sellerType === 'player') {
-      await ctx.db.insert('notifications', { playerId: listing.sellerId as Id<'players'>, listingGameId: listing.gameId, vehicleGameId: vehicleListing?.vehicleGameId, type: 'offer', title: 'Yeni teklif aldınız', message: `${buyer.displayName} ${new Intl.NumberFormat('tr-TR').format(args.amount)} ₺ teklif verdi.`, read: false, createdAt: now });
-    }
+    await ctx.db.insert('notifications', { playerId: listing.sellerId as Id<'players'>, listingGameId: listing.gameId, vehicleGameId: vehicleListing.vehicleGameId, type: 'offer', title: 'Yeni teklif aldınız', message: `${buyer.displayName} ${new Intl.NumberFormat('tr-TR').format(args.amount)} ₺ teklif verdi.`, read: false, createdAt: now });
     return id;
   },
 });
@@ -124,6 +123,12 @@ export const respond = mutation({
       return;
     }
 
+    // Geçmiş sürümlerde kiralık ilanlar için oluşturulmuş teklifler yalnızca
+    // reddedilerek kapatılabilir; kiralama ödeme ve tarih akışı rentals modülündedir.
+    if (offer.listingKind === 'classified') {
+      throw new Error('Kiralık ilan teklifleri kabul edilemez; kiralama talebi akışını kullanın.');
+    }
+
     if (args.action === 'counter') {
       if (!isSeller || offer.status !== 'pending') throw new Error('Yalnızca satıcı bekleyen teklife karşı teklif verebilir.');
       const counter = args.counterAmount ?? 0;
@@ -143,20 +148,6 @@ export const respond = mutation({
     if (args.action === 'accept_counter' && (!isBuyer || offer.status !== 'countered')) throw new Error('Karşı teklifi yalnızca alıcı kabul edebilir.');
     const price = args.action === 'accept_counter' ? offer.counterAmount : offer.amount;
     if (!price) throw new Error('Satış tutarı bulunamadı.');
-
-    if (offer.listingKind === 'classified') {
-      const classifiedListing = await ctx.db
-        .query('classifiedListings')
-        .withIndex('by_gameId', (q) => q.eq('gameId', offer.listingGameId))
-        .unique();
-      if (!classifiedListing || classifiedListing.status !== 'active') throw new Error('İlan artık aktif değil.');
-      await ctx.db.patch(offer._id, {
-        status: 'accepted',
-        updatedAt: now,
-        events: [...offer.events, { id: `event-${uuid()}`, type: 'accepted', actorName: actor.displayName, amount: price, createdAt: now }],
-      });
-      return { price, requiresCheckout: true };
-    }
 
     const listing = await ctx.db
       .query('listings')

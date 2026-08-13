@@ -26,7 +26,6 @@ export default function ClassifiedDetailScreen() {
   const listing = useClassifiedListing(id);
   const favorites = useQuery(api.watchlist.myFavorites) ?? [];
   const toggleFavorite = useMutation(api.watchlist.toggleFavorite);
-  const buyClassified = useMutation(api.classifieds.buy);
   const setPriceAlert = useMutation(api.watchlist.setPriceAlert);
   const favorite = favorites.some((item) => item.listingId === id);
   const [alertOpen, setAlertOpen] = useState(false);
@@ -38,15 +37,7 @@ export default function ClassifiedDetailScreen() {
 
   const meta = classifiedSections[listing.section];
   const category = meta.categories.find((item) => item.id === listing.category);
-  const isDaily = listing.section === 'rental' || listing.category === 'daily-rent' || Boolean(listing.priceSuffix?.includes('gün'));
-  const isMonthly = Boolean(listing.priceSuffix?.includes('ay'));
   const isOwn = listing.sellerId === player.id;
-  const isSale = !listing.priceSuffix;
-  const buy = () => Alert.alert('Satın al', `${listing.title} · ${formatPrice(listing.price)} bakiyenden düşülecek ve varlık Depo/Emlak envanterine geçecek.`, [
-    { text: 'Vazgeç', style: 'cancel' },
-    { text: 'Satın Al', onPress: () => buyClassified({ gameId: listing.id }).then(() => router.replace('/my-listings')).catch((e) => Alert.alert('Satın alınamadı', e instanceof Error ? e.message : 'Hata oluştu.')) },
-  ]);
-  const primaryLabel = listing.section === 'rental' ? 'Kiralama Talebi' : listing.section === 'second-hand' ? 'Satıcıyla Görüş' : 'İlan Sahibine Ulaş';
   const openMessages = () => {
     if (listing.sellerId === player.id) return router.push('/my-listings');
     if (!listing.sellerId) return Alert.alert('Mesajlaşma kullanılamıyor', 'Bu örnek ilanın gerçek bir oyuncu hesabı bulunmuyor.');
@@ -101,8 +92,8 @@ export default function ClassifiedDetailScreen() {
       <View style={styles.notice}><AppIcon name="shield" size={18} color={colors.brandBlue} /><Text style={styles.noticeText}>Ödeme veya kapora göndermeden önce ilanı ve ilan sahibini doğrulayın.</Text></View>
     </ScrollView>
 
-    <View style={styles.bottomBar}><Pressable accessibilityLabel="İlan sahibine mesaj gönder" onPress={openMessages} style={styles.messageButton}><AppIcon name="message" size={17} color={colors.ink} /><Text style={styles.messageText}>Mesaj</Text></Pressable><Pressable accessibilityLabel={isSale && !isOwn ? 'Satın al' : primaryLabel} disabled={isOwn} onPress={isOwn ? () => router.push('/my-listings') : isDaily ? () => setRentalOpen(true) : isMonthly ? openMessages : isSale ? buy : openMessages} style={[styles.primaryButton, isOwn && { opacity: 0.5 }]}><Text style={styles.primaryText}>{isOwn ? 'Kendi İlanın' : isDaily ? 'Tarih Seç & Kirala' : isMonthly ? 'Kiralama Talebi Gönder' : isSale ? `Satın Al · ${formatPrice(listing.price)}` : primaryLabel}</Text></Pressable></View>
-    {isDaily ? <RentalDialog visible={rentalOpen} listingGameId={listing.id} unitPrice={listing.price} unitLabel="gün" onClose={() => setRentalOpen(false)} /> : null}
+    <View style={styles.bottomBar}><Pressable accessibilityLabel="İlan sahibine mesaj gönder" onPress={openMessages} style={styles.messageButton}><AppIcon name="message" size={17} color={colors.ink} /><Text style={styles.messageText}>Mesaj</Text></Pressable><Pressable accessibilityLabel="Tarih seç ve kirala" disabled={isOwn} onPress={isOwn ? () => router.push('/my-listings') : () => setRentalOpen(true)} style={[styles.primaryButton, isOwn && { opacity: 0.5 }]}><Text style={styles.primaryText}>{isOwn ? 'Kendi İlanın' : 'Tarih Seç & Kirala'}</Text></Pressable></View>
+    <RentalDialog visible={rentalOpen} listingGameId={listing.id} unitPrice={listing.price} unitLabel="gün" onClose={() => setRentalOpen(false)} />
   </View>;
 }
 

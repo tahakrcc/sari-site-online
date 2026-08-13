@@ -32,8 +32,12 @@ export async function settleAuctionDoc(ctx: MutationCtx, auction: Doc<'auctions'
   // Kazananın bu açık artırma için bloke ettiği (escrow) tutarı serbest bırakmak için yardımcı.
   const releaseHold = (reserved: number) => Math.max(0, reserved - price);
 
-  // Araç yoksa veya (beklenmedik biçimde) bakiye yetmezse: kazanansız kapat, ama blokeyi çöz.
-  if (!vehicle || !winner || winner.balance < price) {
+  const sellerStillOwnsVehicle =
+    vehicle?.ownerId === auction.sellerId && vehicle.ownerType === auction.sellerType;
+
+  // Araç/satıcı durumu değiştiyse veya bakiye yetmezse: kazanansız kapat,
+  // fakat kazananın açık artırma blokesini mutlaka çöz.
+  if (!vehicle || !sellerStillOwnsVehicle || !winner || winner.balance < price) {
     if (winner) await ctx.db.patch(winner._id, { reservedBalance: releaseHold(winner.reservedBalance ?? 0) });
     await ctx.db.patch(auction._id, { status: 'ended', settledAt: nowMs });
     return { ...auction, status: 'ended' as const, settledAt: nowMs };
