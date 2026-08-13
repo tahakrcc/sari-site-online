@@ -28,6 +28,7 @@ import type * as lib_gameTime from "../lib/gameTime.js";
 import type * as lib_inspection from "../lib/inspection.js";
 import type * as lib_inspectionAccess from "../lib/inspectionAccess.js";
 import type * as lib_leveling from "../lib/leveling.js";
+import type * as lib_listingLifecycle from "../lib/listingLifecycle.js";
 import type * as lib_mappers from "../lib/mappers.js";
 import type * as lib_players from "../lib/players.js";
 import type * as lib_presets from "../lib/presets.js";
@@ -77,6 +78,7 @@ declare const fullApi: ApiFromModules<{
   "lib/inspection": typeof lib_inspection;
   "lib/inspectionAccess": typeof lib_inspectionAccess;
   "lib/leveling": typeof lib_leveling;
+  "lib/listingLifecycle": typeof lib_listingLifecycle;
   "lib/mappers": typeof lib_mappers;
   "lib/players": typeof lib_players;
   "lib/presets": typeof lib_presets;

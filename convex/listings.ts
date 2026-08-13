@@ -8,6 +8,7 @@ import { gameDayKey } from './lib/gameTime';
 import { assertAmount } from './lib/validate';
 import { ensureVehicleCondition } from './lib/inspection';
 import { assertVehicleAvailable } from './lib/vehicleAvailability';
+import { rejectActiveOffers } from './lib/listingLifecycle';
 
 // Reaktif liste sorgularında istemciye gönderilen azami ilan sayısı. Bunun ötesi
 // için istemci tarafı sunucu-filtreli/paginate sorgulara geçilmeli (bkz. rapor).
@@ -293,15 +294,6 @@ export const remove = mutation({
     const canRemove = listing.sellerId === player._id || listing.consignedById === player._id;
     if (!canRemove) throw new Error('İlanı yalnızca sahibi kaldırabilir.');
     await ctx.db.patch(listing._id, { status: 'closed' });
-    // bu ilana ait bekleyen teklifleri reddet
-    const offers = await ctx.db
-      .query('offers')
-      .withIndex('by_listing', (q) => q.eq('listingGameId', listing.gameId))
-      .collect();
-    for (const offer of offers) {
-      if (offer.status === 'pending' || offer.status === 'countered') {
-        await ctx.db.patch(offer._id, { status: 'rejected', updatedAt: Date.now() });
-      }
-    }
+    await rejectActiveOffers(ctx, listing.gameId);
   },
 });

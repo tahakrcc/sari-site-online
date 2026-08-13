@@ -6,6 +6,7 @@ import { settleSale } from './lib/trade';
 import { availableBalance } from './lib/balance';
 import { assertAmount } from './lib/validate';
 import { checkRateLimit } from './lib/rateLimit';
+import { assertListingMatchesVehicle } from './lib/listingLifecycle';
 
 const uuid = () => crypto.randomUUID();
 const OFFER_LIST_LIMIT = 100;
@@ -164,28 +165,20 @@ export const respond = mutation({
       .withIndex('by_gameId', (q) => q.eq('gameId', offer.vehicleGameId!))
       .unique();
     if (!vehicle) throw new Error('Araç kaydı bulunamadı.');
-    if (vehicle.ownerId !== offer.sellerId) throw new Error('Araç sahipliği satıcı hesabıyla eşleşmiyor.');
+    if (listing.sellerId !== offer.sellerId) throw new Error('Teklifin satıcısı güncel ilanla eşleşmiyor.');
+    assertListingMatchesVehicle(listing, vehicle);
     const buyer = await ctx.db.get(offer.buyerId);
     if (!buyer) throw new Error('Alıcı hesabı bulunamadı.');
     if (availableBalance(buyer) < price) throw new Error('Alıcının kullanılabilir bakiyesi bu tutar için yetersiz.');
 
     await settleSale(ctx, { buyer, listing, vehicle, price, source: 'offer' });
 
-    // bu teklifi kabul edildi işaretle, aynı ilandaki diğer aktif teklifleri reddet
+    // settleSale aynı ilandaki aktif teklifleri kapatır; seçili teklifi kabul edildi işaretle.
     await ctx.db.patch(offer._id, {
       status: 'accepted',
       updatedAt: now,
       events: [...offer.events, { id: `event-${uuid()}`, type: 'accepted', actorName: actor.displayName, amount: price, createdAt: now }],
     });
-    const siblings = await ctx.db
-      .query('offers')
-      .withIndex('by_listing', (q) => q.eq('listingGameId', offer.listingGameId))
-      .collect();
-    for (const sib of siblings) {
-      if (sib._id !== offer._id && (sib.status === 'pending' || sib.status === 'countered')) {
-        await ctx.db.patch(sib._id, { status: 'rejected', updatedAt: now });
-      }
-    }
     return { price };
   },
 });

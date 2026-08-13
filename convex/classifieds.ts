@@ -5,6 +5,7 @@ import { requirePlayer } from './lib/players';
 import { triggerPriceAlerts } from './watchlist';
 import { gameDayKey } from './lib/gameTime';
 import { assertAmount } from './lib/validate';
+import { rejectPendingRentalBookings } from './lib/listingLifecycle';
 
 async function toClient(ctx: any, item: any) {
   const photoUrls = (await Promise.all((item.mediaStorageIds ?? []).map((storageId: any) => ctx.storage.getUrl(storageId)))).filter(Boolean);
@@ -71,6 +72,7 @@ export const remove = mutation({
     if (!listing || listing.status !== 'active') return;
     if (listing.sellerId !== player._id) throw new Error('İlanı yalnızca sahibi kaldırabilir.');
     await ctx.db.patch(listing._id, { status: 'closed' });
+    await rejectPendingRentalBookings(ctx, listing.gameId);
   },
 });
 

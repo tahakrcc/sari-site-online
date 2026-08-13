@@ -4,6 +4,9 @@ import { applyXp } from './xp';
 import { xpRewards } from './leveling';
 import { checkAchievements } from './achievements';
 import { commissionAmount } from './gallery';
+import { availableBalance } from './balance';
+import { assertAmount } from './validate';
+import { assertListingMatchesVehicle, expectedVehicleOwnerId, rejectActiveOffers } from './listingLifecycle';
 
 const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
 
@@ -69,7 +72,16 @@ export async function settleSale(
 ) {
   const { buyer, listing, vehicle, price } = params;
   const now = Date.now();
-  const isConsignment = Boolean(listing.consignedById && listing.commissionRate && listing.listedByGalleryId);
+  assertAmount(price, 'Satış tutarı');
+  if (listing.status !== 'active') throw new Error('Bu ilan artık aktif değil.');
+  assertListingMatchesVehicle(listing, vehicle);
+  if (buyer._id === expectedVehicleOwnerId(listing)) throw new Error('Kendi aracınızı satın alamazsınız.');
+  if (availableBalance(buyer) < price) throw new Error('Satın alma için kullanılabilir bakiyeniz yetersiz.');
+
+  const isConsignment = listing.consignedById !== undefined;
+  if (isConsignment && (!listing.listedByGalleryId || listing.commissionRate === undefined)) {
+    throw new Error('Konsinye ilan bilgileri eksik.');
+  }
 
   // --- Alıcı: bakiye düş, istatistik + XP ---
   const buyerXp = applyXp(buyer, [{ reason: 'purchase', label: 'Başarılı araç satın alma', amount: xpRewards.purchase }]);
@@ -89,8 +101,10 @@ export async function settleSale(
     const net = price - commission;
     const owner = await ctx.db.get(listing.consignedById!);
     const gallery = await ctx.db.get(listing.listedByGalleryId!);
-    if (owner) await paySeller(ctx, owner, net, vehicle.lastSalePrice, price, vehicle.gameId);
-    if (gallery) {
+    if (!owner || !gallery) throw new Error('Konsinye satış taraflarından biri bulunamadı.');
+    if (listing.sellerId !== gallery._id) throw new Error('Konsinye ilanı galeri hesabıyla eşleşmiyor.');
+    await paySeller(ctx, owner, net, vehicle.lastSalePrice, price, vehicle.gameId);
+    {
       const galleryXp = applyXp(gallery, [{ reason: 'sale', label: 'Galeri komisyonu (konsinye satış)', amount: xpRewards.sale }]);
       await ctx.db.patch(gallery._id, {
         balance: gallery.balance + commission,
@@ -101,6 +115,7 @@ export async function settleSale(
     }
     await transferVehicle(ctx, vehicle, buyer, price, now);
     await ctx.db.patch(listing._id, { status: 'closed' });
+    await rejectActiveOffers(ctx, listing.gameId, now);
     await ctx.db.insert('transactions', {
       listingGameId: listing.gameId,
       vehicleGameId: vehicle.gameId,
@@ -143,6 +158,7 @@ export async function settleSale(
 
   await transferVehicle(ctx, vehicle, buyer, price, now);
   await ctx.db.patch(listing._id, { status: 'closed' });
+  await rejectActiveOffers(ctx, listing.gameId, now);
 
   await ctx.db.insert('transactions', {
     listingGameId: listing.gameId,

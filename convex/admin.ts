@@ -2,6 +2,7 @@ import { v } from 'convex/values';
 import { mutation } from './_generated/server';
 import { requirePlayer } from './lib/players';
 import { assertAmount } from './lib/validate';
+import { rejectActiveOffers, rejectPendingRentalBookings } from './lib/listingLifecycle';
 
 const SYSTEM = { type: 'system' as const, id: 'system-market', name: 'Sistem Pazarı' };
 const vehicleDraft = v.object({
@@ -241,10 +242,16 @@ export const forceRemoveListing = mutation({
     if (player.role !== 'admin') throw new Error('Yalnızca admin ilan kaldırabilir.');
     if (args.kind === 'vehicle') {
       const l = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', args.gameId)).unique();
-      if (l && l.status === 'active') await ctx.db.patch(l._id, { status: 'closed' });
+      if (l && l.status === 'active') {
+        await ctx.db.patch(l._id, { status: 'closed' });
+        await rejectActiveOffers(ctx, l.gameId);
+      }
     } else {
       const l = await ctx.db.query('classifiedListings').withIndex('by_gameId', (q) => q.eq('gameId', args.gameId)).unique();
-      if (l && l.status === 'active') await ctx.db.patch(l._id, { status: 'closed' });
+      if (l && l.status === 'active') {
+        await ctx.db.patch(l._id, { status: 'closed' });
+        await rejectPendingRentalBookings(ctx, l.gameId);
+      }
     }
     // ilgili açık şikâyetleri kapat
     const reports = await ctx.db.query('reports').withIndex('by_listing', (q) => q.eq('listingGameId', args.gameId)).collect();

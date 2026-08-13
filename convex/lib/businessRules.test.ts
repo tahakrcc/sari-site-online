@@ -9,6 +9,7 @@ import { hasInspectionAccess } from './inspectionAccess';
 import { levelFromXp, unlockedFramesForLevel, xpRequiredForLevel } from './leveling';
 import { assertAmount } from './validate';
 import { xpPatch } from './xp';
+import { settleSale } from './trade';
 
 describe('vehicle availability', () => {
   it('blocks a vehicle with an active sale listing', async () => {
@@ -119,6 +120,48 @@ describe('inspection-gated messaging', () => {
       });
 
       expect(await hasInspectionAccess(ctx, 'listing-inspection', buyerId)).toBe(true);
+    });
+  });
+});
+
+describe('consignment settlement', () => {
+  it('pays the owner and gallery before transferring the vehicle', async () => {
+    const t = convexTest(schema, modules);
+
+    await t.run(async (ctx) => {
+      const ownerUserId = await ctx.db.insert('users', { email: 'consignor@example.com' });
+      const galleryUserId = await ctx.db.insert('users', { email: 'gallery@example.com' });
+      const buyerUserId = await ctx.db.insert('users', { email: 'buyer2@example.com' });
+      const ownerId = await ctx.db.insert('players', playerDocument(ownerUserId, 'Consignor'));
+      const galleryId = await ctx.db.insert('players', playerDocument(galleryUserId, 'Gallery'));
+      const buyerId = await ctx.db.insert('players', playerDocument(buyerUserId, 'Buyer'));
+      const now = Date.now();
+      const vehicleId = await ctx.db.insert('vehicles', {
+        gameId: 'vehicle-consigned', brand: 'Auron', model: 'A5', trim: 'Prime', year: 2024,
+        mileage: 5_000, color: 'blue', colorName: 'Mavi', fuel: 'Benzin', transmission: 'Otomatik',
+        marketValue: 1_000_000, lastSalePrice: 500_000, rarity: 'standard', ownerType: 'player',
+        ownerId, ownerName: 'Consignor',
+        ownershipHistory: [{ id: 'own-1', ownerType: 'player', ownerId, ownerName: 'Consignor', acquiredAt: now, acquiredPrice: 500_000 }],
+        createdAt: now,
+      });
+      const listingId = await ctx.db.insert('listings', {
+        gameId: 'listing-consigned', vehicleGameId: 'vehicle-consigned', brand: 'Auron', model: 'A5', trim: 'Prime',
+        year: 2024, mileage: 5_000, price: 1_000_000, location: 'İstanbul', sellerType: 'player',
+        sellerId: galleryId, sellerName: 'Gallery', sellerRating: 5, status: 'active', fuel: 'Benzin',
+        transmission: 'Otomatik', color: 'blue', consignedById: ownerId, listedByGalleryId: galleryId,
+        commissionRate: 0.1, postedAtLabel: 'Şimdi', publishedAt: now,
+      });
+
+      const buyer = (await ctx.db.get(buyerId))!;
+      const listing = (await ctx.db.get(listingId))!;
+      const vehicle = (await ctx.db.get(vehicleId))!;
+      await settleSale(ctx, { buyer, listing, vehicle, price: 1_000_000, source: 'listing' });
+
+      expect((await ctx.db.get(buyerId))?.balance).toBe(1_500_000);
+      expect((await ctx.db.get(ownerId))?.balance).toBe(3_400_000);
+      expect((await ctx.db.get(galleryId))?.balance).toBe(2_600_000);
+      expect((await ctx.db.get(vehicleId))?.ownerId).toBe(buyerId);
+      expect((await ctx.db.get(listingId))?.status).toBe('closed');
     });
   });
 });
