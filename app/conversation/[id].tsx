@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
@@ -84,11 +84,18 @@ export default function ConversationScreen() {
     <MarketHeader title={otherName} compact onBack={() => router.back()} />
     <View style={styles.vehicleBar}><View style={styles.vehicleIcon}><AppIcon name={thread.listingKind === 'classified' ? 'document' : 'car'} size={20} color={colors.brandBlue} /></View><View style={styles.subjectCopy}><Text style={styles.vehicleTitle} numberOfLines={1}>{subjectTitle}</Text><Text style={styles.vehicleId}>{subjectMeta}</Text></View><View style={styles.secureBadge}><AppIcon name="lock" size={13} color={colors.success} /><Text style={styles.secureText}>GÜVENLİ</Text></View></View>
     <View style={styles.lockNotice}><Text style={styles.lockNoticeText}>Serbest mesaj kapalıdır. Yalnızca aşağıdaki onaylı hazır cümleler gönderilebilir.</Text></View>
-    <ScrollView style={styles.messages} contentContainerStyle={styles.messageContent}>
-      {visibleMessages.map((message) => { const mine = message.senderId === player.id; return <View key={message.id} style={[styles.bubble, mine ? styles.mine : styles.theirs]}><Text style={[styles.sender, mine && styles.mineSender]}>{mine ? 'Sen' : message.senderName}</Text><Text style={[styles.messageText, mine && styles.mineText]}>{message.text}</Text><Text style={[styles.time, mine && styles.mineTime]}>{formatMessageTime(message.sentAt)}</Text></View>; })}
-      {threadOffer ? <ConversationOfferCard offer={threadOffer} audience={audience} counterAmount={counterAmount} onCounterAmount={setCounterAmount} onRespond={(action) => respond(threadOffer, action)} /> : null}
-      {visibleMessages.length === 0 && <View style={styles.emptyMessages}><AppIcon name="document" size={24} color={colors.subtle} /><Text style={styles.emptyTitle}>Henüz mesaj yok</Text><Text style={styles.emptyText}>Aşağıdaki hazır cümlelerden birini seçerek konuşmayı başlat.</Text></View>}
-    </ScrollView>
+    <FlatList
+      style={styles.messages}
+      contentContainerStyle={styles.messageContent}
+      data={visibleMessages}
+      keyExtractor={(message) => message.id}
+      initialNumToRender={16}
+      maxToRenderPerBatch={12}
+      windowSize={9}
+      renderItem={({ item: message }) => { const mine = message.senderId === player.id; return <View style={[styles.bubble, mine ? styles.mine : styles.theirs]}><Text style={[styles.sender, mine && styles.mineSender]}>{mine ? 'Sen' : message.senderName}</Text><Text style={[styles.messageText, mine && styles.mineText]}>{message.text}</Text><Text style={[styles.time, mine && styles.mineTime]}>{formatMessageTime(message.sentAt)}</Text></View>; }}
+      ListFooterComponent={threadOffer ? <ConversationOfferCard offer={threadOffer} audience={audience} counterAmount={counterAmount} onCounterAmount={setCounterAmount} onRespond={(action) => respond(threadOffer, action)} /> : null}
+      ListEmptyComponent={<View style={styles.emptyMessages}><AppIcon name="document" size={24} color={colors.subtle} /><Text style={styles.emptyTitle}>Henüz mesaj yok</Text><Text style={styles.emptyText}>Aşağıdaki hazır cümlelerden birini seçerek konuşmayı başlat.</Text></View>}
+    />
     <View style={styles.composer}>
       <View style={styles.composerTitle}><Text style={styles.composerLabel}>HAZIR MESAJLAR</Text><Text style={styles.roleLabel}>{audience === 'seller' ? 'SATICI' : 'ALICI'}</Text></View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.presets}>

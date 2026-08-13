@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
-import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
+import { VehicleArtwork } from '@/components/ui/VehicleArtwork';
 import { colors, radius, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { levelProgressPercent } from '@/data/levels';
@@ -138,8 +138,8 @@ export default function ProfileScreen() {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.showcase}>
           {showcaseVehicles.map((vehicle) => (
             <View key={vehicle.id} style={styles.showcaseCar}>
-              <View style={{ height: 96, width: '100%', backgroundColor: '#E9EBEE' }}>
-                <VehicleCanvas color={vehicle.color as any} category={vehicle.category as any} brand={vehicle.brand} autoRotate={true} />
+              <View style={{ height: 94, width: '100%', alignItems: 'center', backgroundColor: '#E9EBEE' }}>
+                <VehicleArtwork color={vehicle.color} category={vehicle.category} compact />
               </View>
               <View style={styles.carCopy}>
                 <Text style={styles.carTitle}>{vehicle.brand} {vehicle.model}</Text>

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { colors, radius } from '@/constants/theme';
@@ -17,7 +18,7 @@ type Props = {
   category?: VehicleCategory;
 };
 
-export function VehicleArtwork({ color, compact = false, category = 'automobile' }: Props) {
+export const VehicleArtwork = memo(function VehicleArtwork({ color, compact = false, category = 'automobile' }: Props) {
   if (category === 'marine') return <SpecialArtwork compact={compact} color={vehicleColors[color]} label="YAT / TEKNE" type="marine" />;
   if (category === 'motorcycle') return <SpecialArtwork compact={compact} color={vehicleColors[color]} label="MOTOSİKLET" type="motorcycle" />;
   if (category === 'atv' || category === 'utv') return <SpecialArtwork compact={compact} color={vehicleColors[color]} label={category.toLocaleUpperCase('tr-TR')} type="offroad" />;
@@ -35,7 +36,7 @@ export function VehicleArtwork({ color, compact = false, category = 'automobile'
       <View style={styles.road} />
     </View>
   );
-}
+});
 
 function SpecialArtwork({ compact, color, label, type }: { compact: boolean; color: string; label: string; type: 'marine' | 'motorcycle' | 'offroad' | 'caravan' }) {
   return <View style={[styles.canvas, compact && styles.canvasCompact]}><Text style={styles.categoryLabel}>{label}</Text>{type === 'marine' ? <><View style={[styles.boatCabin, { borderBottomColor: color }]} /><View style={[styles.boatHull, { borderTopColor: color }]} /><View style={styles.water} /></> : type === 'motorcycle' ? <><View style={[styles.bikeBody, { backgroundColor: color }]} /><View style={[styles.bikeWheel, styles.bikeWheelLeft]} /><View style={[styles.bikeWheel, styles.bikeWheelRight]} /><View style={styles.bikeFork} /></> : type === 'caravan' ? <><View style={[styles.caravan, { backgroundColor: color }]}><View style={styles.caravanWindow} /></View><View style={[styles.bikeWheel, styles.caravanWheel]} /></> : <><View style={[styles.offroadBody, { backgroundColor: color }]} /><View style={[styles.offroadWheel, styles.offroadWheelLeft]} /><View style={[styles.offroadWheel, styles.offroadWheelRight]} /></>}</View>;

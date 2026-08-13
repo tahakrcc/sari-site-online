@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
@@ -30,12 +30,18 @@ export default function GalleriesScreen() {
         <AppIcon name="search" size={17} color={colors.muted} />
         <TextInput accessibilityLabel="Galeri ara" value={query} onChangeText={setQuery} placeholder="Galeri, oyuncu veya şehir ara" placeholderTextColor={colors.subtle} style={styles.input} />
       </View>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.count}>{filtered.length} galeri</Text>
-        {filtered.map((g) => {
+      <FlatList
+        data={filtered}
+        keyExtractor={(gallery) => gallery.ownerId}
+        contentContainerStyle={styles.content}
+        initialNumToRender={10}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        ListHeaderComponent={<Text style={styles.count}>{filtered.length} galeri</Text>}
+        renderItem={({ item: g }) => {
           const t = themeStyle[g.theme] ?? themeStyle.official;
           return (
-            <Pressable key={g.ownerId} accessibilityLabel={`${g.name} galerisini aç`} onPress={() => router.push(`/gallery/${g.ownerId}`)} style={styles.card}>
+            <Pressable accessibilityLabel={`${g.name} galerisini aç`} onPress={() => router.push(`/gallery/${g.ownerId}`)} style={styles.card}>
               <View style={[styles.logo, { backgroundColor: t.bg }]}><Text style={[styles.logoText, { color: t.fg }]}>SS</Text></View>
               <View style={styles.copy}>
                 <Text style={styles.name}>{g.name}</Text>
@@ -45,9 +51,9 @@ export default function GalleriesScreen() {
               <AppIcon name="right" size={15} color={colors.subtle} />
             </Pressable>
           );
-        })}
-        {filtered.length === 0 && <View style={styles.empty}><AppIcon name="shield" size={30} color={colors.subtle} /><Text style={styles.emptyTitle}>Galeri bulunamadı</Text><Text style={styles.emptyText}>Seviye 8 oyuncular galeri kurduğunda burada listelenir.</Text></View>}
-      </ScrollView>
+        }}
+        ListEmptyComponent={<View style={styles.empty}><AppIcon name="shield" size={30} color={colors.subtle} /><Text style={styles.emptyTitle}>Galeri bulunamadı</Text><Text style={styles.emptyText}>Seviye 8 oyuncular galeri kurduğunda burada listelenir.</Text></View>}
+      />
     </View>
   );
 }
