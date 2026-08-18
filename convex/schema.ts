@@ -45,6 +45,8 @@ export default defineSchema({
     displayName: v.string(),
     username: v.string(),
     avatarInitials: v.string(),
+    avatarStyle: v.optional(v.string()),
+    unlockedAvatarStyles: v.optional(v.array(v.string())),
     city: v.string(),
     balance: v.number(),
     // Açık artırma teklifleri için bloke edilen (escrow) tutar. Kullanılabilir bakiye = balance - reservedBalance.
@@ -65,6 +67,13 @@ export default defineSchema({
     profileFrame: v.string(),
     unlockedProfileFrames: v.array(v.string()),
     showcaseVehicleIds: v.array(v.string()),
+    // Parayla satın alınan ek vitrin slotu (taban limitin üstüne eklenir).
+    extraShowcaseSlots: v.optional(v.number()),
+    locale: v.optional(v.union(v.literal('tr'), v.literal('en'))),
+    tutorialVersion: v.optional(v.number()),
+    tutorialCompletedSteps: v.optional(v.array(v.string())),
+    // Eski lig gelirinden kalan kayıtlarla şema uyumu için tutulur; artık okunmaz/yazılmaz.
+    galleryIncomeLastClaimedAt: v.optional(v.number()),
     gallery: v.optional(
       v.object({
         id: v.string(),
@@ -77,6 +86,12 @@ export default defineSchema({
         logoText: v.optional(v.string()),
         announcement: v.optional(v.string()),
         announcementUpdatedAt: v.optional(v.number()),
+        ownedCustomizationIds: v.optional(v.array(v.string())),
+        equippedCustomizationIds: v.optional(v.array(v.string())),
+        // Parayla satın alınan ek envanter slotu (tier tabanının üstüne eklenir).
+        extraInventorySlots: v.optional(v.number()),
+        // Parayla satın alınan ek aktif konsinye slotu.
+        extraConsignmentSlots: v.optional(v.number()),
       }),
     ),
     garageContestAwards: v.optional(
@@ -89,6 +104,28 @@ export default defineSchema({
   })
     .index('by_user', ['userId'])
     .index('by_username', ['username']),
+
+  playerBlocks: defineTable({
+    blockerId: v.id('players'),
+    blockedId: v.id('players'),
+    createdAt: v.number(),
+  })
+    .index('by_blocker', ['blockerId'])
+    .index('by_blocked', ['blockedId'])
+    .index('by_pair', ['blockerId', 'blockedId']),
+
+  // Yasal metinlerin sürümlü sunulma/onay kayıtları. Örnek metinler yayından önce hukuk kontrolünden geçmelidir.
+  legalAcceptances: defineTable({
+    userId: v.id('users'),
+    playerId: v.optional(v.id('players')),
+    documentType: v.union(v.literal('terms'), v.literal('privacy_notice')),
+    documentVersion: v.string(),
+    locale: v.union(v.literal('tr'), v.literal('en')),
+    action: v.union(v.literal('accepted'), v.literal('acknowledged')),
+    occurredAt: v.number(),
+  })
+    .index('by_user', ['userId'])
+    .index('by_player', ['playerId']),
 
   // Araçlar — currentOwner gerçek bir oyuncu (players._id) veya 'system-market'.
   vehicles: defineTable({
@@ -113,6 +150,7 @@ export default defineSchema({
     category: v.optional(v.string()),
     categoryLabel: v.optional(v.string()),
     bodyType: v.optional(v.string()),
+    model3d: v.optional(v.string()),
     usageLabel: v.optional(v.string()),
     description: v.optional(v.string()),
     mediaCount: v.optional(v.number()),
@@ -125,7 +163,9 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index('by_gameId', ['gameId'])
-    .index('by_owner', ['ownerId']),
+    .index('by_owner', ['ownerId'])
+    // Koleksiyon ekranı nadir araçları tam tablo taraması yapmadan okur.
+    .index('by_rarity', ['rarity']),
 
   // İlanlar — status 'active' iken piyasada görünür.
   listings: defineTable({
@@ -151,6 +191,7 @@ export default defineSchema({
     category: v.optional(v.string()),
     categoryLabel: v.optional(v.string()),
     bodyType: v.optional(v.string()),
+    model3d: v.optional(v.string()),
     usageLabel: v.optional(v.string()),
     description: v.optional(v.string()),
     rarity: v.optional(v.string()),
@@ -174,6 +215,8 @@ export default defineSchema({
     commissionRate: v.optional(v.number()), // 0-1 arası galeri komisyonu
     // Galeri, aracın ekspertiz raporunu alıcılara ücretsiz açtıysa true.
     inspectionShared: v.optional(v.boolean()),
+    // Galeri sahibi "galerisiz" yayınladıysa true — ilan galeri markası taşımaz.
+    hideGallery: v.optional(v.boolean()),
     postedAtLabel: v.string(),
     publishedAt: v.number(),
   })
@@ -183,80 +226,18 @@ export default defineSchema({
     .index('by_seller', ['sellerId'])
     .index('by_consignor', ['consignedById']),
 
-  // Araç kiralama ilanları.
-  classifiedListings: defineTable({
-    gameId: v.string(),
-    section: v.literal('rental'),
-    category: v.string(),
-    title: v.string(),
-    price: v.number(),
-    priceSuffix: v.optional(v.string()),
-    location: v.string(),
-    monogram: v.string(),
-    vehicleGameId: v.optional(v.string()),
-    sellerId: v.id('players'),
-    sellerName: v.string(),
-    sellerRating: v.number(),
-    description: v.string(),
-    attributes: v.array(v.object({ label: v.string(), value: v.string() })),
-    mediaStorageIds: v.optional(v.array(v.id('_storage'))),
-    status: v.union(v.literal('active'), v.literal('closed')),
-    featured: v.optional(v.boolean()),
-    featuredUntil: v.optional(v.number()),
-    publishedAt: v.number(),
-  })
-    .index('by_gameId', ['gameId'])
-    .index('by_vehicle', ['vehicleGameId'])
-    .index('by_section_status', ['section', 'status'])
-    .index('by_seller', ['sellerId']),
-
-  // Araç kiralama rezervasyonları.
-  rentalBookings: defineTable({
-    listingGameId: v.string(),
-    section: v.string(),
-    title: v.string(),
-    vehicleGameId: v.optional(v.string()), // gerçek araca dayalı kiralıksa (hasar/boya için)
-    ownerId: v.id('players'),
-    ownerName: v.optional(v.string()),
-    renterId: v.id('players'),
-    renterName: v.string(),
-    startDate: v.number(),
-    endDate: v.number(),
-    days: v.number(),
-    unitPrice: v.number(),
-    total: v.number(),
-    deposit: v.optional(v.number()), // onayda kiracıdan bloke edilen depozito (escrow)
-    status: v.union(
-      v.literal('pending'),
-      v.literal('confirmed'),
-      v.literal('rejected'),
-      v.literal('cancelled'),
-      v.literal('completed'), // kira bitti, araç iade edildi
-    ),
-    // İade olayı (kira bitince cron doldurur; sahibi bakım/temizlik yapar).
-    returnedAt: v.optional(v.number()),
-    damaged: v.optional(v.boolean()),
-    damagedPart: v.optional(v.string()),
-    depositKept: v.optional(v.number()), // hasar nedeniyle depozitodan sahibe geçen
-    repaired: v.optional(v.boolean()),   // sahibi parayla boyattı/onardı mı
-    cleaned: v.optional(v.boolean()),    // sahibi temizletti mi
-    foundValue: v.optional(v.number()),  // temizlikte bulunan eşya değeri
-    createdAt: v.number(),
-  })
-    .index('by_listing', ['listingGameId'])
-    .index('by_vehicle', ['vehicleGameId'])
-    .index('by_renter', ['renterId'])
-    .index('by_owner', ['ownerId'])
-    .index('by_status', ['status']),
-
-  // İlan şikâyetleri (satış ve kiralama ilanları).
+  // Araç ilanı şikâyetleri.
   reports: defineTable({
     listingGameId: v.string(),
-    listingKind: v.union(v.literal('vehicle'), v.literal('classified')),
     reporterId: v.id('players'),
     reason: v.string(),
     note: v.optional(v.string()),
     status: v.union(v.literal('open'), v.literal('reviewed')),
+    // Moderasyon sonucu (şikâyetçiye bildirilir): alınan aksiyon + açıklama.
+    resolutionAction: v.optional(v.union(v.literal('removed'), v.literal('warning'), v.literal('no_action'))),
+    resolutionNote: v.optional(v.string()),
+    resolvedByName: v.optional(v.string()),
+    resolvedAt: v.optional(v.number()),
     createdAt: v.number(),
   })
     .index('by_listing', ['listingGameId'])
@@ -264,12 +245,30 @@ export default defineSchema({
     .index('by_status', ['status'])
     .index('by_reporter', ['reporterId']),
 
+  // Profil ve galeri gibi kullanıcı tarafından düzenlenebilen içeriklerin şikâyetleri.
+  contentReports: defineTable({
+    targetType: v.union(v.literal('profile'), v.literal('gallery')),
+    targetPlayerId: v.id('players'),
+    targetLabel: v.string(),
+    reporterId: v.id('players'),
+    reason: v.string(),
+    note: v.optional(v.string()),
+    status: v.union(v.literal('open'), v.literal('reviewed')),
+    resolutionAction: v.optional(v.union(v.literal('removed'), v.literal('warning'), v.literal('no_action'))),
+    resolutionNote: v.optional(v.string()),
+    resolvedByName: v.optional(v.string()),
+    resolvedAt: v.optional(v.number()),
+    createdAt: v.number(),
+  })
+    .index('by_status', ['status'])
+    .index('by_reporter', ['reporterId'])
+    .index('by_subject', ['targetPlayerId'])
+    .index('by_target_reporter', ['targetType', 'targetPlayerId', 'reporterId']),
+
   // Teklifler
   offers: defineTable({
     listingGameId: v.string(),
-    listingKind: v.optional(v.union(v.literal('vehicle'), v.literal('classified'))),
-    vehicleGameId: v.optional(v.string()),
-    classifiedSection: v.optional(v.string()),
+    vehicleGameId: v.string(),
     buyerId: v.id('players'),
     buyerName: v.string(),
     sellerType: v.union(v.literal('player'), v.literal('system')),
@@ -373,10 +372,8 @@ export default defineSchema({
   // Mesajlaşma — alıcı/satıcı arasında hazır cümlelerle güvenli sohbet.
   messageThreads: defineTable({
     listingGameId: v.string(),
-    listingKind: v.optional(v.union(v.literal('vehicle'), v.literal('classified'))),
     listingTitle: v.optional(v.string()),
-    classifiedSection: v.optional(v.string()),
-    vehicleGameId: v.optional(v.string()),
+    vehicleGameId: v.string(),
     buyerId: v.id('players'),
     buyerName: v.string(),
     sellerId: v.string(),
@@ -447,9 +444,7 @@ export default defineSchema({
   favorites: defineTable({
     playerId: v.id('players'),
     listingGameId: v.string(),
-    listingKind: v.optional(v.union(v.literal('vehicle'), v.literal('classified'))),
-    vehicleGameId: v.optional(v.string()),
-    classifiedSection: v.optional(v.string()),
+    vehicleGameId: v.string(),
     title: v.string(),
     priceAtSave: v.number(),
     savedAt: v.number(),
@@ -469,8 +464,7 @@ export default defineSchema({
   priceAlerts: defineTable({
     playerId: v.id('players'),
     listingGameId: v.string(),
-    vehicleGameId: v.optional(v.string()),
-    listingKind: v.optional(v.union(v.literal('vehicle'), v.literal('classified'))),
+    vehicleGameId: v.string(),
     title: v.string(),
     targetPrice: v.number(),
     active: v.boolean(),
@@ -480,6 +474,68 @@ export default defineSchema({
     .index('by_player', ['playerId'])
     .index('by_listing', ['listingGameId'])
     .index('by_player_listing', ['playerId', 'listingGameId']),
+
+  // Admin duyuruları. Aktif olanlar her oyuncunun ana sayfasının en üstünde
+  // görünür. kind='poll' ise oyuncular seçeneklerden birini oylayabilir
+  // (yol haritası / gelecek özellik anketi).
+  announcements: defineTable({
+    title: v.string(),
+    body: v.string(),
+    kind: v.union(v.literal('info'), v.literal('poll')),
+    options: v.optional(v.array(v.string())),
+    active: v.boolean(),
+    createdById: v.id('players'),
+    createdByName: v.string(),
+    createdAt: v.number(),
+    closedAt: v.optional(v.number()),
+  })
+    .index('by_active', ['active'])
+    .index('by_created', ['createdAt']),
+
+  // Anket oyları — oyuncu başına tek oy (değiştirilebilir).
+  announcementVotes: defineTable({
+    announcementId: v.id('announcements'),
+    playerId: v.id('players'),
+    optionIndex: v.number(),
+    createdAt: v.number(),
+  })
+    .index('by_announcement', ['announcementId'])
+    .index('by_announcement_player', ['announcementId', 'playerId']),
+
+  // Admin denetim günlüğü: para/XP/seviye/araç hediyesi, rol değişikliği ve toplu
+  // işlemler burada kalıcı kaydedilir. Ekonomiye dışarıdan yapılan her müdahalenin
+  // izlenebilir olması için silinmez.
+  adminActions: defineTable({
+    adminId: v.id('players'),
+    adminName: v.string(),
+    action: v.string(), // grant_cash | grant_xp | set_level | grant_vehicle | set_role | broadcast
+    targetPlayerId: v.optional(v.id('players')),
+    targetName: v.optional(v.string()),
+    amount: v.optional(v.number()),
+    detail: v.optional(v.string()),
+    note: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index('by_created', ['createdAt'])
+    .index('by_admin', ['adminId'])
+    .index('by_target', ['targetPlayerId']),
+
+  // Haftalık görev ödül talepleri (hangi görevlerin o hafta alındığı). İlerleme
+  // transaction'lardan canlı hesaplanır; burada yalnızca alınan görevler tutulur.
+  weeklyMissionClaims: defineTable({
+    playerId: v.id('players'),
+    weekKey: v.number(),
+    claimedIds: v.array(v.string()),
+    updatedAt: v.number(),
+  }).index('by_player', ['playerId']),
+
+  // Günlük giriş ödülü takvimi (7 günlük döngü, streak). lastClaimDay = gerçek takvim günü indeksi.
+  dailyRewards: defineTable({
+    playerId: v.id('players'),
+    lastClaimDay: v.number(),
+    dayIndex: v.number(), // 1..7 döngüdeki konum
+    updatedAt: v.number(),
+  }).index('by_player', ['playerId']),
 
   // Aksiyon başına kaba hız sınırı (spam/abuse koruması). key = `${playerId}:${action}`.
   rateLimits: defineTable({
@@ -540,7 +596,7 @@ export default defineSchema({
     .index('by_reviewee', ['revieweeId'])
     .index('by_reviewer', ['reviewerId']),
 
-  // Haftalık garaj yarışması katılımları ve oyları.
+  // Haftalık galeri oylaması katılımları ve oyları.
   contestEntries: defineTable({
     weekKey: v.string(),
     playerId: v.id('players'),
@@ -549,7 +605,9 @@ export default defineSchema({
     showcaseVehicleIds: v.array(v.string()),
     baseVoteCount: v.number(),
     joinedAt: v.number(),
-  }).index('by_week', ['weekKey']),
+  })
+    .index('by_week', ['weekKey'])
+    .index('by_player', ['playerId']),
 
   contestVotes: defineTable({
     weekKey: v.string(),
@@ -558,6 +616,7 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index('by_week', ['weekKey'])
+    .index('by_voter', ['voterId'])
     .index('by_week_voter', ['weekKey', 'voterId']),
 
   // Sonuçlanan haftalar kalıcı olarak burada tutulur; ana sayfa gerçek son şampiyonu okur.
@@ -571,6 +630,7 @@ export default defineSchema({
     finalizedAt: v.number(),
   })
     .index('by_week', ['weekKey'])
+    .index('by_winner', ['winnerPlayerId'])
     .index('by_finalized', ['finalizedAt']),
 
   // Bildirimler
@@ -586,4 +646,30 @@ export default defineSchema({
   })
     .index('by_player', ['playerId'])
     .index('by_created', ['createdAt']),
+
+  // 3D araç modelleri (glb) — Convex storage'da barındırılır, istemci URL ile çeker.
+  // slug = katalogdaki model3d anahtarı (ör. "aurin-a4"). Uygulama bundle'ına gömülmez.
+  vehicleModels: defineTable({
+    slug: v.string(),
+    storageId: v.id('_storage'),
+    updatedAt: v.number(),
+  }).index('by_slug', ['slug']),
+
+  // Admin katalogu: marka + model + 3D (slug) + temel özellikler. Önce buraya model
+  // eklenir, sonra bu modelden araç/ilan oluşturulur. Statik data/catalog'un dinamik hali.
+  vehicleCatalog: defineTable({
+    brand: v.string(),
+    model: v.string(),
+    model3d: v.string(),
+    category: v.string(),
+    bodyType: v.string(),
+    defaultFuel: v.string(),
+    defaultTransmission: v.string(),
+    baseMarketValue: v.number(),
+    // Marka/modele kayıtlı ilan fotoğrafları (storage). İlan oluşturulurken kullanılır.
+    photos: v.optional(v.array(v.id('_storage'))),
+    createdAt: v.number(),
+  })
+    .index('by_brand', ['brand'])
+    .index('by_model3d', ['model3d']),
 });

@@ -9,19 +9,22 @@ oyuncunun yaptığı işlem diğer oyuncularda anında görünür.
 
 ```
 convex/
-  schema.ts          Tablolar: players, vehicles, listings, offers,
-                     transactions, notifications (+ Convex Auth tabloları)
+  schema.ts          Oyuncu, araç, ilan, teklif, işlem, mesaj, galeri,
+                     moderasyon ve Convex Auth tabloları
   auth.ts            E-posta/şifre kimlik doğrulama (Convex Auth - Password)
   auth.config.ts     JWT sağlayıcı yapılandırması
   http.ts            Auth HTTP route'ları
-  players.ts         me, ensureProfile, updateProfile, toggleShowcase,
-                     toggleFollow, publicProfile
+  players.ts         profil, tercih, takip/engelleme, galeri ve hesap silme
   vehicles.ts        list, get, mine
   listings.ts        listActive, get, mine, create, updatePrice, remove
   offers.ts          mine, forListing, submit, respond (accept/reject/counter)
   purchases.ts       purchaseListing (doğrudan satın alma)
   transactions.ts    mine (işlem defteri)
-  notifications.ts   mine, markAllRead
+  messaging.ts       güvenli hazır mesaj konuşmaları
+  auctions.ts        zamanlanmış ve canlı açık artırmalar
+  gallery*.ts        galeri, anlaşma, kontrol merkezi ve konsinye akışları
+  reports.ts         ilan, profil ve galeri moderasyon kuyruğu
+  notifications.ts   bildirim listesi ve okundu durumu
   seed.ts            importMarket (admin: statik katalogu sunucuya yükler)
   lib/               leveling, xp, players (auth helper), mappers, trade
 ```
@@ -30,7 +33,7 @@ convex/
 alıcının bakiyesinden düşer, satıcının bakiyesine ekler, aracı devreder, ilanı
 kapatır, işlem defterine yazar, iki tarafa da XP verir ve satıcıya bildirim
 oluşturur. Alıcı ve satıcı gerçek oyuncu kayıtlarıdır (satıcı "sistem" ise para
-kaynağa gider). Eski `store/market.ts`'teki tüm iş kuralları buraya taşındı.
+kaynağa gider). Alım-satım kuralları yalnızca sunucu mutation'larında uygulanır.
 
 ## İlk Kurulum (tek seferlik)
 
@@ -54,8 +57,9 @@ kaynağa gider). Eski `store/market.ts`'teki tüm iş kuralları buraya taşınd
    npm start
    ```
 
-4. **İlk hesabı oluştur**: Uygulamada "Kayıt ol" ile e-posta/şifre gir. **İlk
-   kayıt olan hesap otomatik admin olur.**
+4. **Hesap oluştur**: Uygulamada "Kayıt ol" ile e-posta/şifre gir. Admin yetkisi
+   otomatik verilmez; Convex ortamındaki virgülle ayrılmış `ADMIN_EMAILS`
+   değerinde bulunan e-posta adresleri yeni profil oluştururken admin olur.
 
 5. **Piyasayı doldur**: Profil → "Piyasa verisi yükle (admin)" → başlangıç
    kataloğu (araçlar + ilanlar) Convex'e yüklenir. İşlem idempotenttir.
@@ -66,11 +70,15 @@ kaynağa gider). Eski `store/market.ts`'teki tüm iş kuralları buraya taşınd
 paylaşırlar: A oyuncusu bir araç satın alınca liste B oyuncusunda anında güncellenir;
 A bir ilan verince B teklif verebilir; teklif kabul edilince para ve araç el değiştirir.
 
-## Bu aşamada kapsam (çekirdek)
+## Güncel sunucu kapsamı
 
-**Sunucuda:** kimlik doğrulama, oyuncu profili/bakiyesi, araç sahipliği, ilanlar,
-teklif/karşı teklif, doğrudan satın alma, işlem defteri, bildirimler, XP/seviye.
+Kimlik doğrulama, oyuncu profili/bakiyesi, araç sahipliği, ilanlar, teklifler,
+doğrudan satın alma, işlem defteri, bildirimler, XP/seviye, ekspertiz, açık
+artırma, hazır mesajlaşma, değerlendirme, galeri ve konsinye işlemleri, alım
+talepleri, haftalık galeri yarışması, favori/fiyat alarmı, görevler, günlük ödül,
+engelleme ve moderasyon Convex üzerinde çalışır. Statik dosyalar yalnızca katalog,
+sunum metası ve seed girdisi olarak kullanılır; otoriter kullanıcı verisi değildir.
 
-**Sonraki aşama (henüz yerel/mock):** ekspertiz, açık artırma, mesajlaşma, itibar
-değerlendirmesi, galeri, garaj yarışması, fiyat alarmı/favori. Bunlar hâlâ eski
-`store/market.ts` üzerinde çalışır ve sıradaki turda Convex'e taşınacaktır.
+Hesap silme aktif ilan ve etkileşim kayıtlarını temizler, sahip olunan araçları
+sistem pazarına devreder ve ekonomik bütünlük için tutulan geçmiş işlem/açık
+artırma sonuçlarındaki görünen kullanıcı adlarını anonimleştirir.

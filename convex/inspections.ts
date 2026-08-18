@@ -2,9 +2,13 @@ import { v } from 'convex/values';
 import { mutation, query } from './_generated/server';
 import { currentPlayer, requirePlayer } from './lib/players';
 import { applyXp } from './lib/xp';
-import { xpRewards } from './lib/leveling';
+import { xpRewards, levelUpBonus } from './lib/leveling';
+import { notifyLevelUp } from './lib/trade';
 import { availableBalance } from './lib/balance';
+import { checkRateLimit } from './lib/rateLimit';
 import { ensureVehicleCondition } from './lib/inspection';
+import { blockedPlayerIds, assertPlayersCanInteract } from './lib/blocks';
+import { Id } from './_generated/dataModel';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -22,6 +26,8 @@ export const sharedForListing = query({
       .withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId))
       .unique();
     if (!listing || !listing.inspectionShared) return null;
+    const viewer = await currentPlayer(ctx);
+    if (viewer && listing.sellerType === 'player' && (await blockedPlayerIds(ctx, viewer._id)).has(listing.sellerId)) return null;
     const condition = await ctx.db
       .query('vehicleConditions')
       .withIndex('by_vehicle', (q) => q.eq('vehicleGameId', listing.vehicleGameId))
@@ -71,6 +77,7 @@ export const runInspection = mutation({
   args: { listingGameId: v.string() },
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
+    await checkRateLimit(ctx, player._id, 'runInspection', 20, 60_000);
     const previous = (
       await ctx.db
         .query('inspections')
@@ -84,6 +91,7 @@ export const runInspection = mutation({
       .withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId))
       .unique();
     if (!listing || listing.status !== 'active') throw new Error('İlan artık aktif değil.');
+    if (listing.sellerType === 'player') await assertPlayersCanInteract(ctx, player._id, listing.sellerId as Id<'players'>);
     const vehicle = await ctx.db
       .query('vehicles')
       .withIndex('by_gameId', (q) => q.eq('gameId', listing.vehicleGameId))
@@ -97,7 +105,9 @@ export const runInspection = mutation({
     if (availableBalance(player) < fee) throw new Error('Ekspertiz için kullanılabilir bakiyeniz yetersiz.');
 
     const xp = applyXp(player, [{ reason: 'inspection', label: 'Ekspertiz kullanımı', amount: xpRewards.inspection }]);
-    await ctx.db.patch(player._id, { balance: player.balance - fee, ...xp });
+    const bonus = levelUpBonus(player.level, xp.level);
+    await ctx.db.patch(player._id, { balance: player.balance - fee + bonus, ...xp });
+    await notifyLevelUp(ctx, player._id, xp.level, bonus);
 
     const now = Date.now();
     return ctx.db.insert('inspections', {

@@ -1,10 +1,87 @@
 import { v } from 'convex/values';
-import { mutation } from './_generated/server';
+import { mutation, query, internalMutation } from './_generated/server';
+import { Doc } from './_generated/dataModel';
 import { requirePlayer } from './lib/players';
 import { assertAmount } from './lib/validate';
-import { rejectActiveOffers, rejectPendingRentalBookings } from './lib/listingLifecycle';
+import { rejectActiveOffers } from './lib/listingLifecycle';
+import { synthesizeCondition, BODY_PARTS } from './lib/inspection';
 
 const SYSTEM = { type: 'system' as const, id: 'system-market', name: 'Sistem Pazarı' };
+
+// MEVCUT hesapları ADMIN_EMAILS'e göre admin yapar (kayıt anında kaçırılanları senkronlar).
+// internalMutation: istemciden çağrılamaz; yalnızca `npx convex run admin:syncAdminsFromEnv`.
+// ADMIN_EMAILS'ten çıkarılan e-postaların admin'i de geri alınır (tek/sabit admin listesi).
+export const syncAdminsFromEnv = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const emails = new Set(
+      (process.env.ADMIN_EMAILS ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean),
+    );
+    const players = await ctx.db.query('players').collect();
+    let promoted = 0;
+    let demoted = 0;
+    for (const p of players) {
+      const user = await ctx.db.get(p.userId);
+      const email = user?.email?.toLowerCase();
+      const shouldBeAdmin = Boolean(email && emails.has(email));
+      if (shouldBeAdmin && p.role !== 'admin') { await ctx.db.patch(p._id, { role: 'admin' }); promoted += 1; }
+      else if (!shouldBeAdmin && p.role === 'admin') { await ctx.db.patch(p._id, { role: 'player' }); demoted += 1; }
+    }
+    return { promoted, demoted, adminEmails: [...emails] };
+  },
+});
+
+// Sistem ilanlarının 3D fotoğrafları istemcide render edilir. Admin ekranı bu
+// sorguyla yalnızca eksik galerileri alır; fotoğraf üretimi sunucuda taklit edilmez.
+export const systemListingsMissingPhotos = query({
+  args: { includeComplete: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
+    const player = await requirePlayer(ctx);
+    if (player.role !== 'admin') throw new Error('Yalnızca admin sistem fotoğraflarını yönetebilir.');
+    const listings = await ctx.db
+      .query('listings')
+      .withIndex('by_status', (q) => q.eq('status', 'active'))
+      .take(100);
+    const saleTargets = listings
+      .filter((listing) => listing.sellerType === SYSTEM.type && (args.includeComplete || (listing.mediaStorageIds?.length ?? 0) !== 4))
+      .map((listing) => ({
+        kind: 'vehicle' as const,
+        gameId: listing.gameId,
+        vehicleGameId: listing.vehicleGameId,
+        brand: listing.brand,
+        model: listing.model,
+        color: listing.color,
+        category: listing.category ?? 'automobile',
+      }));
+    return saleTargets;
+  },
+});
+
+export const generateSystemPhotoUploadUrl = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const player = await requirePlayer(ctx);
+    if (player.role !== 'admin') throw new Error('Yalnızca admin sistem fotoğrafı yükleyebilir.');
+    return ctx.storage.generateUploadUrl();
+  },
+});
+
+export const setSystemListingPhotos = mutation({
+  args: { gameId: v.string(), mediaStorageIds: v.array(v.id('_storage')) },
+  handler: async (ctx, args) => {
+    const player = await requirePlayer(ctx);
+    if (player.role !== 'admin') throw new Error('Yalnızca admin sistem fotoğraflarını yönetebilir.');
+    if (args.mediaStorageIds.length !== 4) throw new Error('Sistem ilanında tam 4 fotoğraf olmalıdır.');
+    const listing = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', args.gameId)).unique();
+    if (!listing || listing.status !== 'active' || listing.sellerType !== SYSTEM.type) throw new Error('Aktif sistem ilanı bulunamadı.');
+    const previousIds = listing.mediaStorageIds ?? [];
+    await ctx.db.patch(listing._id, { mediaStorageIds: args.mediaStorageIds, mediaCount: args.mediaStorageIds.length });
+    for (const storageId of previousIds) {
+      if (!args.mediaStorageIds.includes(storageId)) await ctx.storage.delete(storageId);
+    }
+    return args.mediaStorageIds.length;
+  },
+});
 const vehicleDraft = v.object({
   brand: v.string(),
   model: v.string(),
@@ -16,6 +93,8 @@ const vehicleDraft = v.object({
   fuel: v.string(),
   transmission: v.string(),
   bodyType: v.string(),
+  model3d: v.optional(v.string()),
+  mediaStorageIds: v.optional(v.array(v.id('_storage'))),
   motorPower: v.number(),
   engineVolume: v.number(),
   traction: v.string(),
@@ -143,6 +222,7 @@ export const createSystemVehicle = mutation({
       category,
       categoryLabel,
       bodyType: draft.bodyType,
+      model3d: draft.model3d?.trim() || undefined,
       usageLabel: `${Number(draft.mileage).toLocaleString('tr-TR')} km`,
       specifications: [
         { group: 'Motor ve Performans', label: 'Motor gücü', value: `${draft.motorPower} hp` },
@@ -156,21 +236,21 @@ export const createSystemVehicle = mutation({
       createdAt: now,
     });
 
-    // gerçek durum kaydı (ekspertiz için)
-    if (draft.condition) {
-      await ctx.db.insert('vehicleConditions', {
-        vehicleGameId: vehicleId,
-        enginePercent: draft.condition.enginePercent ?? 80,
-        transmissionPercent: draft.condition.transmissionPercent ?? 80,
-        bodyPercent: draft.condition.bodyPercent ?? 80,
-        paintedParts: draft.condition.paintedParts ?? [],
-        replacedParts: draft.condition.replacedParts ?? [],
-        damageRecord: draft.condition.damageRecord ?? 0,
-        airbagStatus: draft.condition.airbagStatus ?? 'original',
-        mileageVerified: draft.condition.mileageVerified ?? true,
-        overallPercent: draft.condition.overallPercent ?? 80,
-      });
-    }
+    // Gerçek durum kaydı ekspertiz ve ilan beyanı için her araçta bulunur.
+    // Admin özel bir durum vermediyse araç kimliği ve kilometreden tutarlı üretilir.
+    const condition = draft.condition ?? synthesizeCondition({ gameId: vehicleId, rarity, mileage: Number(draft.mileage) });
+    await ctx.db.insert('vehicleConditions', {
+      vehicleGameId: vehicleId,
+      enginePercent: condition.enginePercent,
+      transmissionPercent: condition.transmissionPercent,
+      bodyPercent: condition.bodyPercent,
+      paintedParts: condition.paintedParts,
+      replacedParts: condition.replacedParts,
+      damageRecord: condition.damageRecord,
+      airbagStatus: condition.airbagStatus,
+      mileageVerified: condition.mileageVerified,
+      overallPercent: condition.overallPercent,
+    });
 
     let listingId: string | undefined;
     if (draft.publishAsListing) {
@@ -197,6 +277,9 @@ export const createSystemVehicle = mutation({
         category,
         categoryLabel,
         bodyType: draft.bodyType,
+        model3d: draft.model3d?.trim() || undefined,
+        mediaStorageIds: draft.mediaStorageIds && draft.mediaStorageIds.length > 0 ? draft.mediaStorageIds : undefined,
+        mediaCount: draft.mediaStorageIds?.length || undefined,
         usageLabel: `${Number(draft.mileage).toLocaleString('tr-TR')} km`,
         rarity,
         specialName,
@@ -234,24 +317,16 @@ export const createSystemVehicle = mutation({
   },
 });
 
-// Admin moderasyon: herhangi bir satış veya kiralama ilanını kaldırır.
+// Admin moderasyon: herhangi bir satış ilanını kaldırır.
 export const forceRemoveListing = mutation({
-  args: { gameId: v.string(), kind: v.union(v.literal('vehicle'), v.literal('classified')) },
+  args: { gameId: v.string() },
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     if (player.role !== 'admin') throw new Error('Yalnızca admin ilan kaldırabilir.');
-    if (args.kind === 'vehicle') {
-      const l = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', args.gameId)).unique();
-      if (l && l.status === 'active') {
-        await ctx.db.patch(l._id, { status: 'closed' });
-        await rejectActiveOffers(ctx, l.gameId);
-      }
-    } else {
-      const l = await ctx.db.query('classifiedListings').withIndex('by_gameId', (q) => q.eq('gameId', args.gameId)).unique();
-      if (l && l.status === 'active') {
-        await ctx.db.patch(l._id, { status: 'closed' });
-        await rejectPendingRentalBookings(ctx, l.gameId);
-      }
+    const l = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', args.gameId)).unique();
+    if (l && l.status === 'active') {
+      await ctx.db.patch(l._id, { status: 'closed' });
+      await rejectActiveOffers(ctx, l.gameId);
     }
     // ilgili açık şikâyetleri kapat
     const reports = await ctx.db.query('reports').withIndex('by_listing', (q) => q.eq('listingGameId', args.gameId)).collect();
@@ -259,56 +334,135 @@ export const forceRemoveListing = mutation({
   },
 });
 
+// Tüm SİSTEM ilanlarını (sellerType='system') kalıcı siler ve bu ilanlara bağlı
+// piyasa kayıtlarını (teklif, favori, fiyat alarmı, istatistik, şikâyet, mesaj)
+// temizler. Araçlar ve oyuncu ilanları korunur. Admin panelinden "sistem ilanlarını
+// sıfırla" düğmesiyle çağrılır (yalnızca admin). Katalogu yeniden üretmeden önce kullanılır.
+export const purgeSystemListings = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const admin = await requirePlayer(ctx);
+    if (admin.role !== 'admin') throw new Error('Yalnızca admin sistem ilanlarını silebilir.');
+    const listings = await ctx.db
+      .query('listings')
+      .withIndex('by_status', (q) => q.eq('status', 'active'))
+      .collect();
+    // status filtresi olmayan kapalı sistem ilanlarını da al.
+    const closed = await ctx.db
+      .query('listings')
+      .withIndex('by_status', (q) => q.eq('status', 'closed'))
+      .collect();
+    const systemListings = [...listings, ...closed].filter((l) => l.sellerType === 'system');
+
+    const counts = { listings: 0, offers: 0, favorites: 0, priceAlerts: 0, listingStats: 0, reports: 0, messageThreads: 0 };
+
+    for (const listing of systemListings) {
+      const gameId = listing.gameId;
+
+      const offers = await ctx.db.query('offers').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).collect();
+      for (const o of offers) { await ctx.db.delete(o._id); counts.offers += 1; }
+
+      const favorites = await ctx.db.query('favorites').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).collect();
+      for (const f of favorites) { await ctx.db.delete(f._id); counts.favorites += 1; }
+
+      const alerts = await ctx.db.query('priceAlerts').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).collect();
+      for (const a of alerts) { await ctx.db.delete(a._id); counts.priceAlerts += 1; }
+
+      const stats = await ctx.db.query('listingStats').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).collect();
+      for (const s of stats) { await ctx.db.delete(s._id); counts.listingStats += 1; }
+
+      const reports = await ctx.db.query('reports').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).collect();
+      for (const r of reports) { await ctx.db.delete(r._id); counts.reports += 1; }
+
+      const threads = await ctx.db.query('messageThreads').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).collect();
+      for (const t of threads) { await ctx.db.delete(t._id); counts.messageThreads += 1; }
+
+      await ctx.db.delete(listing._id);
+      counts.listings += 1;
+    }
+
+    return counts;
+  },
+});
+
 // --- Rastgele ilan üreteci (admin) -------------------------------------------
-import { levelFromXp, levelTitleFor, unlockedFramesForLevel } from './lib/leveling';
 
 const CITIES = ['İstanbul, Kadıköy', 'İstanbul, Beşiktaş', 'Ankara, Çankaya', 'İzmir, Bornova', 'İzmir, Karşıyaka', 'Bursa, Nilüfer', 'Antalya, Muratpaşa', 'Kocaeli, Gebze', 'Muğla, Bodrum', 'Adana, Seyhan'];
 const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
 const rnd = (min: number, max: number, step = 1) => Math.round((min + Math.random() * (max - min)) / step) * step;
 
-const CARS = [
-  { brand: 'Auron', models: ['A5', 'A3', 'S7'], body: 'Sedan', fuel: 'Benzin' },
-  { brand: 'Nord', models: ['XR', 'SR', 'GT'], body: 'SUV', fuel: 'Hibrit' },
-  { brand: 'Velora', models: ['S7', 'V3'], body: 'Sedan', fuel: 'Dizel' },
-  { brand: 'Rivon', models: ['R3', 'R5'], body: 'Hatchback', fuel: 'Benzin' },
-  { brand: 'Eon', models: ['E6', 'E8'], body: 'SUV', fuel: 'Elektrik' },
-];
+// Gerçek-temelli katalogla uyumlu markalar; modeller data/catalog.ts ile eşleşir
 const COLORS = [{ v: 'graphite', n: 'Grafit Gri' }, { v: 'blue', n: 'Lacivert' }, { v: 'red', n: 'Kırmızı' }, { v: 'white', n: 'Beyaz' }, { v: 'green', n: 'Yeşil' }];
 
 
-const RENT_CARS = [{ brand: 'Auron', model: 'A5', cat: 'sedan' }, { brand: 'Nord', model: 'XR', cat: 'suv' }, { brand: 'Rivon', model: 'R3', cat: 'sedan' }];
+// Bir katalog modelinden tek bir sistem aracı + gizli durum + aktif ilan üretir.
+// Km, fiyat, renk ve (deterministik) gizli durum rastgeleleşir; durumdan türetilen
+// GÖRÜNÜR hasar beyanı (boyalı/değişen parça, hasar kaydı, airbag) ilana iliştirilir.
+async function createSystemListingFromModel(ctx: any, m: Doc<'vehicleCatalog'>, now: number) {
+  const color = pick(COLORS);
+  const year = rnd(2016, 2025);
+  const mileage = rnd(5000, 180000, 1000);
+  const price = rnd(Math.round(m.baseMarketValue * 0.85), Math.round(m.baseMarketValue * 1.1), 5000);
+  const trim = pick(['Prime', 'Elite', 'Sport', 'Comfort']);
+  const vehicleId = await makeVehicleId(ctx);
+  const categoryLabel = m.category === 'electric' ? 'Elektrikli Araçlar' : m.category === 'suv' ? 'Arazi, SUV & Pickup' : 'Otomobil';
+  const photos = m.photos ?? [];
+  const condition = synthesizeCondition({ gameId: vehicleId, rarity: 'standard', mileage });
 
-const attrsToArray = (obj: Record<string, string>) => Object.entries(obj).map(([label, value]) => ({ label, value }));
+  // Görünür hasar/boya beyanını gizli durumdan türet (ekspertiz beklemeden ilanda görünsün).
+  const bodyParts: Record<string, string> = {};
+  for (const part of BODY_PARTS) bodyParts[part] = 'original';
+  for (const part of condition.paintedParts) if (part in bodyParts) bodyParts[part] = 'painted';
+  for (const part of condition.replacedParts) if (part in bodyParts) bodyParts[part] = 'replaced';
+  const sellerDeclaration = {
+    bodyParts,
+    damageRecordClaim: condition.damageRecord,
+    airbagClaim: condition.airbagStatus,
+    description: '',
+  };
+
+  await ctx.db.insert('vehicles', { gameId: vehicleId, brand: m.brand, model: m.model, trim, year, mileage, color: color.v, colorName: color.n, fuel: m.defaultFuel, transmission: m.defaultTransmission, marketValue: price, lastSalePrice: price, rarity: 'standard', category: m.category, categoryLabel, bodyType: m.bodyType, model3d: m.model3d, usageLabel: `${mileage.toLocaleString('tr-TR')} km`, specifications: [{ group: 'Motor ve Performans', label: 'Motor gücü', value: `${rnd(90, 320, 5)} hp` }], ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı', ownershipHistory: [{ id: `own-${vehicleId}`, ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı', acquiredAt: now, acquiredPrice: price }], createdAt: now });
+  await ctx.db.insert('vehicleConditions', { vehicleGameId: vehicleId, ...condition });
+  await ctx.db.insert('listings', { gameId: `system-${vehicleId.toLowerCase()}`, vehicleGameId: vehicleId, brand: m.brand, model: m.model, trim, year, mileage, price, location: pick(CITIES), sellerType: 'system', sellerId: 'system-market', sellerName: 'Sistem Pazarı', sellerRating: 5, status: 'active', featured: false, fuel: m.defaultFuel, transmission: m.defaultTransmission, color: color.v, category: m.category, categoryLabel, bodyType: m.bodyType, model3d: m.model3d, mediaStorageIds: photos.length ? photos : undefined, mediaCount: photos.length || undefined, sellerDeclaration, usageLabel: `${mileage.toLocaleString('tr-TR')} km`, postedAtLabel: 'Şimdi', publishedAt: now });
+}
+
+// Azami tek seferde üretilecek toplam ilan (sunucu koruması).
+const MAX_GENERATE = 200;
 
 export const generateRandom = mutation({
-  args: { kind: v.union(v.literal('vehicle-sale'), v.literal('vehicle-rent')), count: v.number() },
-  handler: async (ctx, { kind, count }) => {
+  args: {
+    kind: v.literal('vehicle-sale'),
+    // Toplam rastgele üretim: markalar katalogdan rastgele seçilir.
+    count: v.optional(v.number()),
+    // Marka başına üretim: her marka için ayrı adet; o markanın modellerinden rastgele seçilir.
+    perBrand: v.optional(v.array(v.object({ brand: v.string(), count: v.number() }))),
+  },
+  handler: async (ctx, { kind, count, perBrand }) => {
     const admin = await requirePlayer(ctx);
     if (admin.role !== 'admin') throw new Error('Yalnızca admin ilan üretebilir.');
-    const n = Math.max(1, Math.min(20, Math.floor(count)));
-    const now = Date.now();
-    let created = 0;
+    // Rastgele üretim ADMIN KATALOĞUNU (vehicleCatalog) kullanır: panelden eklediğin
+    // her marka/model burada da çıkar; 3D (model3d) ve kayıtlı fotoğraflar ilana eklenir.
+    const catalog = await ctx.db.query('vehicleCatalog').collect();
+    if (catalog.length === 0) throw new Error('Önce admin panelinden katalog modeli ekleyin (Marka / Model & 3D).');
 
-    for (let i = 0; i < n; i += 1) {
-      if (kind === 'vehicle-sale') {
-        const car = pick(CARS); const color = pick(COLORS); const model = pick(car.models);
-        const year = rnd(2016, 2025); const mileage = rnd(5000, 180000, 1000); const price = rnd(700000, 4500000, 5000);
-        const vehicleId = await makeVehicleId(ctx);
-        const category = car.fuel === 'Elektrik' ? 'electric' : car.body === 'SUV' ? 'suv' : 'automobile';
-        await ctx.db.insert('vehicles', { gameId: vehicleId, brand: car.brand, model, trim: pick(['Prime', 'Elite', 'Sport', 'Comfort']), year, mileage, color: color.v, colorName: color.n, fuel: car.fuel, transmission: pick(['Otomatik', 'Manuel']), marketValue: price, lastSalePrice: price, rarity: 'standard', category, categoryLabel: category === 'electric' ? 'Elektrikli Araçlar' : category === 'suv' ? 'Arazi, SUV & Pickup' : 'Otomobil', bodyType: car.body, usageLabel: `${mileage.toLocaleString('tr-TR')} km`, specifications: [{ group: 'Motor ve Performans', label: 'Motor gücü', value: `${rnd(90, 320, 5)} hp` }], ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı', ownershipHistory: [{ id: `own-${vehicleId}`, ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı', acquiredAt: now, acquiredPrice: price }], createdAt: now });
-        await ctx.db.insert('listings', { gameId: `system-${vehicleId.toLowerCase()}`, vehicleGameId: vehicleId, brand: car.brand, model, trim: 'Prime', year, mileage, price, location: pick(CITIES), sellerType: 'system', sellerId: 'system-market', sellerName: 'Sistem Pazarı', sellerRating: 5, status: 'active', featured: false, fuel: car.fuel, transmission: 'Otomatik', color: color.v, category, categoryLabel: 'Otomobil', bodyType: car.body, usageLabel: `${mileage.toLocaleString('tr-TR')} km`, postedAtLabel: 'Şimdi', publishedAt: now });
-        created += 1;
-        continue;
+    // Üretilecek model listesini kur.
+    const queue: Doc<'vehicleCatalog'>[] = [];
+    if (perBrand && perBrand.length > 0) {
+      for (const entry of perBrand) {
+        const brandModels = catalog.filter((c) => c.brand === entry.brand);
+        if (brandModels.length === 0) continue;
+        const n = Math.max(0, Math.min(MAX_GENERATE, Math.floor(entry.count)));
+        for (let i = 0; i < n; i += 1) queue.push(pick(brandModels));
       }
-
-      // Araç kiralama (classified)
-      const gameId = `gen-${crypto.randomUUID()}`;
-      if (kind === 'vehicle-rent') {
-        const c = pick(RENT_CARS);
-        await ctx.db.insert('classifiedListings', { gameId, section: 'rental', category: c.cat, title: `${c.brand} ${c.model} Kiralık`, price: rnd(1500, 6000, 100), priceSuffix: '/ gün', location: pick(CITIES), monogram: c.model.slice(0, 2).toUpperCase(), sellerId: admin._id, sellerName: admin.displayName, sellerRating: admin.reputationRating, description: 'Günlük kiralık araç. Tam sigortalı, temiz ve havalimanı teslim seçenekli.', attributes: attrsToArray({ Marka: c.brand, Model: c.model, Yıl: String(rnd(2022, 2025)), Yakıt: pick(['Benzin', 'Dizel', 'Hibrit']), Vites: 'Otomatik', Depozito: `${rnd(5000, 15000, 500).toLocaleString('tr-TR')} ₺` }), status: 'active', featured: false, publishedAt: now });
-      }
-      created += 1;
+    } else {
+      const n = Math.max(1, Math.min(MAX_GENERATE, Math.floor(count ?? 0)));
+      for (let i = 0; i < n; i += 1) queue.push(pick(catalog));
     }
-    return { created, kind };
+    if (queue.length === 0) throw new Error('Üretilecek ilan yok. Adet girin veya markalardan en az birini seçin.');
+
+    const now = Date.now();
+    const batch = queue.slice(0, MAX_GENERATE);
+    for (const m of batch) await createSystemListingFromModel(ctx, m, now);
+    return { created: batch.length, kind };
   },
 });

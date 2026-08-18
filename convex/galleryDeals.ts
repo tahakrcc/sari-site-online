@@ -9,9 +9,10 @@ import { assertAmount } from './lib/validate';
 import { checkRateLimit } from './lib/rateLimit';
 import { maxCommissionRate, inventorySlots, activeConsignmentLimit } from './lib/gallery';
 import { ensureVehicleCondition } from './lib/inspection';
-import { vehicleMatchesRequest } from './buyRequests';
+import { buyRequestExpiry, vehicleMatchesRequest } from './buyRequests';
 import { assertVehicleAvailable } from './lib/vehicleAvailability';
 import { notifyGalleryFollowers } from './lib/galleryFollowers';
+import { assertPlayersCanInteract, blockedPlayerIds } from './lib/blocks';
 
 const uuid = () => crypto.randomUUID();
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -48,7 +49,8 @@ export const incoming = query({
     const me = await currentPlayer(ctx);
     if (!me) return [];
     const deals = await ctx.db.query('galleryDeals').withIndex('by_gallery', (q) => q.eq('galleryOwnerId', me._id)).collect();
-    return deals.sort((a, b) => b.updatedAt - a.updatedAt).map(toClient);
+    const blockedIds = await blockedPlayerIds(ctx, me._id);
+    return deals.filter((deal) => !blockedIds.has(deal.sellerId)).sort((a, b) => b.updatedAt - a.updatedAt).map(toClient);
   },
 });
 
@@ -59,7 +61,8 @@ export const mine = query({
     const me = await currentPlayer(ctx);
     if (!me) return [];
     const deals = await ctx.db.query('galleryDeals').withIndex('by_seller', (q) => q.eq('sellerId', me._id)).collect();
-    return deals.sort((a, b) => b.updatedAt - a.updatedAt).map(toClient);
+    const blockedIds = await blockedPlayerIds(ctx, me._id);
+    return deals.filter((deal) => !blockedIds.has(deal.galleryOwnerId)).sort((a, b) => b.updatedAt - a.updatedAt).map(toClient);
   },
 });
 
@@ -81,6 +84,7 @@ export const requestToGallery = mutation({
     assertAmount(args.price, args.mode === 'outright' ? 'Satış fiyatı' : 'Liste fiyatı');
 
     if (args.galleryOwnerId === seller._id) throw new Error('Kendi galerinize teklif gönderemezsiniz.');
+    await assertPlayersCanInteract(ctx, seller._id, args.galleryOwnerId);
     const gallery = await ctx.db.get(args.galleryOwnerId);
     if (!gallery || !gallery.gallery) throw new Error('Hedef galeri bulunamadı.');
 
@@ -92,7 +96,7 @@ export const requestToGallery = mutation({
     // Bir alım talebine yanıtsa: talep aktif olmalı, araç kriterlere uymalı, fiyat bütçeyi aşmamalı.
     if (args.buyRequestId) {
       const request = await ctx.db.get(args.buyRequestId);
-      if (!request || request.status !== 'active' || request.expiresAt <= Date.now()) throw new Error('Alım talebi artık aktif değil.');
+      if (!request || request.status !== 'active' || buyRequestExpiry(request) <= Date.now()) throw new Error('Alım talebi artık aktif değil.');
       if (request.galleryOwnerId !== args.galleryOwnerId) throw new Error('Alım talebi bu galeriye ait değil.');
       if (args.mode !== 'outright') throw new Error('Alım taleplerine yalnızca doğrudan satış teklifi verilebilir.');
       if (!vehicleMatchesRequest(vehicle, request)) throw new Error('Aracınız bu talebin kriterlerine uymuyor.');
@@ -148,9 +152,10 @@ export const inviteVehicle = mutation({
     await assertVehicleAvailable(ctx, vehicle.gameId);
     const seller = await ctx.db.get(vehicle.ownerId as Id<'players'>);
     if (!seller) throw new Error('Araç sahibi bulunamadı.');
+    await assertPlayersCanInteract(ctx, gallery._id, seller._id);
     if (args.buyRequestId) {
       const request = await ctx.db.get(args.buyRequestId);
-      if (!request || request.galleryOwnerId !== gallery._id || request.status !== 'active' || request.expiresAt <= Date.now()) throw new Error('Alım talebi aktif değil.');
+      if (!request || request.galleryOwnerId !== gallery._id || request.status !== 'active' || buyRequestExpiry(request) <= Date.now()) throw new Error('Alım talebi aktif değil.');
       if (!vehicleMatchesRequest(vehicle, request) || args.price > request.maxPrice) throw new Error('Araç veya teklif tutarı alım talebiyle eşleşmiyor.');
     }
     const existing = await ctx.db.query('galleryDeals').withIndex('by_vehicle', (q) => q.eq('vehicleGameId', vehicle.gameId)).collect();
@@ -202,6 +207,7 @@ export const respond = mutation({
     const isGallery = actor._id === deal.galleryOwnerId;
     const isSeller = actor._id === deal.sellerId;
     if (!isGallery && !isSeller) throw new Error('Bu anlaşma için yetkiniz yok.');
+    await assertPlayersCanInteract(ctx, deal.galleryOwnerId, deal.sellerId);
     const now = Date.now();
     const addEvent = (type: string, price?: number, commissionRate?: number) => [
       ...deal.events,
@@ -209,7 +215,8 @@ export const respond = mutation({
     ];
 
     if (args.action === 'cancel') {
-      if (!isSeller) throw new Error('Teklifi yalnızca gönderen iptal edebilir.');
+      const isInitiator = deal.initiatedBy === 'seller' ? isSeller : isGallery;
+      if (!isInitiator) throw new Error('Teklifi yalnızca gönderen iptal edebilir.');
       await ctx.db.patch(deal._id, { status: 'cancelled', updatedAt: now, events: addEvent('cancelled') });
       return;
     }
@@ -277,10 +284,11 @@ async function executeDeal(ctx: MutationCtx, deal: Doc<'galleryDeals'>, finalPri
     return;
   }
 
-  // Faz 3: tier'a göre aktif konsinye limiti.
+  // Faz 3: tier tabanı + parayla alınan ek slotlar = aktif konsinye limiti.
   const active = await ctx.db.query('listings').withIndex('by_seller', (q) => q.eq('sellerId', gallery._id)).collect();
   const activeConsignments = active.filter((l) => l.status === 'active' && l.consignedById).length;
-  if (activeConsignments >= activeConsignmentLimit(gallery.level)) throw new Error(`Aktif konsinye limitiniz dolu (tier limiti ${activeConsignmentLimit(gallery.level)}).`);
+  const consignmentLimit = activeConsignmentLimit(gallery.level) + (gallery.gallery?.extraConsignmentSlots ?? 0);
+  if (activeConsignments >= consignmentLimit) throw new Error(`Aktif konsinye limitin dolu (${activeConsignments}/${consignmentLimit}). Galeri Kontrol Merkezi'nden konsinye kapasiteni artır.`);
 
   // consignment: galeri adına aktif ilan oluştur (araç asıl sahipte kalır).
   const gameId = `consign-${uuid()}`;

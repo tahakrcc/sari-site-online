@@ -5,6 +5,11 @@ export function useMyThreads() {
   return useQuery(api.messaging.myThreads) ?? [];
 }
 
+export function useMyThreadsState() {
+  const threads = useQuery(api.messaging.myThreads);
+  return { items: threads ?? [], isLoading: threads === undefined };
+}
+
 export function useThread(listingGameId?: string, buyerId?: string) {
   return useQuery(api.messaging.getThread, listingGameId ? { listingGameId, buyerId } : 'skip');
 }

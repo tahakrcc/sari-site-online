@@ -39,3 +39,8 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# 3D model kaynakları — depoya girmez (yerelde tutulur, Convex storage'a yüklenir)
+models-dist/
+# Ham Meshy glb'leri (~1.3 GB). optimize-models.sh ile models-dist/ üretilir.
+assets/models/

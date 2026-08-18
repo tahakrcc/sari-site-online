@@ -25,9 +25,7 @@ export type ChatMessage = {
 export type MessageThread = {
   id: string;
   listingId: string;
-  listingKind?: 'vehicle' | 'classified';
   listingTitle?: string;
-  classifiedSection?: string;
   vehicleId?: string;
   buyerId: string;
   buyerName: string;

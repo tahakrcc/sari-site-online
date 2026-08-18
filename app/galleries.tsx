@@ -1,11 +1,16 @@
+import { runtimeLocaleTag } from '@/lib/runtimeLocale';
+
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
+import { ScreenState } from '@/components/ui/ScreenState';
 import { colors, spacing } from '@/constants/theme';
-import { usePlayerGalleries } from '@/hooks/api';
+import { usePlayerGalleriesState } from '@/hooks/api';
 
 const themeStyle: Record<string, { bg: string; fg: string }> = {
   official: { bg: colors.brandBlue, fg: colors.surface },
@@ -15,12 +20,13 @@ const themeStyle: Record<string, { bg: string; fg: string }> = {
 
 export default function GalleriesScreen() {
   const router = useRouter();
-  const galleries = usePlayerGalleries();
+  const galleryState = usePlayerGalleriesState();
+  const galleries = galleryState.items;
   const [query, setQuery] = useState('');
   const filtered = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase('tr-TR');
+    const q = query.trim().toLocaleLowerCase(runtimeLocaleTag());
     if (!q) return galleries;
-    return galleries.filter((g) => `${g.name} ${g.ownerName} ${g.username} ${g.city}`.toLocaleLowerCase('tr-TR').includes(q));
+    return galleries.filter((g) => `${g.name} ${g.ownerName} ${g.username} ${g.city}`.toLocaleLowerCase(runtimeLocaleTag()).includes(q));
   }, [galleries, query]);
 
   return (
@@ -37,7 +43,24 @@ export default function GalleriesScreen() {
         initialNumToRender={10}
         maxToRenderPerBatch={8}
         windowSize={7}
-        ListHeaderComponent={<Text style={styles.count}>{filtered.length} galeri</Text>}
+        ListHeaderComponent={
+          <View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Galeri alım taleplerini gör"
+              onPress={() => router.push('/buy-requests')}
+              style={styles.requestsButton}
+            >
+              <AppIcon name="document" size={17} color={colors.brandBlue} />
+              <View style={styles.requestsCopy}>
+                <Text style={styles.requestsTitle}>Galeri Alım Talepleri</Text>
+                <Text style={styles.requestsSub}>Galerilerin aradığı araçlar — uygun aracını sat</Text>
+              </View>
+              <AppIcon name="right" size={14} color={colors.subtle} />
+            </Pressable>
+            <Text style={styles.count}>{filtered.length} galeri</Text>
+          </View>
+        }
         renderItem={({ item: g }) => {
           const t = themeStyle[g.theme] ?? themeStyle.official;
           return (
@@ -52,7 +75,7 @@ export default function GalleriesScreen() {
             </Pressable>
           );
         }}
-        ListEmptyComponent={<View style={styles.empty}><AppIcon name="shield" size={30} color={colors.subtle} /><Text style={styles.emptyTitle}>Galeri bulunamadı</Text><Text style={styles.emptyText}>Seviye 8 oyuncular galeri kurduğunda burada listelenir.</Text></View>}
+        ListEmptyComponent={galleryState.isLoading ? <ScreenState kind="loading" compact title="Galeriler yükleniyor" description="Galeri profilleri hazırlanıyor." /> : <View style={styles.empty}><AppIcon name="shield" size={30} color={colors.subtle} /><Text style={styles.emptyTitle}>Galeri bulunamadı</Text><Text style={styles.emptyText}>Seviye 10 oyuncular galeri kurduğunda burada listelenir.</Text></View>}
       />
     </View>
   );
@@ -63,6 +86,10 @@ const styles = StyleSheet.create({
   searchBar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, margin: spacing.lg, marginBottom: 0, paddingHorizontal: spacing.md, height: 46, borderWidth: 1, borderColor: '#BFC2C4', backgroundColor: colors.surface },
   input: { flex: 1, height: '100%', color: colors.text, fontSize: 12 },
   content: { padding: spacing.lg, gap: spacing.sm, paddingBottom: spacing.xxxl },
+  requestsButton: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, marginBottom: spacing.md, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 3, borderLeftColor: colors.brandBlue, backgroundColor: colors.surface },
+  requestsCopy: { flex: 1 },
+  requestsTitle: { color: colors.ink, fontSize: 12, fontWeight: '800' },
+  requestsSub: { color: colors.muted, fontSize: 9, marginTop: 3 },
   count: { color: colors.muted, fontSize: 9, fontWeight: '700', marginBottom: spacing.xs },
   card: { flexDirection: 'row', alignItems: 'center', padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   logo: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: colors.primary },

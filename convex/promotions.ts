@@ -1,5 +1,5 @@
 import { query } from './_generated/server';
-import { gameDayKey } from './lib/gameTime';
+import { calendarDayKey } from './lib/calendar';
 import { currentPlayer } from './lib/players';
 
 export const mineToday = query({
@@ -14,7 +14,7 @@ export const mineToday = query({
       .collect();
     const active = promotions.find((promotion) => promotion.expiresAt > now);
     return {
-      usedToday: promotions.some((promotion) => promotion.dayKey === gameDayKey(now)),
+      usedToday: promotions.some((promotion) => promotion.dayKey === calendarDayKey(now)),
       activeListingGameId: active?.listingGameId,
       expiresAt: active?.expiresAt,
     };

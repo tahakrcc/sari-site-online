@@ -1,8 +1,12 @@
 import { MutationCtx } from '../_generated/server';
 import { Doc, Id } from '../_generated/dataModel';
 import { applyXp } from './xp';
-import { xpRewards } from './leveling';
+import { xpRewards, levelUpBonus } from './leveling';
 import { checkAchievements } from './achievements';
+import { marketFee, notifyLevelUp } from './trade';
+import { mergeAvatarUnlocks } from '../../lib/avatarProgression';
+import { blockedPlayerIds } from './blocks';
+import { inventorySlots } from './gallery';
 
 const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
 
@@ -38,10 +42,19 @@ export async function settleAuctionDoc(ctx: MutationCtx, auction: Doc<'auctions'
 
   const sellerStillOwnsVehicle =
     vehicle?.ownerId === auction.sellerId && vehicle.ownerType === auction.sellerType;
+  const interactionBlocked = Boolean(
+    winner && auction.sellerType === 'player' && (await blockedPlayerIds(ctx, winner._id)).has(auction.sellerId),
+  );
+  let winnerInventoryFull = false;
+  if (winner?.gallery) {
+    const owned = await ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', winner._id)).collect();
+    const limit = inventorySlots(winner.level) + (winner.gallery.extraInventorySlots ?? 0);
+    winnerInventoryFull = owned.length >= limit;
+  }
 
   // Araç/satıcı durumu değiştiyse veya bakiye yetmezse: kazanansız kapat,
   // fakat kazananın açık artırma blokesini mutlaka çöz.
-  if (!vehicle || !sellerStillOwnsVehicle || !winner || winner.balance < price || (auction.sellerType === 'player' && !seller)) {
+  if (!vehicle || !sellerStillOwnsVehicle || !winner || winner.balance < price || interactionBlocked || winnerInventoryFull || (auction.sellerType === 'player' && !seller)) {
     if (winner) await ctx.db.patch(winner._id, { reservedBalance: releaseHold(winner.reservedBalance ?? 0) });
     await ctx.db.patch(auction._id, { status: 'ended', settledAt: nowMs });
     return { ...auction, status: 'ended' as const, settledAt: nowMs };
@@ -52,26 +65,33 @@ export async function settleAuctionDoc(ctx: MutationCtx, auction: Doc<'auctions'
     { reason: 'purchase', label: 'Açık artırmadan alım', amount: xpRewards.purchase },
     { reason: 'auction_win', label: 'Açık artırma kazanma', amount: xpRewards.auction_win },
   ]);
+  const winnerBonus = levelUpBonus(winner.level, winnerXp.level);
   await ctx.db.patch(winner._id, {
-    balance: winner.balance - price,
+    balance: winner.balance - price + winnerBonus,
     reservedBalance: releaseHold(winner.reservedBalance ?? 0),
     purchaseCount: winner.purchaseCount + 1,
     totalTradeVolume: winner.totalTradeVolume + price,
     ...winnerXp,
+    unlockedAvatarStyles: mergeAvatarUnlocks(winnerXp.unlockedAvatarStyles, vehicle.rarity !== 'standard' ? ['collector', `vehicle:${vehicle.gameId}`] : []),
   });
+  await notifyLevelUp(ctx, winner._id, winnerXp.level, winnerBonus);
   await checkAchievements(ctx, winner._id);
 
   // Satıcı: gerçek oyuncuysa bakiye + satış istatistiği + XP
   if (auction.sellerType === 'player') {
     if (seller) {
-      const profit = price - vehicle.lastSalePrice;
+      // Piyasa komisyonu doğrudan satışlarla aynı oranda uygulanır.
+      const fee = marketFee(price);
+      const net = price - fee;
+      const profit = net - vehicle.lastSalePrice;
       const nextSaleCount = seller.saleCount + 1;
       const awards = [{ reason: 'sale', label: 'Açık artırma satışı', amount: xpRewards.sale }];
       if (seller.saleCount === 0) awards.push({ reason: 'first_sale', label: 'İlk satış bonusu', amount: xpRewards.first_sale });
       if (nextSaleCount % 10 === 0) awards.push({ reason: 'sales_milestone', label: `${nextSaleCount} satış kilometre taşı`, amount: xpRewards.sales_milestone });
       const sellerXp = applyXp(seller, awards);
+      const sellerBonus = levelUpBonus(seller.level, sellerXp.level);
       await ctx.db.patch(seller._id, {
-        balance: seller.balance + price,
+        balance: seller.balance + net + sellerBonus,
         saleCount: nextSaleCount,
         successfulSaleCount: seller.successfulSaleCount + 1,
         totalTradeVolume: seller.totalTradeVolume + price,
@@ -79,6 +99,7 @@ export async function settleAuctionDoc(ctx: MutationCtx, auction: Doc<'auctions'
         showcaseVehicleIds: seller.showcaseVehicleIds.filter((id) => id !== vehicle.gameId),
         ...sellerXp,
       });
+      await notifyLevelUp(ctx, seller._id, sellerXp.level, sellerBonus);
       await checkAchievements(ctx, seller._id);
     }
   }

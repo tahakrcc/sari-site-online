@@ -1,30 +1,43 @@
-import { useEffect } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { useQuery } from 'convex/react';
 
 import { useMe, useSyncAchievementsMutation } from '@/hooks/api';
-import { useMyVehicles } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { Player, ProfileFrame } from '@/types/player';
+import { useLocale } from '@/providers/LocaleProvider';
+import { api } from '@/convex/_generated/api';
+import { colors } from '@/constants/theme';
+import { logBackgroundError } from '@/lib/errors';
 
 // Convex'teki otoriter oyuncu profilini yerel zustand store'a yansıtır. Böylece
 // state.player okuyan tüm mevcut ekranlar hiç değişmeden canlı/çok oyunculu veriye geçer.
 // Yazma işlemleri Convex mutation'ları üzerinden yapılır (store action'ları değil).
-export function PlayerSync() {
+export function PlayerSync({ children }: { children: ReactNode }) {
   const me = useMe();
-  const mine = useMyVehicles();
+  const mine = useQuery(api.vehicles.mine);
   const syncAchievements = useSyncAchievementsMutation();
+  const { syncAccountLocale } = useLocale();
+  const [syncedPlayerId, setSyncedPlayerId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (me) syncAchievements({}).catch(() => undefined);
+    if (me?.locale) syncAccountLocale(me.locale);
+  }, [me?.locale, syncAccountLocale]);
+
+  useEffect(() => {
+    if (me) syncAchievements({}).catch((error) => logBackgroundError('achievement-sync', error));
   }, [me?.id, syncAchievements]);
 
   useEffect(() => {
-    if (!me) return;
+    if (!me || mine === undefined) return;
     const player: Player = {
       id: me.id,
       role: me.role as Player['role'],
       displayName: me.displayName,
       username: me.username,
       avatarInitials: me.avatarInitials,
+      avatarStyle: me.avatarStyle as Player['avatarStyle'],
+      unlockedAvatarStyles: (me.unlockedAvatarStyles ?? ['driver']) as Player['unlockedAvatarStyles'],
       city: me.city,
       balance: me.balance,
       level: me.level,
@@ -43,9 +56,18 @@ export function PlayerSync() {
       garageContestAwards: (me.garageContestAwards ?? []) as Player['garageContestAwards'],
       ownedVehicleIds: (mine ?? []).map((vehicle) => vehicle.id),
       showcaseVehicleIds: me.showcaseVehicleIds,
+      locale: me.locale,
+      tutorialVersion: me.tutorialVersion,
+      tutorialCompletedSteps: me.tutorialCompletedSteps,
     };
     usePlayerStore.setState({ player });
+    setSyncedPlayerId(me.id);
   }, [me, mine]);
 
-  return null;
+  if (!me || mine === undefined || syncedPlayerId !== me.id) {
+    return <View style={styles.loading}><ActivityIndicator color={colors.brandBlue} /></View>;
+  }
+  return <>{children}</>;
 }
+
+const styles = StyleSheet.create({ loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background } });

@@ -4,24 +4,28 @@ export type PlayerXpReason =
   | 'auction_win' | 'sales_milestone' | 'achievement';
 
 export const MAX_PLAYER_LEVEL = 100;
-const earlyLevelThresholds = [0, 100, 250, 450, 700, 1_000, 1_350, 1_750, 2_500, 3_500];
+// Daha kolay ilerleme: erken seviye eşikleri düşürüldü. Seviye 10 (galeri açılışı)
+// birkaç al-sat turuyla ulaşılabilir bir kilometre taşıdır.
+const earlyLevelThresholds = [0, 80, 200, 360, 560, 800, 1_080, 1_400, 1_760, 2_200];
 
+// Kolay ama emek-odaklı XP: sıradan işlemler makul, ZOR kazanımlar (ilk satış,
+// açık artırma galibiyeti, satış kilometre taşı, başarım) belirgin şekilde daha çok verir.
 export const xpRewards: Record<PlayerXpReason, number> = {
-  purchase: 100,
-  sale: 150,
-  first_sale: 250,
-  inspection: 25,
-  auction_win: 300,
-  sales_milestone: 200,
-  achievement: 75,
+  purchase: 120,
+  sale: 220,
+  first_sale: 500,
+  inspection: 40,
+  auction_win: 700,
+  sales_milestone: 500,
+  achievement: 200,
 };
 
 export function xpRequiredForLevel(level: number) {
   const safeLevel = Math.min(MAX_PLAYER_LEVEL, Math.max(1, Math.floor(level)));
   if (safeLevel <= earlyLevelThresholds.length) return earlyLevelThresholds[safeLevel - 1];
-  let total = earlyLevelThresholds[earlyLevelThresholds.length - 1] ?? 3_500;
+  let total = earlyLevelThresholds[earlyLevelThresholds.length - 1] ?? 2_200;
   for (let currentLevel = 11; currentLevel <= safeLevel; currentLevel += 1) {
-    total += 1_000 + (currentLevel - 10) * 150;
+    total += 800 + (currentLevel - 10) * 120;
   }
   return total;
 }
@@ -55,4 +59,16 @@ export function unlockedFramesForLevel(level: number) {
 
 export function nextLevelXpFor(level: number) {
   return xpRequiredForLevel(Math.min(MAX_PLAYER_LEVEL, level + 1));
+}
+
+// Seviye atlama nakit ödülü: geçilen her seviye için artan ödül; her 10. seviyede
+// kilometre taşı bonusu. oldLevel < newLevel değilse 0.
+export function levelUpBonus(oldLevel: number, newLevel: number): number {
+  if (newLevel <= oldLevel) return 0;
+  let total = 0;
+  for (let level = oldLevel + 1; level <= newLevel; level += 1) {
+    total += 50_000 + level * 10_000;
+    if (level % 10 === 0) total += 250_000;
+  }
+  return total;
 }

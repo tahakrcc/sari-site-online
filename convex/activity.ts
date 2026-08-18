@@ -1,4 +1,6 @@
 import { query } from './_generated/server';
+import { currentPlayer } from './lib/players';
+import { blockedPlayerIds } from './lib/blocks';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -6,9 +8,12 @@ const iso = (ms: number) => new Date(ms).toISOString();
 export const recent = query({
   args: {},
   handler: async (ctx) => {
+    const viewer = await currentPlayer(ctx);
+    const blockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id) : new Set<string>();
     const txs = await ctx.db.query('transactions').order('desc').take(15);
     const sales = [];
     for (const tx of txs) {
+      if (blockedIds.has(tx.buyerId) || blockedIds.has(tx.sellerId) || (tx.galleryId && blockedIds.has(tx.galleryId))) continue;
       const vehicle = await ctx.db
         .query('vehicles')
         .withIndex('by_gameId', (q) => q.eq('gameId', tx.vehicleGameId))
@@ -31,7 +36,7 @@ export const recent = query({
 
     const listings = await ctx.db.query('listings').order('desc').take(20);
     const pubs = listings
-      .filter((l) => l.sellerType === 'player' && l.status === 'active')
+      .filter((l) => l.sellerType === 'player' && l.status === 'active' && !blockedIds.has(l.sellerId))
       .slice(0, 10)
       .map((l) => ({
         id: `activity-${l._id}`,

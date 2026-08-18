@@ -1,6 +1,10 @@
+import { runtimeLocaleTag } from '@/lib/runtimeLocale';
+
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
@@ -11,9 +15,7 @@ import { usePlayerStore } from '@/store/player';
 import { PresetMessageId } from '@/types/messaging';
 import { VehicleOffer } from '@/types/offer';
 import { formatPrice } from '@/data/mock';
-import { classifiedSections } from '@/data/classifieds';
 import { useMessagingMutations, useMyReports, useOfferMutations, useOffersForListing, useSharedReport, useThread } from '@/hooks/api';
-import { useClassifiedListing } from '@/hooks/useClassifiedData';
 
 export default function ConversationScreen() {
   const { id, buyerId } = useLocalSearchParams<{ id: string; buyerId?: string }>();
@@ -29,16 +31,15 @@ export default function ConversationScreen() {
   const [ensureTried, setEnsureTried] = useState(false);
   const vehicle = useVehicleById(thread?.vehicleId);
   const listing = useListingById(id);
-  const classifiedListing = useClassifiedListing(id);
   const audience = thread?.sellerId === player.id ? 'seller' : 'buyer';
   const inspectionReports = useMyReports();
-  const sharedInspection = useSharedReport(thread?.listingKind === 'vehicle' ? id : undefined);
+  const sharedInspection = useSharedReport(id);
   const hasInspection = audience === 'buyer' && (
     inspectionReports.some((report) => report.listingId === id) || Boolean(sharedInspection?.shared)
   );
-  const presets = useMemo(() => presetsForAudience(audience, hasInspection).filter((preset) => thread?.listingKind !== 'classified' || !['inspection_request', 'inspection_allowed'].includes(preset.id)), [audience, hasInspection, thread?.listingKind]);
+  const presets = useMemo(() => presetsForAudience(audience, hasInspection), [audience, hasInspection]);
   const threadOffer = offers.filter((offer) => offer.buyerId === thread?.buyerId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-  const canSendOffer = thread?.listingKind === 'vehicle' && audience === 'buyer' && thread.sellerId !== 'system-market' && (!threadOffer || threadOffer.status === 'rejected');
+  const canSendOffer = Boolean(thread && audience === 'buyer' && thread.sellerId !== 'system-market' && (!threadOffer || threadOffer.status === 'rejected'));
   const visibleMessages = thread?.messages.filter((message) => message.presetId !== 'system_reply') ?? [];
 
   useEffect(() => {
@@ -53,9 +54,9 @@ export default function ConversationScreen() {
   }, [markRead, thread?.id]);
 
   useEffect(() => {
-    const askingPrice = listing?.price ?? classifiedListing?.price;
+    const askingPrice = listing?.price;
     if (!offerAmount && askingPrice) setOfferAmount(String(Math.round((askingPrice * 0.94) / 1000) * 1000));
-  }, [classifiedListing?.price, listing?.price, offerAmount]);
+  }, [listing?.price, offerAmount]);
 
   const send = (presetId: PresetMessageId) => {
     if (!thread) return;
@@ -76,17 +77,17 @@ export default function ConversationScreen() {
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Teklif işlemi tamamlanamadı.'); }
   };
 
-  if (!thread || (thread.listingKind !== 'classified' && !vehicle)) {
+  if (!thread || !vehicle) {
     return <View style={styles.screen}><MarketHeader title="Güvenli Mesajlaşma" compact onBack={() => router.back()} /><View style={styles.missing}>{error ? <Text style={styles.errorText}>{error}</Text> : <Text style={styles.missingText}>Konuşma hazırlanıyor…</Text>}</View></View>;
   }
 
   const otherName = audience === 'seller' ? thread.buyerName : thread.sellerName;
-  const subjectTitle = thread.listingKind === 'classified' ? thread.listingTitle ?? classifiedListing?.title ?? 'İlan' : `${vehicle!.brand} ${vehicle!.model} ${vehicle!.trim}`;
-  const subjectMeta = thread.listingKind === 'classified' && classifiedListing ? `${classifiedSections[classifiedListing.section].shortLabel} · ${classifiedListing.location}` : vehicle!.id;
+  const subjectTitle = `${vehicle.brand} ${vehicle.model} ${vehicle.trim}`;
+  const subjectMeta = vehicle.id;
 
   return <View style={styles.screen}>
     <MarketHeader title={otherName} compact onBack={() => router.back()} />
-    <View style={styles.vehicleBar}><View style={styles.vehicleIcon}><AppIcon name={thread.listingKind === 'classified' ? 'document' : 'car'} size={20} color={colors.brandBlue} /></View><View style={styles.subjectCopy}><Text style={styles.vehicleTitle} numberOfLines={1}>{subjectTitle}</Text><Text style={styles.vehicleId}>{subjectMeta}</Text></View><View style={styles.secureBadge}><AppIcon name="lock" size={13} color={colors.success} /><Text style={styles.secureText}>GÜVENLİ</Text></View></View>
+    <View style={styles.vehicleBar}><View style={styles.vehicleIcon}><AppIcon name="car" size={20} color={colors.brandBlue} /></View><View style={styles.subjectCopy}><Text style={styles.vehicleTitle} numberOfLines={1}>{subjectTitle}</Text><Text style={styles.vehicleId}>{subjectMeta}</Text></View><View style={styles.secureBadge}><AppIcon name="lock" size={13} color={colors.success} /><Text style={styles.secureText}>GÜVENLİ</Text></View></View>
     <View style={styles.lockNotice}><Text style={styles.lockNoticeText}>Serbest mesaj kapalıdır. Yalnızca aşağıdaki onaylı hazır cümleler gönderilebilir.</Text></View>
     <FlatList
       style={styles.messages}
@@ -111,7 +112,7 @@ export default function ConversationScreen() {
   </View>;
 }
 
-const formatMessageTime = (value: string) => new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit' }).format(new Date(value));
+const formatMessageTime = (value: string) => new Intl.DateTimeFormat(runtimeLocaleTag(), { hour: '2-digit', minute: '2-digit' }).format(new Date(value));
 
 function ConversationOfferCard({ offer, audience, counterAmount, onCounterAmount, onRespond }: { offer: VehicleOffer; audience: 'buyer' | 'seller'; counterAmount: string; onCounterAmount: (value: string) => void; onRespond: (action: 'accept' | 'reject' | 'counter' | 'accept_counter') => void }) {
   const suggested = Math.round(((offer.amount + offer.askingPrice) / 2) / 1000) * 1000;

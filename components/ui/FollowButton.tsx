@@ -1,31 +1,72 @@
-import { StyleSheet, Text, Pressable } from 'react-native';
+import { StyleSheet, Pressable } from "react-native";
+import { LocalizedText as Text } from "@/components/ui/LocalizedText";
+import { useState } from "react";
 
-import { AppIcon } from '@/components/ui/AppIcon';
-import { colors } from '@/constants/theme';
-import { usePublicProfile, useToggleFollowMutation } from '@/hooks/api';
+import { AppIcon } from "@/components/ui/AppIcon";
+import { colors } from "@/constants/theme";
+import { usePublicProfile, useToggleFollowMutation } from "@/hooks/api";
+import { notifyActionError } from "@/lib/errors";
 
 // İlan sahibinin yanında takip et / takip ediliyor rozeti. Sistem hesabı veya
 // kendi ilanında görünmez.
 export function FollowButton({ playerId }: { playerId?: string }) {
-  const valid = Boolean(playerId && playerId !== 'system-market');
+  const valid = Boolean(playerId && playerId !== "system-market");
   const profile = usePublicProfile(valid ? playerId : undefined);
   const toggleFollow = useToggleFollowMutation();
+  const [busy, setBusy] = useState(false);
   if (!valid || !profile || profile.isSelf) return null;
   const following = profile.isFollowing;
+  const toggle = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await toggleFollow({ targetPlayerId: playerId as any });
+    } catch (error) {
+      notifyActionError("Takip işlemi başarısız", error);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Pressable
-      accessibilityLabel={following ? 'Takibi bırak' : 'Takip et'}
-      onPress={() => { toggleFollow({ targetPlayerId: playerId as any }).catch(() => {}); }}
-      style={[styles.button, following && styles.followingButton]}>
-      <AppIcon name={following ? 'verified' : 'add'} size={13} color={following ? colors.brandBlue : colors.surface} />
-      <Text style={[styles.text, following && styles.followingText]}>{following ? 'Takip Ediliyor' : 'Takip Et'}</Text>
+      accessibilityRole="button"
+      accessibilityState={{ busy }}
+      accessibilityLabel={following ? "Takibi bırak" : "Takip et"}
+      disabled={busy}
+      onPress={toggle}
+      style={[
+        styles.button,
+        following && styles.followingButton,
+        busy && styles.busy,
+      ]}
+    >
+      <AppIcon
+        name={following ? "verified" : "add"}
+        size={13}
+        color={following ? colors.brandBlue : colors.surface}
+      />
+      <Text style={[styles.text, following && styles.followingText]}>
+        {following ? "Takip Ediliyor" : "Takip Et"}
+      </Text>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  button: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, height: 30, backgroundColor: colors.brandBlue },
-  followingButton: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.brandBlue },
-  text: { color: colors.surface, fontSize: 8, fontWeight: '900' },
+  button: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    height: 30,
+    backgroundColor: colors.brandBlue,
+  },
+  followingButton: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.brandBlue,
+  },
+  text: { color: colors.surface, fontSize: 8, fontWeight: "900" },
   followingText: { color: colors.brandBlue },
+  busy: { opacity: 0.5 },
 });

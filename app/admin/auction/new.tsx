@@ -1,10 +1,13 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
+import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
-import { VehicleArtwork } from '@/components/ui/VehicleArtwork';
+import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { useAdminMutations } from '@/hooks/api';
@@ -94,7 +97,7 @@ export default function NewAuctionScreen() {
                 const isSelected = vehicle.id === selectedId;
                 return (
                   <Pressable key={vehicle.id} onPress={() => pick(vehicle.id)} style={[styles.vehicleCard, isSelected && styles.vehicleCardSelected]}>
-                    <VehicleArtwork color={vehicle.color} category={vehicle.category} compact />
+                    <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} compact />
                     <View style={styles.vehicleCopy}>
                       <Text style={styles.vehicleRarity}>{vehicle.specialName ?? vehicle.rarity.toLocaleUpperCase('tr-TR')}</Text>
                       <Text style={styles.vehicleTitle}>{vehicle.brand} {vehicle.model}</Text>

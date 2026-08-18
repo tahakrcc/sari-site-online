@@ -1,37 +1,42 @@
 import { useRouter } from 'expo-router';
-import { useMemo } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
-import { classifiedSections } from '@/data/classifieds';
 import { useAdminMutations, useOpenReports, useReportMutations } from '@/hooks/api';
-import { useClassifiedListings } from '@/hooks/useClassifiedData';
 import { usePlayerStore } from '@/store/player';
 
 export default function ModerationScreen() {
   const router = useRouter();
   const role = usePlayerStore((state) => state.player.role);
   const reports = useOpenReports();
-  const classifieds = useClassifiedListings();
   const { markReportReviewed: markReviewed } = useReportMutations();
   const { forceRemoveListing: forceRemove } = useAdminMutations();
-
-  const overview = useMemo(() => (['rental'] as const).map((section) => {
-    const meta = classifiedSections[section];
-    const list = classifieds.filter((c) => c.section === section);
-    return { section, label: meta.label, total: list.length, categories: meta.categories.map((cat) => ({ label: cat.label, count: list.filter((c) => c.category === cat.id).length })) };
-  }), [classifieds]);
 
   if (role !== 'admin') {
     return <View style={styles.screen}><MarketHeader title="Moderasyon" compact onBack={() => router.back()} /><View style={styles.denied}><Text style={styles.deniedText}>Bu ekran yalnızca admin hesapları içindir.</Text></View></View>;
   }
 
-  const remove = (gameId: string, kind: 'vehicle' | 'classified') =>
+  const remove = (gameId: string) =>
     Alert.alert('İlanı kaldır', 'İlan piyasadan kaldırılacak ve şikâyetler kapatılacak.', [
       { text: 'Vazgeç', style: 'cancel' },
-      { text: 'Kaldır', style: 'destructive', onPress: () => forceRemove({ gameId, kind }).catch(() => {}) },
+      { text: 'Kaldır', style: 'destructive', onPress: () => forceRemove({ gameId }).catch((error) => Alert.alert('İlan kaldırılamadı', error instanceof Error ? error.message : 'İşlem tamamlanamadı.')) },
+    ]);
+
+  const doResolve = (report: (typeof reports)[number], action: 'no_action' | 'warning' | 'removed') =>
+    markReviewed({ reportId: report.id, kind: report.kind, action }).catch((error) =>
+      Alert.alert('Şikâyet kapatılamadı', error instanceof Error ? error.message : 'İşlem tamamlanamadı.'),
+    );
+
+  const resolve = (report: (typeof reports)[number]) =>
+    Alert.alert('Şikâyeti sonuçlandır', 'Şikâyetçiye bildirilecek sonucu seç.', [
+      { text: 'İşlem Yok', onPress: () => doResolve(report, 'no_action') },
+      { text: 'Uyarı Verildi', onPress: () => doResolve(report, 'warning') },
+      { text: 'İçerik Kaldırıldı', style: 'destructive', onPress: () => doResolve(report, 'removed') },
+      { text: 'Vazgeç', style: 'cancel' },
     ]);
 
   return (
@@ -41,29 +46,21 @@ export default function ModerationScreen() {
         <Text style={styles.sectionTitle}>Açık Şikâyetler ({reports.length})</Text>
         {reports.map((r) => (
           <View key={r.id} style={styles.report}>
-            <Pressable accessibilityLabel={`${r.listingTitle} ilanını aç`} onPress={() => router.push(r.listingKind === 'vehicle' ? `/listing/${r.listingGameId}` : `/classified/${r.listingGameId}`)} style={styles.reportTop}>
+            <Pressable accessibilityLabel={`${r.title} içeriğini aç`} onPress={() => router.push(r.route as never)} style={styles.reportTop}>
               <View style={styles.reportCopy}>
-                <Text style={styles.reportTitle} numberOfLines={1}>{r.listingTitle}</Text>
+                <Text style={styles.reportTitle} numberOfLines={1}>{r.title}</Text>
                 <Text style={styles.reportReason}>{r.reason}</Text>
                 {r.note ? <Text style={styles.reportNote} numberOfLines={2}>“{r.note}”</Text> : null}
               </View>
-              <Text style={[styles.kind, !r.listingActive && styles.kindClosed]}>{r.listingActive ? (r.listingKind === 'vehicle' ? 'VASITA' : 'İLAN') : 'KAPALI'}</Text>
+              <Text style={[styles.kind, r.kind === 'listing' && !r.listingActive && styles.kindClosed]}>{r.kind === 'listing' ? (r.listingActive ? 'VASITA' : 'KAPALI') : r.kind === 'gallery' ? 'GALERİ' : 'PROFİL'}</Text>
             </Pressable>
             <View style={styles.reportActions}>
-              <Pressable accessibilityLabel="Şikâyeti incelendi işaretle" onPress={() => markReviewed({ reportId: r.id as any }).catch(() => {})} style={[styles.action, styles.reviewed]}><Text style={styles.reviewedText}>İncelendi</Text></Pressable>
-              {r.listingActive ? <Pressable accessibilityLabel="İlanı kaldır" onPress={() => remove(r.listingGameId, r.listingKind)} style={[styles.action, styles.removeBtn]}><Text style={styles.removeText}>İlanı Kaldır</Text></Pressable> : null}
+              <Pressable accessibilityLabel="Şikâyeti sonuçlandır" onPress={() => resolve(r)} style={[styles.action, styles.reviewed]}><Text style={styles.reviewedText}>Sonuçlandır</Text></Pressable>
+              {r.kind === 'listing' && r.listingActive && r.listingGameId ? <Pressable accessibilityLabel="İlanı kaldır" onPress={() => remove(r.listingGameId!)} style={[styles.action, styles.removeBtn]}><Text style={styles.removeText}>İlanı Kaldır</Text></Pressable> : null}
             </View>
           </View>
         ))}
         {reports.length === 0 && <View style={styles.empty}><AppIcon name="verified" size={28} color={colors.success} /><Text style={styles.emptyText}>Açık şikâyet yok.</Text></View>}
-
-        <Text style={styles.sectionTitle}>Kategori Genel Bakış</Text>
-        {overview.map((o) => (
-          <View key={o.section} style={styles.catBlock}>
-            <View style={styles.catHeader}><Text style={styles.catTitle}>{o.label}</Text><Text style={styles.catTotal}>{o.total} ilan</Text></View>
-            {o.categories.map((c) => <View key={c.label} style={styles.catRow}><Text style={styles.catLabel}>{c.label}</Text><Text style={styles.catCount}>{c.count}</Text></View>)}
-          </View>
-        ))}
       </ScrollView>
     </View>
   );

@@ -1,12 +1,14 @@
 import { v } from 'convex/values';
 import { mutation, query, internalMutation } from './_generated/server';
-import { Doc } from './_generated/dataModel';
-import { requirePlayer } from './lib/players';
+import { Doc, Id } from './_generated/dataModel';
+import { currentPlayer, requirePlayer } from './lib/players';
+import { assertGalleryInventorySpace } from './lib/trade';
 import { settleAuctionDoc } from './lib/auctionSettle';
 import { availableBalance } from './lib/balance';
 import { assertAmount } from './lib/validate';
 import { checkRateLimit } from './lib/rateLimit';
 import { assertVehicleAvailable } from './lib/vehicleAvailability';
+import { assertPlayersCanInteract, blockedPlayerIds } from './lib/blocks';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const BID_HISTORY_LIMIT = 200;
@@ -17,7 +19,7 @@ function displayStatus(a: Doc<'auctions'>, now: number): 'scheduled' | 'active' 
   return 'active';
 }
 
-function toClient(a: Doc<'auctions'>, now: number) {
+function toClient(a: Doc<'auctions'>, now: number, blockedIds = new Set<string>()) {
   return {
     id: a.gameId,
     vehicleId: a.vehicleGameId,
@@ -27,13 +29,13 @@ function toClient(a: Doc<'auctions'>, now: number) {
     startsAt: iso(a.startsAt),
     endsAt: iso(a.endsAt),
     status: displayStatus(a, now),
-    bids: a.bids.map((bid) => ({
+    bids: a.bids.filter((bid) => !blockedIds.has(bid.bidderId)).map((bid) => ({
       id: bid.id,
       bidder: { id: bid.bidderId, displayName: bid.bidderName, type: 'player' as const },
       amount: bid.amount,
       placedAt: iso(bid.placedAt),
     })),
-    winner: a.winnerId ? { id: a.winnerId, displayName: a.winnerName ?? '', type: 'player' as const } : undefined,
+    winner: a.winnerId && !blockedIds.has(a.winnerId) ? { id: a.winnerId, displayName: a.winnerName ?? '', type: 'player' as const } : undefined,
     winningPrice: a.winningPrice,
     settledAt: a.settledAt ? iso(a.settledAt) : undefined,
   };
@@ -43,8 +45,10 @@ export const list = query({
   args: {},
   handler: async (ctx) => {
     const now = Date.now();
+    const viewer = await currentPlayer(ctx);
+    const blockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id) : new Set<string>();
     const auctions = await ctx.db.query('auctions').order('desc').take(250);
-    return auctions.map((a) => toClient(a, now));
+    return auctions.filter((a) => a.sellerType === 'system' || !blockedIds.has(a.sellerId)).map((a) => toClient(a, now, blockedIds));
   },
 });
 
@@ -55,7 +59,11 @@ export const get = query({
       .query('auctions')
       .withIndex('by_gameId', (q) => q.eq('gameId', args.gameId))
       .unique();
-    return auction ? toClient(auction, Date.now()) : null;
+    if (!auction) return null;
+    const viewer = await currentPlayer(ctx);
+    const blockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id) : new Set<string>();
+    if (auction.sellerType === 'player' && blockedIds.has(auction.sellerId)) return null;
+    return toClient(auction, Date.now(), blockedIds);
   },
 });
 
@@ -77,6 +85,9 @@ export const placeBid = mutation({
     if (now < auction.startsAt) throw new Error('Açık artırma henüz başlamadı.');
     if (now >= auction.endsAt || auction.status === 'ended') throw new Error('Açık artırma sona erdi.');
     if (auction.sellerId === bidder._id) throw new Error('Kendi açık artırmanıza teklif veremezsiniz.');
+    if (auction.sellerType === 'player') await assertPlayersCanInteract(ctx, bidder._id, auction.sellerId as Id<'players'>);
+    // Dolu galeri, kazanıp araç alamayacağı için teklif veremez (kapasite artırmalı).
+    await assertGalleryInventorySpace(ctx, bidder);
 
     const highest = topBid(auction);
     const minimumBid = highest ? highest.amount + auction.minimumIncrement : auction.startingPrice;

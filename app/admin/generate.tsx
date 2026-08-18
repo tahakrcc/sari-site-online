@@ -1,17 +1,17 @@
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
-import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
 import { useAdminMutations } from '@/hooks/api';
 import { usePlayerStore } from '@/store/player';
+import { SystemListingPhotoGenerator, SystemListingPhotoGeneratorHandle } from '@/components/admin/SystemListingPhotoGenerator';
 
-type Kind = 'vehicle-sale' | 'vehicle-rent';
+type Kind = 'vehicle-sale';
 const KINDS: { id: Kind; label: string; sub: string; mono: string; owner: string }[] = [
   { id: 'vehicle-sale', label: 'Vasıta (satılık)', sub: 'Sistem pazarına araç', mono: 'VA', owner: 'sistem' },
-  { id: 'vehicle-rent', label: 'Kiralık Araç', sub: 'Günlük kiralık', mono: 'KA', owner: 'senin' },
 ];
 
 export default function GenerateScreen() {
@@ -22,6 +22,7 @@ export default function GenerateScreen() {
   const [count, setCount] = useState(5);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const photoGeneratorRef = useRef<SystemListingPhotoGeneratorHandle>(null);
 
   if (role !== 'admin') {
     return <View style={styles.screen}><MarketHeader title="İlan Üret" compact onBack={() => router.back()} /><View style={styles.denied}><Text style={styles.deniedText}>Bu ekran yalnızca admin hesapları içindir.</Text></View></View>;
@@ -29,7 +30,11 @@ export default function GenerateScreen() {
 
   const run = async () => {
     setBusy(true); setMessage(null);
-    try { const res = await generate({ kind, count }); setMessage(`${res.created} ${KINDS.find((k) => k.id === kind)?.label} ilanı oluşturuldu.`); }
+    try {
+      const res = await generate({ kind, count });
+      const photos = await photoGeneratorRef.current?.generateMissing();
+      setMessage(`${res.created} ${KINDS.find((k) => k.id === kind)?.label} ilanı oluşturuldu.${photos?.listingCount ? ` ${photos.listingCount} sistem ilanına ${photos.photoCount} adet 3D fotoğraf çekildi.` : ''}`);
+    }
     catch (e) { setMessage(e instanceof Error ? e.message : 'Üretilemedi.'); }
     finally { setBusy(false); }
   };
@@ -40,7 +45,7 @@ export default function GenerateScreen() {
     <View style={styles.screen}>
       <MarketHeader title="Rastgele İlan Üret" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.intro}>Sistem tarafından rastgele ilan oluştur. Satılıklar sistem pazarı hesabına eklenir (satın alınabilir); kiralıklar senin hesabına eklenir (kiralama taleplerini sen onaylarsın).</Text>
+        <Text style={styles.intro}>Sistem tarafından rastgele satılık vasıta ilanı oluştur. İlanlar sistem pazarı hesabına eklenir ve oyuncular tarafından satın alınabilir.</Text>
 
         {KINDS.map((k) => (
           <Pressable key={k.id} accessibilityLabel={k.label} onPress={() => setKind(k.id)} style={[styles.card, kind === k.id && styles.cardActive]}>
@@ -60,6 +65,8 @@ export default function GenerateScreen() {
         </View>
 
         {message ? <View style={styles.banner}><Text style={styles.bannerText}>{message}</Text></View> : null}
+
+        <SystemListingPhotoGenerator ref={photoGeneratorRef} />
 
         <Pressable accessibilityLabel="İlanları üret" disabled={busy} onPress={run} style={[styles.button, busy && styles.disabled]}>
           {busy ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.buttonText}>{count} × {selected.label} ÜRET</Text>}

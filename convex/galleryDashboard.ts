@@ -82,8 +82,6 @@ export const overview = query({
       : 0;
     const sevenDays = transactions.filter((transaction) => transaction.completedAt >= now - 7 * DAY);
     const thirtyDays = transactions.filter((transaction) => transaction.completedAt >= now - 30 * DAY);
-    const seasonScore = trustScore + thirtyDays.length * 15 + Math.min(100, gallery.followerCount);
-    const seasonLeague = seasonScore >= 300 ? 'Elit' : seasonScore >= 200 ? 'Altın' : seasonScore >= 120 ? 'Gümüş' : 'Bronz';
     const revenue = (items: typeof transactions) => items.reduce((sum, transaction) =>
       sum + (transaction.galleryId === gallery._id ? transaction.commission ?? 0 : transaction.price), 0);
     const decidedOffers = offers.filter((offer) => offer.status === 'accepted' || offer.status === 'rejected');
@@ -128,13 +126,23 @@ export const overview = query({
         verified: trustScore >= 80 && gallery.successfulSaleCount >= 5,
         trustScore,
         specialties,
-        season: { score: seasonScore, league: seasonLeague },
         milestones: [10, 50, 100].map((target) => ({ target, unlocked: gallery.successfulSaleCount >= target })),
       },
       capacity: {
-        inventory: { used: ownedVehicles.length, limit: inventorySlots(gallery.level) },
-        consignment: { used: activeConsignments.length, limit: activeConsignmentLimit(gallery.level) },
-        showcase: { used: gallery.showcaseVehicleIds.length, limit: showcaseSlots(gallery.level) },
+        // Kapasite yalnızca seviye/tier ile artar; parayla slot satın alma kaldırıldı.
+        // Mevcut (eskiden satın alınmış) ek slotlar korunur.
+        inventory: {
+          used: ownedVehicles.length,
+          limit: inventorySlots(gallery.level) + (gallery.gallery.extraInventorySlots ?? 0),
+        },
+        consignment: {
+          used: activeConsignments.length,
+          limit: activeConsignmentLimit(gallery.level) + (gallery.gallery.extraConsignmentSlots ?? 0),
+        },
+        showcase: {
+          used: gallery.showcaseVehicleIds.length,
+          limit: showcaseSlots(gallery.level) + (gallery.extraShowcaseSlots ?? 0),
+        },
         maxCommissionRate: maxCommissionRate(gallery.level),
       },
       metrics: {
@@ -258,3 +266,4 @@ export const publishAnnouncement = mutation({
     return { notified };
   },
 });
+

@@ -7,6 +7,11 @@ export function useAuctions(): VehicleAuction[] {
   return (auctions ?? []) as unknown as VehicleAuction[];
 }
 
+export function useAuctionsState() {
+  const auctions = useQuery(api.auctions.list);
+  return { items: (auctions ?? []) as unknown as VehicleAuction[], isLoading: auctions === undefined };
+}
+
 export function useAuction(id?: string): VehicleAuction | null | undefined {
   const auction = useQuery(api.auctions.get, id ? { gameId: id } : 'skip');
   return auction as unknown as VehicleAuction | null | undefined;

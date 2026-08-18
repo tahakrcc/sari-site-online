@@ -18,7 +18,7 @@ export const myFavorites = query({
       .collect();
     return items
       .sort((a, b) => b.savedAt - a.savedAt)
-      .map((f) => ({ id: f._id, listingId: f.listingGameId, listingKind: f.listingKind ?? 'vehicle', classifiedSection: f.classifiedSection, vehicleId: f.vehicleGameId, playerId: f.playerId, title: f.title, priceAtSave: f.priceAtSave, savedAt: iso(f.savedAt) }));
+      .map((f) => ({ id: f._id, listingId: f.listingGameId, vehicleId: f.vehicleGameId, playerId: f.playerId, title: f.title, priceAtSave: f.priceAtSave, savedAt: iso(f.savedAt) }));
   },
 });
 
@@ -33,7 +33,7 @@ export const myAlerts = query({
       .collect();
     return items
       .sort((a, b) => b.createdAt - a.createdAt)
-      .map((a) => ({ id: a._id, listingId: a.listingGameId, listingKind: a.listingKind ?? 'vehicle', vehicleId: a.vehicleGameId, playerId: a.playerId, title: a.title, targetPrice: a.targetPrice, createdAt: iso(a.createdAt), active: a.active, triggeredAt: a.triggeredAt ? iso(a.triggeredAt) : undefined }));
+      .map((a) => ({ id: a._id, listingId: a.listingGameId, vehicleId: a.vehicleGameId, playerId: a.playerId, title: a.title, targetPrice: a.targetPrice, createdAt: iso(a.createdAt), active: a.active, triggeredAt: a.triggeredAt ? iso(a.triggeredAt) : undefined }));
   },
 });
 
@@ -54,17 +54,13 @@ export const toggleFavorite = mutation({
       .query('listings')
       .withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId))
       .unique();
-    const classifiedListing = vehicleListing ? null : await ctx.db.query('classifiedListings').withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId)).unique();
-    const listing = vehicleListing ?? classifiedListing;
-    if (!listing || listing.status !== 'active') throw new Error('Yalnızca aktif ilan favoriye eklenebilir.');
+    if (!vehicleListing || vehicleListing.status !== 'active') throw new Error('Yalnızca aktif ilan favoriye eklenebilir.');
     await ctx.db.insert('favorites', {
       playerId: player._id,
-      listingGameId: listing.gameId,
-      listingKind: vehicleListing ? 'vehicle' : 'classified',
-      vehicleGameId: vehicleListing?.vehicleGameId,
-      classifiedSection: classifiedListing?.section,
-      title: vehicleListing ? `${vehicleListing.brand} ${vehicleListing.model} ${vehicleListing.trim}` : classifiedListing!.title,
-      priceAtSave: listing.price,
+      listingGameId: vehicleListing.gameId,
+      vehicleGameId: vehicleListing.vehicleGameId,
+      title: `${vehicleListing.brand} ${vehicleListing.model} ${vehicleListing.trim}`,
+      priceAtSave: vehicleListing.price,
       savedAt: Date.now(),
     });
     return true;
@@ -79,18 +75,11 @@ export const setPriceAlert = mutation({
       .query('listings')
       .withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId))
       .unique();
-    const classifiedListing = vehicleListing
-      ? null
-      : await ctx.db.query('classifiedListings').withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId)).unique();
-    const listing = vehicleListing ?? classifiedListing;
-    if (!listing || listing.status !== 'active') throw new Error('Kapanmış ilan için alarm kurulamaz.');
+    if (!vehicleListing || vehicleListing.status !== 'active') throw new Error('Kapanmış ilan için alarm kurulamaz.');
     assertAmount(args.targetPrice, 'Hedef fiyat');
-    if (args.targetPrice >= listing.price) throw new Error('Hedef fiyat mevcut ilan fiyatından düşük olmalıdır.');
-    const listingKind = vehicleListing ? ('vehicle' as const) : ('classified' as const);
-    const vehicleGameId = vehicleListing?.vehicleGameId;
-    const title = vehicleListing
-      ? `${vehicleListing.brand} ${vehicleListing.model} ${vehicleListing.trim}`
-      : classifiedListing!.title;
+    if (args.targetPrice >= vehicleListing.price) throw new Error('Hedef fiyat mevcut ilan fiyatından düşük olmalıdır.');
+    const vehicleGameId = vehicleListing.vehicleGameId;
+    const title = `${vehicleListing.brand} ${vehicleListing.model} ${vehicleListing.trim}`;
     const now = Date.now();
     const previous = await ctx.db
       .query('priceAlerts')
@@ -101,9 +90,8 @@ export const setPriceAlert = mutation({
     } else {
       await ctx.db.insert('priceAlerts', {
         playerId: player._id,
-        listingGameId: listing.gameId,
+        listingGameId: vehicleListing.gameId,
         vehicleGameId,
-        listingKind,
         title,
         targetPrice: args.targetPrice,
         active: true,
@@ -116,7 +104,7 @@ export const setPriceAlert = mutation({
       .withIndex('by_player_listing', (q) => q.eq('playerId', player._id).eq('listingGameId', args.listingGameId))
       .unique();
     if (!fav) {
-      await ctx.db.insert('favorites', { playerId: player._id, listingGameId: listing.gameId, vehicleGameId, listingKind, classifiedSection: classifiedListing?.section, title, priceAtSave: listing.price, savedAt: now });
+      await ctx.db.insert('favorites', { playerId: player._id, listingGameId: vehicleListing.gameId, vehicleGameId, title, priceAtSave: vehicleListing.price, savedAt: now });
     }
   },
 });

@@ -11,8 +11,6 @@ export type OfferEvent = {
 export type VehicleOffer = {
   id: string;
   listingId: string;
-  listingKind?: 'vehicle' | 'classified';
-  classifiedSection?: string;
   vehicleId?: string;
   buyerId: string;
   buyerName: string;

@@ -1,21 +1,27 @@
 import { useRouter } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
-import { VehicleArtwork } from '@/components/ui/VehicleArtwork';
+import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
 import { colors, radius, spacing } from '@/constants/theme';
-import { useToggleShowcaseMutation } from '@/hooks/api';
+import { formatPrice } from '@/data/mock';
+import { useShowcaseCapacity, useToggleShowcaseMutation } from '@/hooks/api';
 import { useAllVehicles } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
+import { notifyActionError } from '@/lib/errors';
 
 export default function ShowcaseScreen() {
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
   const vehicles = useAllVehicles();
   const toggleShowcase = useToggleShowcaseMutation();
-  const showcaseLimit = player.gallery?.benefits?.showcaseSlots ?? 3;
-  const toggleShowcaseVehicle = (vehicleId: string) => { toggleShowcase({ vehicleGameId: vehicleId }).catch(() => {}); };
+  const capacity = useShowcaseCapacity();
+  const showcaseLimit = capacity?.limit ?? (player.gallery ? 1 : 1);
+  const toggleShowcaseVehicle = (vehicleId: string) => { toggleShowcase({ vehicleGameId: vehicleId }).catch((error) => notifyActionError('Vitrin güncellenemedi', error)); };
   const ownedVehicles = player.ownedVehicleIds
     .map((id) => vehicles.find((vehicle) => vehicle.id === id))
     .filter((vehicle) => vehicle !== undefined);
@@ -37,7 +43,11 @@ export default function ShowcaseScreen() {
               disabled={disabled}
               onPress={() => toggleShowcaseVehicle(vehicle.id)}
               style={[styles.vehicleRow, disabled && styles.disabled]}>
-              <VehicleArtwork color={vehicle.color} category={vehicle.category} compact />
+              <View style={{ width: 104, height: 78, backgroundColor: '#E9EBEE', borderRadius: radius.sm, overflow: 'hidden' }}>
+                <View style={{ flex: 1, pointerEvents: 'none' }}>
+                  <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} />
+                </View>
+              </View>
               <View style={styles.vehicleCopy}>
                 <Text style={styles.vehicleTitle}>{vehicle.brand} {vehicle.model}</Text>
                 <Text style={styles.vehicleMeta}>{vehicle.year} · {vehicle.trim} · {vehicle.id}</Text>
@@ -61,6 +71,8 @@ const styles = StyleSheet.create({
   counterTitle: { color: colors.text, fontSize: 11, fontWeight: '600' },
   counterValue: { color: colors.brandBlue, fontSize: 13, fontWeight: '700' },
   content: { padding: spacing.lg, gap: spacing.sm, paddingBottom: spacing.xxxl },
+  buySlot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 42, borderWidth: 1, borderColor: colors.brandBlue, backgroundColor: '#F2F8FA' },
+  buySlotText: { color: colors.brandBlue, fontSize: 10, fontWeight: '900' },
   vehicleRow: { flexDirection: 'row', alignItems: 'center', padding: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, backgroundColor: colors.surface },
   disabled: { opacity: 0.45 },
   vehicleCopy: { flex: 1, marginLeft: spacing.md },

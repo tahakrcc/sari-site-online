@@ -19,7 +19,7 @@ export type BodyConditionMap = Record<BodyPartId, BodyPartStatus>;
 export type SellerVehicleDeclaration = {
   bodyParts: BodyConditionMap;
   damageRecordClaim: number;
-  airbagClaim: 'original' | 'deployed' | 'unknown';
+  airbagClaim: 'original' | 'deployed' | 'repaired' | 'unknown';
   description: string;
 };
 
@@ -47,6 +47,7 @@ export type Listing = {
   category?: VehicleCategory;
   categoryLabel?: string;
   bodyType?: string;
+  model3d?: string;
   usageLabel?: string;
   description?: string;
   specifications?: VehicleSpecification[];

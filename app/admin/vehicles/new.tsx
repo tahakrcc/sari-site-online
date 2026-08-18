@@ -1,15 +1,19 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
-import { colors, radius, spacing } from '@/constants/theme';
+import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
+import { colors, spacing } from '@/constants/theme';
 import { vehicleCatalog, vehicleColors } from '@/data/catalog';
 import { formatPrice } from '@/data/mock';
 import { usePlayerStore } from '@/store/player';
 import { VehicleFuel, VehicleRarity, VehicleTransmission } from '@/types/vehicle';
 import { useAdminMutations } from '@/hooks/api';
+import { SystemListingPhotoGenerator, SystemListingPhotoGeneratorHandle } from '@/components/admin/SystemListingPhotoGenerator';
 
 const conditionPresets = [
   { label: 'Çok iyi', value: 92 },
@@ -63,6 +67,7 @@ export default function NewAdminVehicleScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const submittingRef = useRef(false);
+  const photoGeneratorRef = useRef<SystemListingPhotoGeneratorHandle>(null);
 
   const brand = vehicleCatalog[brandIndex];
   const model = brand.models[modelIndex] ?? brand.models[0];
@@ -147,6 +152,7 @@ export default function NewAdminVehicleScreen() {
           overallPercent: condition,
         },
       } });
+      if (result.listingId) await photoGeneratorRef.current?.generateMissing([result.listingId]);
       router.replace(`/vehicle/${result.vehicleId}`);
     } catch (error) {
       submittingRef.current = false;
@@ -160,6 +166,17 @@ export default function NewAdminVehicleScreen() {
       <MarketHeader title="Admin · Araç Üret" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <AdminNotice />
+        {/* Canlı 3D önizleme: seçilen marka/model/renk anında gövdeye yansır. */}
+        <View style={styles.previewWrap}>
+          <View style={styles.previewCanvas}>
+            <VehiclePhoto label={model.name} />
+          </View>
+          <View style={styles.previewBadge}>
+            <Text style={styles.previewBadgeText}>
+              {brand.name} {model.name} · {model.bodyType} · {color.label}
+            </Text>
+          </View>
+        </View>
         <FieldSection label="MARKA"><ChipRow options={vehicleCatalog.map((item) => item.name)} selected={brand.name} onSelect={(_, index) => chooseBrand(index)} /></FieldSection>
         <FieldSection label="MODEL"><ChipRow options={brand.models.map((item) => item.name)} selected={model.name} onSelect={(_, index) => chooseModel(index)} /></FieldSection>
         <FieldSection label="PAKET"><ChipRow options={model.trims} selected={trim} onSelect={(_, index) => setTrimIndex(index)} /></FieldSection>
@@ -192,6 +209,7 @@ export default function NewAdminVehicleScreen() {
           <Text style={styles.summaryMeta}>{numericYear} · {numericMileage.toLocaleString('tr-TR')} km · {bodyType} · {fuel} · {transmission} · {numericMotorPower} hp{fuel === 'Elektrik' ? '' : ` · ${numericEngineVolume} cc`} · {traction} · %{condition} kondisyon · {rarityOptions.find((item) => item.value === rarity)?.label}{rarity === 'unique' ? ' · #001' : rarity === 'rare' ? ` · 1/${Number(editionSize) || 0} başlangıcı` : ''} · {saleMethod === 'auction' ? 'Açık artırma' : saleMethod === 'listing' ? 'Sabit ilan' : 'Garaj kaydı'}</Text>
         </View>
 
+        <SystemListingPhotoGenerator ref={photoGeneratorRef} />
         {submitError ? <View style={styles.submitError}><AppIcon name="warning" size={17} color={colors.danger} /><Text style={styles.submitErrorText}>{submitError}</Text></View> : null}
         <Pressable accessibilityLabel="Sistem aracını oluştur" disabled={!valid || submitting} onPress={submit} style={[styles.submit, (!valid || submitting) && styles.submitDisabled]}>
           <Text style={styles.submitText}>{submitting ? 'Oluşturuluyor…' : 'Sistem Aracını Oluştur'}</Text>
@@ -224,6 +242,10 @@ function TextField({ label, accessibilityLabel, value, onChangeText, placeholder
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.lg, paddingBottom: spacing.xxxl },
+  previewWrap: { height: 240, marginBottom: spacing.md, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, backgroundColor: '#E9EBEE' },
+  previewCanvas: { width: '100%', height: '100%' },
+  previewBadge: { position: 'absolute', left: 8, bottom: 8, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, backgroundColor: 'rgba(20,22,26,0.82)' },
+  previewBadgeText: { color: colors.surface, fontSize: 9, fontWeight: '800' },
   notice: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F4F8FA' },
   noticeText: { flex: 1, color: colors.muted, fontSize: 9, lineHeight: 14 },
   fieldSection: { marginTop: spacing.xl },

@@ -6,6 +6,8 @@ export type PlayerAchievement = {
 };
 
 export type ProfileFrame = 'standard' | 'silver' | 'gold' | 'platinum' | 'legend';
+export type { AvatarStyle } from '@/lib/avatarProgression';
+import type { AvatarStyle } from '@/lib/avatarProgression';
 
 export type PlayerXpReason = 'purchase' | 'sale' | 'first_sale' | 'inspection' | 'auction_win' | 'sales_milestone' | 'achievement';
 
@@ -36,6 +38,8 @@ export type Player = {
   displayName: string;
   username: string;
   avatarInitials: string;
+  avatarStyle: AvatarStyle;
+  unlockedAvatarStyles: AvatarStyle[];
   city: string;
   balance: number;
   level: number;
@@ -54,6 +58,9 @@ export type Player = {
   garageContestAwards: GarageContestAward[];
   ownedVehicleIds: string[];
   showcaseVehicleIds: string[];
+  locale?: 'tr' | 'en';
+  tutorialVersion?: number;
+  tutorialCompletedSteps?: string[];
 };
 
 export type PublicPlayerProfile = {
@@ -61,6 +68,7 @@ export type PublicPlayerProfile = {
   displayName: string;
   username: string;
   avatarInitials: string;
+  avatarStyle: AvatarStyle;
   city: string;
   level: number;
   levelTitle: string;

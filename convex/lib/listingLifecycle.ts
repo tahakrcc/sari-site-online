@@ -23,24 +23,3 @@ export async function rejectActiveOffers(ctx: MutationCtx, listingGameId: string
     }
   }
 }
-
-export async function rejectPendingRentalBookings(ctx: MutationCtx, listingGameId: string, now = Date.now()) {
-  const bookings = await ctx.db
-    .query('rentalBookings')
-    .withIndex('by_listing', (q) => q.eq('listingGameId', listingGameId))
-    .collect();
-  for (const booking of bookings) {
-    if (booking.status !== 'pending') continue;
-    await ctx.db.patch(booking._id, { status: 'rejected' });
-    await ctx.db.insert('notifications', {
-      playerId: booking.renterId,
-      listingGameId,
-      vehicleGameId: booking.vehicleGameId,
-      type: 'rental_rejected',
-      title: 'Kiralama ilanı kapatıldı',
-      message: `${booking.title} için bekleyen talebiniz ilan kapatıldığı için reddedildi.`,
-      read: false,
-      createdAt: now,
-    });
-  }
-}

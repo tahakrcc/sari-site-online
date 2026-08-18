@@ -6,6 +6,11 @@ export function useBuyRequests() {
   return useQuery(api.buyRequests.browse) ?? [];
 }
 
+export function useBuyRequestsState() {
+  const requests = useQuery(api.buyRequests.browse);
+  return { items: requests ?? [], isLoading: requests === undefined };
+}
+
 export function useMyBuyRequests() {
   return useQuery(api.buyRequests.mine) ?? [];
 }

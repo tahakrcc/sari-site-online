@@ -1,81 +1,156 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Linking, Pressable, ScrollView, Share, StyleSheet, Text, View, Image, Dimensions, NativeSyntheticEvent, NativeScrollEvent } from 'react-native';
-import { useEffect, useState, useRef } from 'react';
+import { runtimeLocaleTag } from "@/lib/runtimeLocale";
 
-import { AppIcon, AppIconName } from '@/components/ui/AppIcon';
-import { MarketHeader } from '@/components/ui/MarketHeader';
-import { ReportButton } from '@/components/ui/ReportDialog';
-import { FollowButton } from '@/components/ui/FollowButton';
-import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
-import { BodyConditionSelector } from '@/components/vehicle/BodyConditionSelector';
-import { colors, radius, spacing } from '@/constants/theme';
-import { formatMileage, formatPrice } from '@/data/mock';
-import { useAnyListing, useListingMutations, useMyAlerts, useMyFavorites, useMyReports, useRecordListingViewMutation, useSharedReport, useWatchlistMutations } from '@/hooks/api';
-import { useListingById } from '@/hooks/useMarketData';
-import { usePlayerStore } from '@/store/player';
-import { VehicleRarity } from '@/types/vehicle';
-import { categoryMeta } from '@/data/categories';
+import { useLocalSearchParams, useRouter } from "expo-router";
+import {
+  Linking,
+  Pressable,
+  ScrollView,
+  Share,
+  StyleSheet,
+  View,
+  Image,
+  NativeSyntheticEvent,
+  NativeScrollEvent,
+  LayoutChangeEvent,
+  useWindowDimensions,
+} from "react-native";
+import { LocalizedText as Text } from "@/components/ui/LocalizedText";
+import { useEffect, useState, useRef } from "react";
+
+import { AppIcon } from "@/components/ui/AppIcon";
+import { MarketHeader } from "@/components/ui/MarketHeader";
+import { ReportButton } from "@/components/ui/ReportDialog";
+import { FollowButton } from "@/components/ui/FollowButton";
+import { PhotoWatermark } from "@/components/ui/PhotoWatermark";
+import { VehiclePhoto } from "@/components/ui/VehiclePhoto";
+import { Vehicle3DModal } from "@/components/3d/Vehicle3DModal";
+import { BodyConditionSelector } from "@/components/vehicle/BodyConditionSelector";
+import { InspectionComparison } from "@/components/vehicle/InspectionComparison";
+import { useInspectionTimers, inspectionRemainingMs } from "@/store/inspection";
+import { createOriginalBodyCondition } from "@/types/market";
+import { colors, radius, spacing } from "@/constants/theme";
+import { formatMileage, formatPrice } from "@/data/mock";
+import {
+  useAnyListing,
+  useListingMutations,
+  useMyAlerts,
+  useMyFavorites,
+  useMyReports,
+  useRecordListingViewMutation,
+  useSharedReport,
+  useWatchlistMutations,
+} from "@/hooks/api";
+import { useListingById } from "@/hooks/useMarketData";
+import { usePlayerStore } from "@/store/player";
+import { VehicleRarity } from "@/types/vehicle";
+import { categoryMeta } from "@/data/categories";
+import { GuideTarget } from "@/components/tutorial/GuideTargets";
+import { logBackgroundError, notifyActionError } from "@/lib/errors";
 
 export default function ListingDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const activeListing = useListingById(id);
   const anyListing = useAnyListing(id);
-  const listing = activeListing ?? (anyListing as unknown as typeof activeListing) ?? undefined;
-  const isSold = !activeListing && !!anyListing && anyListing.status === 'closed';
+  const listing =
+    activeListing ??
+    (anyListing as unknown as typeof activeListing) ??
+    undefined;
+  const isSold =
+    !activeListing && !!anyListing && anyListing.status === "closed";
   const playerId = usePlayerStore((state) => state.player.id);
   const hasGallery = usePlayerStore((state) => Boolean(state.player.gallery));
-  const inspectionDone = useMyReports().some((report) => report.listingId === id);
-  const isFavorite = useMyFavorites().some((favorite) => favorite.listingId === id);
-  const priceAlert = useMyAlerts().find((alert) => alert.listingId === id && alert.active);
+  const myReport = useMyReports().find((report) => report.listingId === id);
+  const inspectionDone = Boolean(myReport);
+  // Ekspertiz sürüyorsa butonda kalan süreyi akıt (süre arka planda store'da işler).
+  const inspectionActive = useInspectionTimers((s) => s.active)[id ?? ""];
+  const [inspNow, setInspNow] = useState(Date.now());
+  useEffect(() => {
+    if (!inspectionActive) return;
+    const t = setInterval(() => setInspNow(Date.now()), 500);
+    return () => clearInterval(t);
+  }, [inspectionActive]);
+  const inspRemainingSec = Math.ceil(inspectionRemainingMs(inspectionActive, inspNow) / 1000);
+  const isFavorite = useMyFavorites().some(
+    (favorite) => favorite.listingId === id,
+  );
+  const priceAlert = useMyAlerts().find(
+    (alert) => alert.listingId === id && alert.active,
+  );
   const { toggleFavorite } = useWatchlistMutations();
   const sharedReport = useSharedReport(id);
   const { setInspectionShared: setShared } = useListingMutations();
   const recordListingView = useRecordListingViewMutation();
   const declaration = listing?.sellerDeclaration;
-  const category = listing ? categoryMeta(listing.category) : categoryMeta('automobile');
-  const [activeTab, setActiveTab] = useState<'info' | 'description' | 'history'>('info');
+  const category = listing
+    ? categoryMeta(listing.category)
+    : categoryMeta("automobile");
+  const [activeTab, setActiveTab] = useState<
+    "info" | "description" | "history"
+  >("info");
+  const [show3D, setShow3D] = useState(false);
   useEffect(() => {
-    if (id && activeListing && activeListing.sellerId !== playerId) recordListingView({ listingGameId: id }).catch(() => {});
+    if (id && activeListing && activeListing.sellerId !== playerId)
+      recordListingView({ listingGameId: id }).catch((error) =>
+        logBackgroundError("listing-view", error),
+      );
   }, [activeListing, id, playerId, recordListingView]);
 
   if (!listing) {
     return (
       <View style={styles.screen}>
-        <MarketHeader title="İlan Detayı" compact onBack={() => router.back()} />
-        <View style={styles.missing}><Text style={styles.missingTitle}>İlan bulunamadı.</Text></View>
+        <MarketHeader
+          title="İlan Detayı"
+          compact
+          onBack={() => router.back()}
+        />
+        <View style={styles.missing}>
+          <Text style={styles.missingTitle}>İlan bulunamadı.</Text>
+        </View>
       </View>
     );
   }
 
   const shareListing = async () => {
-    await Share.share({ title: `${listing.brand} ${listing.model} ilanı`, message: `${listing.brand} ${listing.model} ${listing.trim} · ${formatPrice(listing.price)}\nSarı Site Online ilan no: ${listing.vehicleId}` });
+    await Share.share({
+      title: `${listing.brand} ${listing.model} ilanı`,
+      message: `${listing.brand} ${listing.model} ${listing.trim} · ${formatPrice(listing.price)}\nSarı Site Online ilan no: ${listing.vehicleId}`,
+    });
   };
-  const openMap = () => Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(listing.location)}`);
+  const openMap = () =>
+    Linking.openURL(
+      `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(listing.location)}`,
+    );
+  const isOwner = listing.sellerId === playerId;
 
   return (
     <View style={styles.screen}>
       <MarketHeader title="İlan Detayı" compact onBack={() => router.back()} />
-      {isSold ? <View style={styles.soldBanner}><Text style={styles.soldBannerText}>SATILDI</Text></View> : null}
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      {isSold ? (
+        <View style={styles.soldBanner}>
+          <Text style={styles.soldBannerText}>SATILDI</Text>
+        </View>
+      ) : null}
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={styles.media}>
           {listing.photoUrls && listing.photoUrls.length > 0 ? (
             <ImageSlider urls={listing.photoUrls} />
           ) : (
-            <>
-              <VehicleCanvas
-                color={listing.color as any}
-                category={listing.category as any}
-                autoRotate={true}
-                style={styles.media}
-                galleryName={listing.galleryName}
-                plateText={listing.galleryPlateText}
-                galleryTier={listing.galleryTier as any}
-              />
-              <View style={styles.mediaCount}><AppIcon name="document" size={12} color={colors.surface} /><Text style={styles.mediaCountText}>{listing.mediaCount ?? 12} FOTOĞRAF</Text></View>
-              <View style={styles.photoIndex}><Text style={styles.photoIndexText}>1 / {listing.mediaCount ?? 12}</Text></View>
-            </>
+            <View style={styles.media}>
+              <VehiclePhoto label={listing.categoryLabel} />
+            </View>
           )}
+          <Pressable
+            accessibilityLabel="Aracı 3D görüntüle"
+            onPress={() => setShow3D(true)}
+            style={styles.view3dButton}
+          >
+            <AppIcon name="car" size={14} color={colors.surface} />
+            <Text style={styles.view3dText}>3D GÖR</Text>
+          </Pressable>
         </View>
 
         <View style={styles.main}>
@@ -83,109 +158,442 @@ export default function ListingDetailScreen() {
             <Text style={styles.vehicleId}>{listing.vehicleId}</Text>
             <Text style={styles.time}>{listing.postedAt}</Text>
           </View>
-          <Text style={styles.title}>{listing.brand} {listing.model}{listing.specialName ? ` ${listing.specialName}` : ''} {listing.trim}</Text>
-          {listing.rarity && listing.rarity !== 'standard' && <View style={styles.collectionBadge}><AppIcon name="rare" size={14} color={listing.rarity === 'unique' ? '#F4D66A' : colors.primaryDark} /><Text style={[styles.collectionBadgeText, listing.rarity === 'unique' && styles.uniqueBadgeText]}>{rarityLabel(listing.rarity)} KOLEKSİYON {listing.serialNumber ?? ''}</Text></View>}
+          <Text style={styles.title}>
+            {listing.brand} {listing.model}
+            {listing.specialName ? ` ${listing.specialName}` : ""}{" "}
+            {listing.trim}
+          </Text>
+          {listing.rarity && listing.rarity !== "standard" && (
+            <View style={styles.collectionBadge}>
+              <AppIcon
+                name="rare"
+                size={14}
+                color={
+                  listing.rarity === "unique" ? "#F4D66A" : colors.primaryDark
+                }
+              />
+              <Text
+                style={[
+                  styles.collectionBadgeText,
+                  listing.rarity === "unique" && styles.uniqueBadgeText,
+                ]}
+              >
+                {rarityLabel(listing.rarity)} KOLEKSİYON{" "}
+                {listing.serialNumber ?? ""}
+              </Text>
+            </View>
+          )}
           <Text style={styles.price}>{formatPrice(listing.price)}</Text>
-          <Text style={styles.breadcrumb}>Vasıta › {category.label} › {listing.brand} › {listing.model}</Text>
-          <View style={styles.locationRow}><AppIcon name="location" size={14} color={colors.brandBlue} /><Text style={styles.location}>{listing.location}</Text><Pressable accessibilityLabel="Konumu haritada aç" onPress={openMap}><Text style={styles.mapLink}>Haritada Gör</Text></Pressable></View>
-          <View style={styles.listingFlags}><Text style={styles.flag}>İKİNCİ EL</Text>{listing.exchange ? <Text style={styles.flag}>TAKASA UYGUN</Text> : null}<Text style={styles.flag}>DOĞRULANMIŞ İLAN</Text></View>
+          <Text style={styles.breadcrumb}>
+            Vasıta › {category.label} › {listing.brand} › {listing.model}
+          </Text>
+          <View style={styles.locationRow}>
+            <AppIcon name="location" size={14} color={colors.brandBlue} />
+            <Text style={styles.location}>{listing.location}</Text>
+            <Pressable
+              accessibilityLabel="Konumu haritada aç"
+              onPress={openMap}
+            >
+              <Text style={styles.mapLink}>Haritada Gör</Text>
+            </Pressable>
+          </View>
+          <View style={styles.listingFlags}>
+            <Text style={styles.flag}>İKİNCİ EL</Text>
+            {listing.exchange ? (
+              <Text style={styles.flag}>TAKASA UYGUN</Text>
+            ) : null}
+            <Text style={styles.flag}>DOĞRULANMIŞ İLAN</Text>
+          </View>
         </View>
 
         <View style={styles.quickActions}>
-          <QuickAction icon="heart" label={isFavorite ? 'Favoride' : 'Favori'} active={isFavorite} activeColor={colors.danger} onPress={() => { toggleFavorite({ listingGameId: listing.id }).catch(() => {}); }} />
-          <QuickAction icon="bell" label={priceAlert ? 'Alarm kurulu' : listing.sellerId === playerId ? 'Fiyatı yönet' : 'Fiyat alarmı'} active={Boolean(priceAlert)} onPress={() => router.push(`/price-alert/${listing.id}`)} />
+          {isOwner ? (
+            <>
+              <QuickAction
+                icon="document"
+                label="İlanı Yönet"
+                onPress={() => router.push(`/price-alert/${listing.id}`)}
+              />
+              <QuickAction
+                icon="bell"
+                label="Alıcı Mesajları"
+                onPress={() => router.push("/messages")}
+              />
+            </>
+          ) : (
+            <>
+              <QuickAction
+                icon="heart"
+                label={isFavorite ? "Favoride" : "Favori"}
+                active={isFavorite}
+                activeColor={colors.danger}
+                onPress={() => {
+                  toggleFavorite({ listingGameId: listing.id }).catch((error) =>
+                    notifyActionError("Favori işlemi başarısız", error),
+                  );
+                }}
+              />
+              <QuickAction
+                icon="bell"
+                label={priceAlert ? "Alarm Kurulu" : "Fiyat Alarmı"}
+                active={Boolean(priceAlert)}
+                onPress={() => router.push(`/price-alert/${listing.id}`)}
+              />
+            </>
+          )}
           <QuickAction icon="share" label="Paylaş" onPress={shareListing} />
         </View>
 
         <View style={styles.tabs}>
-          <Pressable accessibilityLabel="İlan bilgileri sekmesi" onPress={() => setActiveTab('info')} style={[styles.tab, activeTab === 'info' && styles.activeTab]}><Text style={activeTab === 'info' ? styles.activeTabText : styles.tabText}>İlan Bilgileri</Text></Pressable>
-          <Pressable accessibilityLabel="Açıklama sekmesi" onPress={() => setActiveTab('description')} style={[styles.tab, activeTab === 'description' && styles.activeTab]}><Text style={activeTab === 'description' ? styles.activeTabText : styles.tabText}>Açıklama</Text></Pressable>
-          <Pressable accessibilityLabel="Vasıta geçmişi sekmesi" onPress={() => setActiveTab('history')} style={[styles.tab, activeTab === 'history' && styles.activeTab]}><Text style={activeTab === 'history' ? styles.activeTabText : styles.tabText}>Vasıta Geçmişi</Text></Pressable>
+          <Pressable
+            accessibilityLabel="İlan bilgileri sekmesi"
+            onPress={() => setActiveTab("info")}
+            style={[styles.tab, activeTab === "info" && styles.activeTab]}
+          >
+            <Text
+              style={
+                activeTab === "info" ? styles.activeTabText : styles.tabText
+              }
+            >
+              İlan Bilgileri
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Açıklama sekmesi"
+            onPress={() => setActiveTab("description")}
+            style={[
+              styles.tab,
+              activeTab === "description" && styles.activeTab,
+            ]}
+          >
+            <Text
+              style={
+                activeTab === "description"
+                  ? styles.activeTabText
+                  : styles.tabText
+              }
+            >
+              Açıklama
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Vasıta geçmişi sekmesi"
+            onPress={() => setActiveTab("history")}
+            style={[styles.tab, activeTab === "history" && styles.activeTab]}
+          >
+            <Text
+              style={
+                activeTab === "history" ? styles.activeTabText : styles.tabText
+              }
+            >
+              Vasıta Geçmişi
+            </Text>
+          </Pressable>
         </View>
 
-        {activeTab === 'info' ? <>
-        <View style={styles.infoTable}>
-          <InfoRow label="Fiyat" value={formatPrice(listing.price)} accent />
-          <InfoRow label="İlan tarihi" value={formatListingDate(listing.publishedAt)} />
-          <InfoRow label="İlan no" value={listing.vehicleId} />
-          <InfoRow label="Marka / Model" value={`${listing.brand} ${listing.model}`} />
-          <InfoRow label="Paket" value={listing.trim} />
-          <InfoRow label="Kategori" value={category.label} />
-          <InfoRow label="Tip" value={listing.bodyType ?? (listing.category === 'suv' ? 'SUV' : 'Sedan')} />
-          <InfoRow label="Model yılı" value={`${listing.year}`} />
-          <InfoRow label={listing.category === 'marine' ? 'Motor saati' : 'Kullanım'} value={listing.usageLabel ?? formatMileage(listing.mileage)} />
-          <InfoRow label="Yakıt" value={listing.fuel} />
-          <InfoRow label="Vites" value={listing.transmission} />
-          <InfoRow label="Renk" value={colorLabel(listing.color)} />
-          <InfoRow label="Takas" value={listing.exchange ? 'Evet' : 'Hayır'} />
-        </View>
+        {activeTab === "info" ? (
+          <>
+            <View style={styles.infoTable}>
+              <InfoRow
+                label="Fiyat"
+                value={formatPrice(listing.price)}
+                accent
+              />
+              <InfoRow
+                label="İlan tarihi"
+                value={formatListingDate(listing.publishedAt)}
+              />
+              <InfoRow label="İlan no" value={listing.vehicleId} />
+              <InfoRow
+                label="Marka / Model"
+                value={`${listing.brand} ${listing.model}`}
+              />
+              <InfoRow label="Paket" value={listing.trim} />
+              <InfoRow label="Kategori" value={category.label} />
+              <InfoRow
+                label="Tip"
+                value={
+                  listing.bodyType ??
+                  (listing.category === "suv" ? "SUV" : "Sedan")
+                }
+              />
+              <InfoRow label="Model yılı" value={`${listing.year}`} />
+              <InfoRow
+                label={
+                  listing.category === "marine" ? "Motor saati" : "Kullanım"
+                }
+                value={listing.usageLabel ?? formatMileage(listing.mileage)}
+              />
+              <InfoRow label="Yakıt" value={listing.fuel} />
+              <InfoRow label="Vites" value={listing.transmission} />
+              <InfoRow label="Renk" value={colorLabel(listing.color)} />
+              <InfoRow
+                label="Takas"
+                value={listing.exchange ? "Evet" : "Hayır"}
+              />
+            </View>
 
-        <Section title="Teknik özellikler">
-          <View style={styles.specSummary}><Summary label="YIL" value={String(listing.year)} /><Summary label={listing.category === 'marine' ? 'SAAT' : 'KM'} value={listing.usageLabel ?? new Intl.NumberFormat('tr-TR').format(listing.mileage)} /><Summary label="YAKIT" value={listing.fuel} /><Summary label="VİTES" value={listing.transmission} /></View>
-          {specificationGroups(listing).map((group) => <View key={group.title} style={styles.specGroup}><Text style={styles.specGroupTitle}>{group.title.toLocaleUpperCase('tr-TR')}</Text>{group.items.map((item) => <InfoRow key={`${group.title}-${item.label}`} label={item.label} value={item.value} />)}</View>)}
-        </Section>
-        </> : null}
-
-        {activeTab === 'description' ? <>
-        <Section title="İlan açıklaması">
-          <Text style={styles.description}>{listing.description ?? declaration?.description ?? defaultDescription(listing.brand, listing.model)}</Text>
-          <View style={styles.descriptionNotice}><Text style={styles.descriptionNoticeTitle}>İlan sahibinden önemli not</Text><Text style={styles.descriptionNoticeText}>Pazarlık yalnızca ilan sahibiyle yapılır. Kapora veya devir işlemlerinde uygulama dışına çıkmayın.</Text></View>
-        </Section>
-
-        <Section title="Satıcının beyanı ve kondisyon">
-          <Text style={styles.description}>{declaration?.description ?? 'Vasıta düzenli kullanılmıştır. Bakımları zamanında yapılmıştır. Detaylı kondisyon bilgisi için durum raporunu inceleyebilirsiniz.'}</Text>
-          {declaration && ['automobile', 'suv', 'electric', 'classic', 'commercial'].includes(listing.category ?? 'automobile') && (
-            <>
-              <View style={styles.declarationTable}>
-                <InfoRow label="Beyan edilen hasar kaydı" value={declaration.damageRecordClaim > 0 ? formatPrice(declaration.damageRecordClaim) : 'Hasar kaydı yok'} />
-                <InfoRow label="Airbag beyanı" value={formatAirbagClaim(declaration.airbagClaim)} />
+            <Section title="Teknik özellikler">
+              <View style={styles.specSummary}>
+                <Summary label="YIL" value={String(listing.year)} />
+                <Summary
+                  label={listing.category === "marine" ? "SAAT" : "KM"}
+                  value={
+                    listing.usageLabel ??
+                    new Intl.NumberFormat(runtimeLocaleTag()).format(
+                      listing.mileage,
+                    )
+                  }
+                />
+                <Summary label="YAKIT" value={listing.fuel} />
+                <Summary label="VİTES" value={listing.transmission} />
               </View>
-              <Text style={styles.bodyConditionTitle}>Boyalı veya değişen parçalar</Text>
-              <BodyConditionSelector value={declaration.bodyParts} readonly />
-            </>
-          )}
-          <View style={styles.warning}>
-            <AppIcon name="warning" size={20} color={colors.primaryDark} />
-            <Text style={styles.warningText}>Bu bilgiler satıcının beyanıdır. Gerçek vasıta durumu bağımsız durum raporu sonrasında görünür.</Text>
-          </View>
-        </Section>
-        </> : null}
+              {specificationGroups(listing).map((group) => (
+                <View key={group.title} style={styles.specGroup}>
+                  <Text style={styles.specGroupTitle}>
+                    {group.title.toLocaleUpperCase(runtimeLocaleTag())}
+                  </Text>
+                  {group.items.map((item) => (
+                    <InfoRow
+                      key={`${group.title}-${item.label}`}
+                      label={item.label}
+                      value={item.value}
+                    />
+                  ))}
+                </View>
+              ))}
+            </Section>
+          </>
+        ) : null}
 
-        {activeTab === 'history' ? <Section title="Doğrulanmış vasıta geçmişi">
-          <Text style={styles.historyIntro}>Sahiplik ve devir kayıtları değiştirilemeyen vasıta kimliğiyle birlikte tutulur.</Text>
-          <View style={styles.historyFacts}><InfoRow label="Vasıta kimliği" value={listing.vehicleId} /><InfoRow label="Satıcı" value={listing.seller} /><InfoRow label="Son ilan fiyatı" value={formatPrice(listing.price)} /></View>
-          <Pressable accessibilityLabel="Tam sahiplik geçmişini aç" style={styles.vehicleProfileLink} onPress={() => router.push(`/vehicle/${listing.vehicleId}`)}><View style={styles.vehicleProfileIcon}><AppIcon name="verified" size={19} color={colors.brandBlue} /></View><View style={styles.vehicleProfileCopy}><Text style={styles.vehicleProfileTitle}>Tam sahiplik ve devir kayıtlarını aç</Text><Text style={styles.vehicleProfileId}>{listing.vehicleId}</Text></View><AppIcon name="right" size={16} color={colors.subtle} /></Pressable>
-        </Section> : null}
+        {activeTab === "description" ? (
+          <>
+            <Section title="İlan açıklaması">
+              <Text style={styles.description}>
+                {listing.description ??
+                  declaration?.description ??
+                  defaultDescription(listing.brand, listing.model)}
+              </Text>
+              <View style={styles.descriptionNotice}>
+                <Text style={styles.descriptionNoticeTitle}>
+                  İlan sahibinden önemli not
+                </Text>
+                <Text style={styles.descriptionNoticeText}>
+                  Pazarlık yalnızca ilan sahibiyle yapılır. Kapora veya devir
+                  işlemlerinde uygulama dışına çıkmayın.
+                </Text>
+              </View>
+            </Section>
 
-        {(listing.isConsignment || sharedReport?.shared || (listing.sellerId === playerId && hasGallery)) ? (
+            <Section title="Satıcının beyanı ve kondisyon">
+              <Text style={styles.description}>
+                {declaration?.description ??
+                  "Vasıta düzenli kullanılmıştır. Bakımları zamanında yapılmıştır. Detaylı kondisyon bilgisi için durum raporunu inceleyebilirsiniz."}
+              </Text>
+              {declaration &&
+                [
+                  "automobile",
+                  "suv",
+                  "electric",
+                  "classic",
+                  "commercial",
+                ].includes(listing.category ?? "automobile") && (
+                  <>
+                    <View style={styles.declarationTable}>
+                      <InfoRow
+                        label="Beyan edilen hasar kaydı"
+                        value={
+                          declaration.damageRecordClaim > 0
+                            ? formatPrice(declaration.damageRecordClaim)
+                            : "Hasar kaydı yok"
+                        }
+                      />
+                      <InfoRow
+                        label="Airbag beyanı"
+                        value={formatAirbagClaim(declaration.airbagClaim)}
+                      />
+                    </View>
+                    <Text style={styles.bodyConditionTitle}>
+                      Boyalı veya değişen parçalar
+                    </Text>
+                    <BodyConditionSelector
+                      value={declaration.bodyParts}
+                      readonly
+                    />
+                  </>
+                )}
+              <View style={styles.warning}>
+                <AppIcon name="warning" size={20} color={colors.primaryDark} />
+                <Text style={styles.warningText}>
+                  Bu bilgiler satıcının beyanıdır. Gerçek vasıta durumu bağımsız
+                  durum raporu sonrasında görünür.
+                </Text>
+              </View>
+              {(myReport?.condition ?? sharedReport?.condition) ? (
+                <View style={{ marginTop: spacing.md }}>
+                  <InspectionComparison
+                    declaration={declaration}
+                    condition={(myReport?.condition ?? sharedReport?.condition)!}
+                    listingMileage={listing.mileage}
+                  />
+                </View>
+              ) : null}
+            </Section>
+          </>
+        ) : null}
+
+        {activeTab === "history" ? (
+          <Section title="Doğrulanmış vasıta geçmişi">
+            <Text style={styles.historyIntro}>
+              Sahiplik ve devir kayıtları değiştirilemeyen vasıta kimliğiyle
+              birlikte tutulur.
+            </Text>
+            <View style={styles.historyFacts}>
+              <InfoRow label="Vasıta kimliği" value={listing.vehicleId} />
+              <InfoRow label="Satıcı" value={listing.seller} />
+              <InfoRow
+                label="Son ilan fiyatı"
+                value={formatPrice(listing.price)}
+              />
+            </View>
+            <Pressable
+              accessibilityLabel="Tam sahiplik geçmişini aç"
+              style={styles.vehicleProfileLink}
+              onPress={() => router.push(`/vehicle/${listing.vehicleId}`)}
+            >
+              <View style={styles.vehicleProfileIcon}>
+                <AppIcon name="verified" size={19} color={colors.brandBlue} />
+              </View>
+              <View style={styles.vehicleProfileCopy}>
+                <Text style={styles.vehicleProfileTitle}>
+                  Tam sahiplik ve devir kayıtlarını aç
+                </Text>
+                <Text style={styles.vehicleProfileId}>{listing.vehicleId}</Text>
+              </View>
+              <AppIcon name="right" size={16} color={colors.subtle} />
+            </Pressable>
+          </Section>
+        ) : null}
+
+        {listing.isConsignment ||
+        sharedReport?.shared ||
+        (listing.sellerId === playerId && hasGallery) ? (
           <Section title="Galeri güvencesi">
             {listing.isConsignment && listing.galleryName ? (
               <View style={styles.declarationTable}>
-                <InfoRow label="Aracılık" value={`${listing.galleryName} · konsinye`} />
-                {typeof listing.commissionRate === 'number' ? <InfoRow label="Galeri komisyonu" value={`%${Math.round(listing.commissionRate * 100)}`} /> : null}
+                <InfoRow
+                  label="Aracılık"
+                  value={`${listing.galleryName} · konsinye`}
+                />
+                {typeof listing.commissionRate === "number" ? (
+                  <InfoRow
+                    label="Galeri komisyonu"
+                    value={`%${Math.round(listing.commissionRate * 100)}`}
+                  />
+                ) : null}
               </View>
             ) : null}
             {sharedReport?.shared ? (
               <>
-                <View style={styles.safety}><AppIcon name="verified" size={18} color={colors.success} /><View style={styles.safetyCopy}><Text style={styles.safetyTitle}>Galeri ekspertiz raporunu paylaştı</Text><Text style={styles.safetyText}>Bu aracı ekspertiz ücreti ödemeden görüntülüyorsunuz.</Text></View></View>
+                <View style={styles.safety}>
+                  <AppIcon name="verified" size={18} color={colors.success} />
+                  <View style={styles.safetyCopy}>
+                    <Text style={styles.safetyTitle}>
+                      Galeri ekspertiz raporunu paylaştı
+                    </Text>
+                    <Text style={styles.safetyText}>
+                      Bu aracı ekspertiz ücreti ödemeden görüntülüyorsunuz.
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.bodyConditionTitle}>
+                  Kaporta durumu · boyalı ve değişen parçalar
+                </Text>
+                <BodyConditionSelector
+                  readonly
+                  value={(() => {
+                    const map = createOriginalBodyCondition();
+                    const mutable = map as Record<string, string>;
+                    sharedReport.condition.paintedParts.forEach((partId) => {
+                      mutable[partId] = "painted";
+                    });
+                    sharedReport.condition.replacedParts.forEach((partId) => {
+                      mutable[partId] = "replaced";
+                    });
+                    return map;
+                  })()}
+                />
                 <View style={styles.declarationTable}>
-                  <InfoRow label="Genel durum" value={`%${sharedReport.condition.overallPercent}`} accent />
-                  <InfoRow label="Motor" value={`%${sharedReport.condition.enginePercent}`} />
-                  <InfoRow label="Şanzıman" value={`%${sharedReport.condition.transmissionPercent}`} />
-                  <InfoRow label="Kaporta / boya" value={`%${sharedReport.condition.bodyPercent}`} />
-                  <InfoRow label="Boyalı parça" value={`${sharedReport.condition.paintedParts.length}`} />
-                  <InfoRow label="Değişen parça" value={`${sharedReport.condition.replacedParts.length}`} />
-                  <InfoRow label="Hasar kaydı" value={sharedReport.condition.damageRecord > 0 ? formatPrice(sharedReport.condition.damageRecord) : 'Yok'} />
-                  <InfoRow label="Airbag" value={sharedReport.condition.airbagStatus === 'original' ? 'Orijinal' : sharedReport.condition.airbagStatus === 'repaired' ? 'Onarılmış' : 'Açılmış'} />
+                  <InfoRow
+                    label="Genel durum"
+                    value={`%${sharedReport.condition.overallPercent}`}
+                    accent
+                  />
+                  <InfoRow
+                    label="Motor"
+                    value={`%${sharedReport.condition.enginePercent}`}
+                  />
+                  <InfoRow
+                    label="Şanzıman"
+                    value={`%${sharedReport.condition.transmissionPercent}`}
+                  />
+                  <InfoRow
+                    label="Kaporta / boya"
+                    value={`%${sharedReport.condition.bodyPercent}`}
+                  />
+                  <InfoRow
+                    label="Boyalı parça"
+                    value={`${sharedReport.condition.paintedParts.length}`}
+                  />
+                  <InfoRow
+                    label="Değişen parça"
+                    value={`${sharedReport.condition.replacedParts.length}`}
+                  />
+                  <InfoRow
+                    label="Hasar kaydı"
+                    value={
+                      sharedReport.condition.damageRecord > 0
+                        ? formatPrice(sharedReport.condition.damageRecord)
+                        : "Yok"
+                    }
+                  />
+                  <InfoRow
+                    label="Airbag"
+                    value={
+                      sharedReport.condition.airbagStatus === "original"
+                        ? "Orijinal"
+                        : sharedReport.condition.airbagStatus === "repaired"
+                          ? "Onarılmış"
+                          : "Açılmış"
+                    }
+                  />
                 </View>
               </>
             ) : listing.isConsignment ? (
-              <Text style={[styles.description, { marginTop: spacing.sm }]}>Galeri ekspertiz raporunu henüz paylaşmadı. Dilerseniz kendi durum raporunuzu alabilirsiniz.</Text>
+              <Text style={[styles.description, { marginTop: spacing.sm }]}>
+                Galeri ekspertiz raporunu henüz paylaşmadı. Dilerseniz kendi
+                durum raporunuzu alabilirsiniz.
+              </Text>
             ) : null}
             {listing.sellerId === playerId && hasGallery ? (
-              <Pressable accessibilityLabel="Ekspertiz raporu paylaşımını değiştir" onPress={() => { setShared({ gameId: listing.id, shared: !listing.inspectionShared }).catch(() => {}); }} style={styles.messageSeller}>
+              <Pressable
+                accessibilityLabel="Ekspertiz raporu paylaşımını değiştir"
+                onPress={() => {
+                  setShared({
+                    gameId: listing.id,
+                    shared: !listing.inspectionShared,
+                  }).catch((error) =>
+                    notifyActionError("Rapor paylaşımı değiştirilemedi", error),
+                  );
+                }}
+                style={styles.messageSeller}
+              >
                 <AppIcon name="shield" size={16} color={colors.brandBlue} />
-                <Text style={styles.messageSellerText}>{listing.inspectionShared ? 'Ekspertiz raporunu gizle' : 'Ekspertiz raporunu alıcılara paylaş'}</Text>
+                <Text style={styles.messageSellerText}>
+                  {listing.inspectionShared
+                    ? "Ekspertiz raporunu gizle"
+                    : "Ekspertiz raporunu alıcılara paylaş"}
+                </Text>
                 <AppIcon name="right" size={14} color={colors.subtle} />
               </Pressable>
             ) : null}
@@ -193,96 +601,322 @@ export default function ListingDetailScreen() {
         ) : null}
 
         <Section title="Satıcı">
-          <Pressable
-            accessibilityLabel={`${listing.seller} satıcı profilini aç`}
-            disabled={listing.sellerId === 'system-market'}
-            onPress={() => router.push(`/player/${listing.sellerId}`)}
-            style={({ pressed }) => [styles.seller, pressed && styles.sellerPressed]}
-          >
-            <View style={styles.avatar}><Text style={styles.avatarText}>{listing.seller.slice(0, 2).toUpperCase()}</Text></View>
-            <View style={styles.sellerCopy}>
-              <Text style={styles.sellerName}>{listing.seller}</Text>
-              <Text style={styles.sellerRating}>★ {listing.sellerRating} · Kimliği doğrulanmış satıcı</Text>
-              <Text style={styles.sellerMeta}>Üyelik: 2024 · {listing.location.split(',')[0]}</Text>
-            </View>
+          <View style={styles.seller}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${listing.seller} satıcı profilini aç`}
+              disabled={listing.sellerId === "system-market"}
+              onPress={() => router.push(`/player/${listing.sellerId}`)}
+              style={({ pressed }) => [
+                styles.sellerProfile,
+                pressed && styles.sellerPressed,
+              ]}
+            >
+              <View style={styles.avatar}>
+                <Text style={styles.avatarText}>
+                  {listing.seller.slice(0, 2).toUpperCase()}
+                </Text>
+              </View>
+              <View style={styles.sellerCopy}>
+                <Text style={styles.sellerName}>{listing.seller}</Text>
+                <Text style={styles.sellerRating}>
+                  ★ {listing.sellerRating} · Kimliği doğrulanmış satıcı
+                </Text>
+                <Text style={styles.sellerMeta}>
+                  Üyelik: 2024 · {listing.location.split(",")[0]}
+                </Text>
+              </View>
+              {listing.sellerId !== "system-market" && (
+                <AppIcon name="right" size={17} color={colors.subtle} />
+              )}
+            </Pressable>
             <FollowButton playerId={listing.sellerId} />
-            {listing.sellerId !== 'system-market' && <AppIcon name="right" size={17} color={colors.subtle} />}
-          </Pressable>
-          {listing.sellerId !== 'system-market' && <Pressable accessibilityLabel="Satıcıya mesaj gönder" onPress={() => router.push(`/conversation/${listing.id}`)} style={styles.messageSeller}><AppIcon name="document" size={17} color={colors.brandBlue} /><Text style={styles.messageSellerText}>{listing.sellerId === playerId ? 'Alıcı Mesajlarını Gör' : 'Satıcıya Hazır Mesaj Gönder'}</Text><AppIcon name="right" size={14} color={colors.subtle} /></Pressable>}
-          <View style={styles.safety}><AppIcon name="shield" size={18} color={colors.success} /><View style={styles.safetyCopy}><Text style={styles.safetyTitle}>Güvenli işlem önerileri</Text><Text style={styles.safetyText}>Vasıtayı görmeden ödeme yapmayın. Kimlik, ruhsat ve sahiplik kaydını doğrulayın.</Text></View></View>
-          {listing.sellerId !== playerId ? <ReportButton listingGameId={listing.id} listingKind="vehicle" style={styles.reportRow} textStyle={styles.reportText} /> : null}
+          </View>
+          <View style={styles.safety}>
+            <AppIcon name="shield" size={18} color={colors.success} />
+            <View style={styles.safetyCopy}>
+              <Text style={styles.safetyTitle}>Güvenli işlem önerileri</Text>
+              <Text style={styles.safetyText}>
+                Vasıtayı görmeden ödeme yapmayın. Kimlik, ruhsat ve sahiplik
+                kaydını doğrulayın.
+              </Text>
+            </View>
+          </View>
+          {listing.sellerId !== playerId ? (
+            <ReportButton
+              listingGameId={listing.id}
+              style={styles.reportRow}
+              textStyle={styles.reportText}
+            />
+          ) : null}
         </Section>
       </ScrollView>
 
       {isSold ? (
-        <View style={styles.soldBar}><AppIcon name="verified" size={18} color={colors.surface} /><Text style={styles.soldBarText}>BU İLAN SATILDI · İşlem tamamlandı</Text></View>
-      ) : (
-        <View style={styles.bottomBar}>
-          <Pressable accessibilityLabel="Durum raporu" onPress={() => router.push(`/inspection/${listing.id}`)} style={styles.secondaryButton}><Text style={styles.secondaryText}>{inspectionDone ? 'Raporu Gör' : listing.category === 'automobile' ? 'Ekspertiz' : 'Durum Raporu'}</Text></Pressable>
-          <Pressable accessibilityLabel="İlan için mesaj gönder" onPress={() => router.push(listing.sellerId === playerId ? '/messages' : `/conversation/${listing.id}`)} style={styles.offerButton}><Text style={styles.offerText}>Mesaj</Text></Pressable>
-          <Pressable accessibilityLabel="Satın al" disabled={listing.sellerId === playerId} onPress={() => router.push(`/purchase/${listing.id}`)} style={[styles.primaryButton, listing.sellerId === playerId && styles.disabledButton]}><Text style={styles.primaryText}>{listing.sellerId === playerId ? 'Kendi İlanın' : 'Satın Al'}</Text></Pressable>
+        <View style={styles.soldBar}>
+          <AppIcon name="verified" size={18} color={colors.surface} />
+          <Text style={styles.soldBarText}>
+            BU İLAN SATILDI · İşlem tamamlandı
+          </Text>
         </View>
-      )}
+      ) : !isOwner ? (
+        <GuideTarget id="listing.actions" style={styles.bottomBar}>
+          <Pressable
+            accessibilityLabel="Durum raporu"
+            onPress={() => router.push(`/inspection/${listing.id}`)}
+            style={styles.secondaryButton}
+          >
+            <Text style={styles.secondaryText}>
+              {inspectionActive
+                ? `Ekspertiz · ${inspRemainingSec}s`
+                : inspectionDone
+                  ? "Raporu Gör"
+                  : "Ekspertiz"}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityLabel="İlan için mesaj gönder"
+            onPress={() =>
+              router.push(
+                listing.sellerId === playerId
+                  ? "/messages"
+                  : `/conversation/${listing.id}`,
+              )
+            }
+            style={styles.offerButton}
+          >
+            <Text style={styles.offerText}>Mesaj</Text>
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Satın al"
+            disabled={listing.sellerId === playerId}
+            onPress={() => router.push(`/purchase/${listing.id}`)}
+            style={[
+              styles.primaryButton,
+              listing.sellerId === playerId && styles.disabledButton,
+            ]}
+          >
+            <Text style={styles.primaryText}>
+              {listing.sellerId === playerId ? "Kendi İlanın" : "Satın Al"}
+            </Text>
+          </Pressable>
+        </GuideTarget>
+      ) : null}
+      <Vehicle3DModal
+        visible={show3D}
+        onClose={() => setShow3D(false)}
+        brand={listing.brand}
+        model={listing.model}
+        model3dSlug={listing.model3d}
+      />
     </View>
   );
 }
 
-function QuickAction({ icon, label, active, activeColor = colors.brandBlue, onPress }: { icon: any; label: string; active?: boolean; activeColor?: string; onPress: () => void }) {
-  return <Pressable accessibilityLabel={label} onPress={onPress} style={styles.quickAction}><AppIcon name={icon} size={20} color={active ? activeColor : colors.text} /><Text style={[styles.quickLabel, active && { color: activeColor }]}>{label}</Text></Pressable>;
+function QuickAction({
+  icon,
+  label,
+  active,
+  activeColor = colors.brandBlue,
+  onPress,
+}: {
+  icon: any;
+  label: string;
+  active?: boolean;
+  activeColor?: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={styles.quickAction}
+    >
+      <AppIcon
+        name={icon}
+        size={20}
+        color={active ? activeColor : colors.text}
+      />
+      <Text style={[styles.quickLabel, active && { color: activeColor }]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return <View style={styles.section}><Text style={styles.sectionTitle}>{title}</Text>{children}</View>;
+function Section({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {children}
+    </View>
+  );
 }
 
-function InfoRow({ label, value, accent = false }: { label: string; value: string; accent?: boolean }) {
+function InfoRow({
+  label,
+  value,
+  accent = false,
+}: {
+  label: string;
+  value: string;
+  accent?: boolean;
+}) {
   return (
     <View style={styles.infoRow}>
       <Text style={styles.infoLabel}>{label}</Text>
-      <Text style={[styles.infoValue, accent && styles.infoAccent]}>{value}</Text>
+      <Text style={[styles.infoValue, accent && styles.infoAccent]}>
+        {value}
+      </Text>
     </View>
   );
 }
 
-function Summary({ label, value }: { label: string; value: string }) { return <View style={styles.summary}><Text style={styles.summaryLabel}>{label}</Text><Text style={styles.summaryValue} numberOfLines={1}>{value}</Text></View>; }
-
-function specificationGroups(listing: NonNullable<ReturnType<typeof useListingById>>) {
-  const base = listing.specifications ?? [
-    { group: 'Temel Bilgiler' as const, label: 'Kasa tipi', value: listing.bodyType ?? (listing.category === 'suv' ? 'SUV' : 'Sedan') },
-    { group: 'Temel Bilgiler' as const, label: 'Kapı / Koltuk', value: '5 / 5' },
-    { group: 'Motor ve Performans' as const, label: 'Motor hacmi', value: listing.fuel === 'Elektrik' ? 'Elektrikli' : '1.598 cc' },
-    { group: 'Motor ve Performans' as const, label: 'Motor gücü', value: listing.fuel === 'Elektrik' ? '204 hp' : '150 hp' },
-    { group: 'Motor ve Performans' as const, label: 'Tork', value: listing.fuel === 'Dizel' ? '360 Nm' : '250 Nm' },
-    { group: 'Motor ve Performans' as const, label: 'Çekiş', value: listing.category === 'suv' ? '4x4' : 'Önden çekiş' },
-    { group: 'Motor ve Performans' as const, label: 'Ortalama tüketim', value: listing.fuel === 'Elektrik' ? '16,8 kWh/100 km' : '6,4 lt/100 km' },
-    { group: 'Teknik Bilgiler' as const, label: 'Muayene geçerlilik', value: 'Mayıs 2027' },
-    { group: 'Teknik Bilgiler' as const, label: 'Plaka / Menşei', value: 'Türkiye / Türkiye' },
-    { group: 'Donanım' as const, label: 'Klima', value: 'Çift bölgeli otomatik' },
-    { group: 'Donanım' as const, label: 'Güvenlik', value: 'ABS · ESP · 6 Airbag' },
-    { group: 'Donanım' as const, label: 'Multimedya', value: 'CarPlay · Bluetooth' },
-    { group: 'Donanım' as const, label: 'Garanti', value: 'Yok' },
-  ];
-  return ['Temel Bilgiler', 'Motor ve Performans', 'Teknik Bilgiler', 'Donanım'].map((title) => ({ title, items: base.filter((item) => item.group === title) })).filter((group) => group.items.length);
+function Summary({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.summary}>
+      <Text style={styles.summaryLabel}>{label}</Text>
+      <Text style={styles.summaryValue} numberOfLines={1}>
+        {value}
+      </Text>
+    </View>
+  );
 }
 
-function colorLabel(color: string) { return ({ graphite: 'Grafit / Füme', blue: 'Mavi', red: 'Kırmızı', white: 'Beyaz', green: 'Yeşil' } as Record<string, string>)[color] ?? color; }
-function defaultDescription(brand: string, model: string) { return `${brand} ${model} temiz kullanılmış ve düzenli bakımları yapılmıştır. Vasıta başında görülerek incelenebilir. Ciddi alıcılarla makul ölçüde görüşülür.`; }
-function formatListingDate(value?: string) { if (!value || Number.isNaN(Date.parse(value))) return 'Tarih bilgisi yok'; return new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value)); }
+function specificationGroups(
+  listing: NonNullable<ReturnType<typeof useListingById>>,
+) {
+  const base = listing.specifications ?? [
+    {
+      group: "Temel Bilgiler" as const,
+      label: "Kasa tipi",
+      value: listing.bodyType ?? (listing.category === "suv" ? "SUV" : "Sedan"),
+    },
+    {
+      group: "Temel Bilgiler" as const,
+      label: "Kapı / Koltuk",
+      value: "5 / 5",
+    },
+    {
+      group: "Motor ve Performans" as const,
+      label: "Motor hacmi",
+      value: listing.fuel === "Elektrik" ? "Elektrikli" : "1.598 cc",
+    },
+    {
+      group: "Motor ve Performans" as const,
+      label: "Motor gücü",
+      value: listing.fuel === "Elektrik" ? "204 hp" : "150 hp",
+    },
+    {
+      group: "Motor ve Performans" as const,
+      label: "Tork",
+      value: listing.fuel === "Dizel" ? "360 Nm" : "250 Nm",
+    },
+    {
+      group: "Motor ve Performans" as const,
+      label: "Çekiş",
+      value: listing.category === "suv" ? "4x4" : "Önden çekiş",
+    },
+    {
+      group: "Motor ve Performans" as const,
+      label: "Ortalama tüketim",
+      value: listing.fuel === "Elektrik" ? "16,8 kWh/100 km" : "6,4 lt/100 km",
+    },
+    {
+      group: "Teknik Bilgiler" as const,
+      label: "Muayene geçerlilik",
+      value: "Mayıs 2027",
+    },
+    {
+      group: "Teknik Bilgiler" as const,
+      label: "Plaka / Menşei",
+      value: "Türkiye / Türkiye",
+    },
+    {
+      group: "Donanım" as const,
+      label: "Klima",
+      value: "Çift bölgeli otomatik",
+    },
+    {
+      group: "Donanım" as const,
+      label: "Güvenlik",
+      value: "ABS · ESP · 6 Airbag",
+    },
+    {
+      group: "Donanım" as const,
+      label: "Multimedya",
+      value: "CarPlay · Bluetooth",
+    },
+    { group: "Donanım" as const, label: "Garanti", value: "Yok" },
+  ];
+  return ["Temel Bilgiler", "Motor ve Performans", "Teknik Bilgiler", "Donanım"]
+    .map((title) => ({
+      title,
+      items: base.filter((item) => item.group === title),
+    }))
+    .filter((group) => group.items.length);
+}
 
-function formatAirbagClaim(claim: 'original' | 'deployed' | 'unknown') {
-  if (claim === 'original') return 'Orijinal';
-  if (claim === 'deployed') return 'Açılmış';
-  return 'Bilinmiyor';
+function colorLabel(color: string) {
+  return (
+    (
+      {
+        graphite: "Grafit / Füme",
+        blue: "Mavi",
+        red: "Kırmızı",
+        white: "Beyaz",
+        green: "Yeşil",
+      } as Record<string, string>
+    )[color] ?? color
+  );
+}
+function defaultDescription(brand: string, model: string) {
+  return `${brand} ${model} temiz kullanılmış ve düzenli bakımları yapılmıştır. Vasıta başında görülerek incelenebilir. Ciddi alıcılarla makul ölçüde görüşülür.`;
+}
+function formatListingDate(value?: string) {
+  if (!value || Number.isNaN(Date.parse(value))) return "Tarih bilgisi yok";
+  return new Intl.DateTimeFormat(runtimeLocaleTag(), {
+    day: "2-digit",
+    month: "long",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(value));
+}
+
+function formatAirbagClaim(
+  claim: "original" | "deployed" | "repaired" | "unknown",
+) {
+  if (claim === "original") return "Orijinal";
+  if (claim === "deployed") return "Açılmış";
+  if (claim === "repaired") return "Onarılmış";
+  return "Bilinmiyor";
 }
 
 function ImageSlider({ urls }: { urls: string[] }) {
   const [index, setIndex] = useState(0);
   const scrollRef = useRef<ScrollView>(null);
-  const width = Dimensions.get('window').width;
+  const { width: windowWidth } = useWindowDimensions();
+  const [viewportWidth, setViewportWidth] = useState(windowWidth);
+
+  const onLayout = (event: LayoutChangeEvent) => {
+    const nextWidth = event.nativeEvent.layout.width;
+    if (nextWidth <= 0 || nextWidth === viewportWidth) return;
+    setViewportWidth(nextWidth);
+    requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({ x: index * nextWidth, animated: false });
+    });
+  };
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const x = e.nativeEvent.contentOffset.x;
-    const newIndex = Math.round(x / width);
+    const newIndex = Math.round(x / viewportWidth);
     if (newIndex !== index && newIndex >= 0 && newIndex < urls.length) {
       setIndex(newIndex);
     }
@@ -291,7 +925,10 @@ function ImageSlider({ urls }: { urls: string[] }) {
   const goNext = () => {
     if (index < urls.length - 1) {
       const nextIndex = index + 1;
-      scrollRef.current?.scrollTo({ x: nextIndex * width, animated: true });
+      scrollRef.current?.scrollTo({
+        x: nextIndex * viewportWidth,
+        animated: true,
+      });
       setIndex(nextIndex);
     }
   };
@@ -299,13 +936,16 @@ function ImageSlider({ urls }: { urls: string[] }) {
   const goPrev = () => {
     if (index > 0) {
       const prevIndex = index - 1;
-      scrollRef.current?.scrollTo({ x: prevIndex * width, animated: true });
+      scrollRef.current?.scrollTo({
+        x: prevIndex * viewportWidth,
+        animated: true,
+      });
       setIndex(prevIndex);
     }
   };
 
   return (
-    <View style={{ flex: 1, position: 'relative' }}>
+    <View onLayout={onLayout} style={{ flex: 1, position: "relative" }}>
       <ScrollView
         ref={scrollRef}
         horizontal
@@ -315,17 +955,32 @@ function ImageSlider({ urls }: { urls: string[] }) {
         style={{ flex: 1 }}
       >
         {urls.map((url, i) => (
-          <Image key={i} source={{ uri: url }} style={{ width, height: '100%', resizeMode: 'cover' }} />
+          <Image
+            key={i}
+            source={{ uri: url }}
+            resizeMode="cover"
+            style={{ width: viewportWidth, height: "100%" }}
+          />
         ))}
       </ScrollView>
-      
+
+      <PhotoWatermark />
+
       {urls.length > 1 && index > 0 && (
-        <Pressable onPress={goPrev} style={[styles.navButton, styles.navLeft]}>
+        <Pressable
+          accessibilityLabel="Önceki fotoğraf"
+          onPress={goPrev}
+          style={[styles.navButton, styles.navLeft]}
+        >
           <AppIcon name="back" size={24} color={colors.surface} />
         </Pressable>
       )}
       {urls.length > 1 && index < urls.length - 1 && (
-        <Pressable onPress={goNext} style={[styles.navButton, styles.navRight]}>
+        <Pressable
+          accessibilityLabel="Sonraki fotoğraf"
+          onPress={goNext}
+          style={[styles.navButton, styles.navRight]}
+        >
           <AppIcon name="right" size={24} color={colors.surface} />
         </Pressable>
       )}
@@ -335,7 +990,9 @@ function ImageSlider({ urls }: { urls: string[] }) {
         <Text style={styles.mediaCountText}>{urls.length} FOTOĞRAF</Text>
       </View>
       <View style={styles.photoIndex}>
-        <Text style={styles.photoIndexText}>{index + 1} / {urls.length}</Text>
+        <Text style={styles.photoIndexText}>
+          {index + 1} / {urls.length}
+        </Text>
       </View>
     </View>
   );
@@ -344,82 +1001,443 @@ function ImageSlider({ urls }: { urls: string[] }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { paddingBottom: 110 },
-  media: { position: 'relative', height: 260, backgroundColor: colors.border },
-  mediaCount: { position: 'absolute', left: spacing.md, bottom: spacing.md, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 6, backgroundColor: 'rgba(20,20,20,0.78)' },
-  mediaCountText: { color: colors.surface, fontSize: 7, fontWeight: '900', letterSpacing: 0.5 },
-  photoIndex: { position: 'absolute', right: spacing.md, bottom: spacing.md, paddingHorizontal: 8, paddingVertical: 6, backgroundColor: 'rgba(20,20,20,0.78)' }, photoIndexText: { color: colors.surface, fontSize: 8, fontWeight: '800' },
-  navButton: { position: 'absolute', top: '50%', marginTop: -20, width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(20,20,20,0.5)', alignItems: 'center', justifyContent: 'center', zIndex: 10 },
+  media: { position: "relative", height: 260, backgroundColor: colors.border },
+  view3dButton: { position: "absolute", right: 12, bottom: 12, flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 12, height: 34, backgroundColor: "rgba(0,0,0,0.72)", borderRadius: 4 },
+  view3dText: { color: colors.surface, fontSize: 9, fontWeight: "900", letterSpacing: 0.5 },
+  mediaCount: {
+    position: "absolute",
+    left: spacing.md,
+    bottom: spacing.md,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    backgroundColor: "rgba(20,20,20,0.78)",
+  },
+  mediaCountText: {
+    color: colors.surface,
+    fontSize: 7,
+    fontWeight: "900",
+    letterSpacing: 0.5,
+  },
+  photoIndex: {
+    position: "absolute",
+    right: spacing.md,
+    bottom: spacing.md,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    backgroundColor: "rgba(20,20,20,0.78)",
+  },
+  photoIndexText: { color: colors.surface, fontSize: 8, fontWeight: "800" },
+  navButton: {
+    position: "absolute",
+    top: "50%",
+    marginTop: -20,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "rgba(20,20,20,0.5)",
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 10,
+  },
   navLeft: { left: spacing.sm },
   navRight: { right: spacing.sm },
-  main: { padding: spacing.lg, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
-  idRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  vehicleId: { color: colors.danger, fontSize: 9, fontWeight: '800', letterSpacing: 0.4 },
+  main: {
+    padding: spacing.lg,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  idRow: { flexDirection: "row", justifyContent: "space-between" },
+  vehicleId: {
+    color: colors.danger,
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 0.4,
+  },
   time: { color: colors.subtle, fontSize: 9 },
-  title: { color: colors.text, fontSize: 20, fontWeight: '900', letterSpacing: -0.5, marginTop: spacing.sm },
-  price: { color: colors.brandBlue, fontSize: 25, fontWeight: '900', letterSpacing: -0.7, marginTop: spacing.md },
-  collectionBadge: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: spacing.sm, paddingHorizontal: 7, paddingVertical: 5, backgroundColor: '#FFF7D6', borderWidth: 1, borderColor: '#E2CB6E' },
-  collectionBadgeText: { color: '#67591B', fontSize: 7, fontWeight: '900', letterSpacing: 0.5 },
-  uniqueBadgeText: { color: '#67591B' },
-  breadcrumb: { color: colors.brandBlue, fontSize: 10, marginTop: spacing.md, fontWeight: '600' },
-  locationRow: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm },
+  title: {
+    color: colors.text,
+    fontSize: 20,
+    fontWeight: "900",
+    letterSpacing: -0.5,
+    marginTop: spacing.sm,
+  },
+  price: {
+    color: colors.brandBlue,
+    fontSize: 25,
+    fontWeight: "900",
+    letterSpacing: -0.7,
+    marginTop: spacing.md,
+  },
+  collectionBadge: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: spacing.sm,
+    paddingHorizontal: 7,
+    paddingVertical: 5,
+    backgroundColor: "#FFF7D6",
+    borderWidth: 1,
+    borderColor: "#E2CB6E",
+  },
+  collectionBadgeText: {
+    color: "#67591B",
+    fontSize: 7,
+    fontWeight: "900",
+    letterSpacing: 0.5,
+  },
+  uniqueBadgeText: { color: "#67591B" },
+  breadcrumb: {
+    color: colors.brandBlue,
+    fontSize: 10,
+    marginTop: spacing.md,
+    fontWeight: "600",
+  },
+  locationRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: spacing.sm,
+  },
   location: { flex: 1, color: colors.muted, fontSize: 11, marginLeft: 5 },
-  mapLink: { color: colors.brandBlue, fontSize: 9, fontWeight: '700' },
-  listingFlags: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: spacing.md }, flag: { paddingHorizontal: 6, paddingVertical: 4, borderWidth: 1, borderColor: '#C9D6DC', backgroundColor: '#F4F8FA', color: colors.brandBlue, fontSize: 6, fontWeight: '900', letterSpacing: 0.4 },
-  quickActions: { flexDirection: 'row', marginTop: spacing.sm, paddingVertical: spacing.md, backgroundColor: colors.surface },
-  quickAction: { flex: 1, alignItems: 'center', gap: 5, borderRightWidth: 1, borderRightColor: colors.border },
-  quickLabel: { color: colors.text, fontSize: 9, fontWeight: '700' },
+  mapLink: { color: colors.brandBlue, fontSize: 9, fontWeight: "700" },
+  listingFlags: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 5,
+    marginTop: spacing.md,
+  },
+  flag: {
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: "#C9D6DC",
+    backgroundColor: "#F4F8FA",
+    color: colors.brandBlue,
+    fontSize: 6,
+    fontWeight: "900",
+    letterSpacing: 0.4,
+  },
+  quickActions: {
+    flexDirection: "row",
+    marginTop: spacing.sm,
+    paddingVertical: spacing.md,
+    backgroundColor: colors.surface,
+  },
+  quickAction: {
+    flex: 1,
+    alignItems: "center",
+    gap: 5,
+    borderRightWidth: 1,
+    borderRightColor: colors.border,
+  },
+  quickLabel: { color: colors.text, fontSize: 9, fontWeight: "700" },
   quickLabelActive: { color: colors.brandBlue },
-  vehicleProfileLink: { minHeight: 64, flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm, paddingHorizontal: spacing.lg, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  vehicleProfileIcon: { width: 34, height: 34, borderWidth: 1, borderColor: '#D5E2E9', backgroundColor: '#F5F9FB', alignItems: 'center', justifyContent: 'center' },
+  vehicleProfileLink: {
+    minHeight: 64,
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  vehicleProfileIcon: {
+    width: 34,
+    height: 34,
+    borderWidth: 1,
+    borderColor: "#D5E2E9",
+    backgroundColor: "#F5F9FB",
+    alignItems: "center",
+    justifyContent: "center",
+  },
   vehicleProfileCopy: { flex: 1, marginLeft: spacing.md },
-  vehicleProfileTitle: { color: colors.text, fontSize: 11, fontWeight: '700' },
-  vehicleProfileId: { color: colors.brandBlue, fontSize: 9, fontWeight: '600', letterSpacing: 0.4, marginTop: 3 },
-  tabs: { height: 48, flexDirection: 'row', marginTop: spacing.sm, backgroundColor: colors.surface, borderBottomWidth: 2, borderBottomColor: colors.primary },
-  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRightWidth: 1, borderRightColor: colors.border },
+  vehicleProfileTitle: { color: colors.text, fontSize: 11, fontWeight: "700" },
+  vehicleProfileId: {
+    color: colors.brandBlue,
+    fontSize: 9,
+    fontWeight: "600",
+    letterSpacing: 0.4,
+    marginTop: 3,
+  },
+  tabs: {
+    height: 48,
+    flexDirection: "row",
+    marginTop: spacing.sm,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 2,
+    borderBottomColor: colors.primary,
+  },
+  tab: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRightWidth: 1,
+    borderRightColor: colors.border,
+  },
   activeTab: { backgroundColor: colors.primary },
-  tabText: { color: colors.text, fontSize: 10, fontWeight: '600' },
-  activeTabText: { color: colors.ink, fontSize: 10, fontWeight: '800' },
+  tabText: { color: colors.text, fontSize: 10, fontWeight: "600" },
+  activeTabText: { color: colors.ink, fontSize: 10, fontWeight: "800" },
   infoTable: { backgroundColor: colors.surface, paddingHorizontal: spacing.lg },
-  infoRow: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: '#EBEBEB' },
+  infoRow: {
+    minHeight: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderBottomWidth: 1,
+    borderBottomColor: "#EBEBEB",
+  },
   infoLabel: { color: colors.muted, fontSize: 11 },
-  infoValue: { maxWidth: '58%', color: colors.text, fontSize: 11, fontWeight: '600', textAlign: 'right' },
-  infoAccent: { color: colors.brandBlue, fontSize: 13, fontWeight: '800' },
-  section: { backgroundColor: colors.surface, marginTop: spacing.sm, padding: spacing.lg },
-  sectionTitle: { color: colors.ink, fontSize: 15, fontWeight: '900', marginBottom: spacing.md },
+  infoValue: {
+    maxWidth: "58%",
+    color: colors.text,
+    fontSize: 11,
+    fontWeight: "600",
+    textAlign: "right",
+  },
+  infoAccent: { color: colors.brandBlue, fontSize: 13, fontWeight: "800" },
+  section: {
+    backgroundColor: colors.surface,
+    marginTop: spacing.sm,
+    padding: spacing.lg,
+  },
+  sectionTitle: {
+    color: colors.ink,
+    fontSize: 15,
+    fontWeight: "900",
+    marginBottom: spacing.md,
+  },
   description: { color: colors.text, fontSize: 12, lineHeight: 19 },
-  specSummary: { flexDirection: 'row', borderWidth: 1, borderColor: colors.border }, summary: { flex: 1, minHeight: 58, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3, borderRightWidth: 1, borderRightColor: colors.border }, summaryLabel: { color: colors.subtle, fontSize: 7, fontWeight: '900' }, summaryValue: { color: colors.ink, fontSize: 9, fontWeight: '800', marginTop: 5 }, specGroup: { marginTop: spacing.lg, borderTopWidth: 2, borderTopColor: colors.primary }, specGroupTitle: { color: colors.ink, fontSize: 9, fontWeight: '900', paddingVertical: spacing.sm, backgroundColor: '#F5F5F5' },
-  descriptionNotice: { marginTop: spacing.lg, padding: spacing.md, borderLeftWidth: 3, borderLeftColor: colors.primary, backgroundColor: '#FFFCF1' }, descriptionNoticeTitle: { color: colors.ink, fontSize: 9, fontWeight: '900' }, descriptionNoticeText: { color: colors.muted, fontSize: 8, lineHeight: 13, marginTop: 4 },
-  declarationTable: { marginTop: spacing.lg, borderTopWidth: 1, borderTopColor: colors.border },
-  bodyConditionTitle: { color: colors.ink, fontSize: 12, fontWeight: '700', marginTop: spacing.xl, marginBottom: spacing.md },
-  warning: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginTop: spacing.lg, padding: spacing.md, borderRadius: radius.md, backgroundColor: '#FFF7D6' },
-  warningText: { flex: 1, color: '#67591B', fontSize: 10, lineHeight: 15, fontWeight: '600' },
-  seller: { flexDirection: 'row', alignItems: 'center' },
+  specSummary: {
+    flexDirection: "row",
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  summary: {
+    flex: 1,
+    minHeight: 58,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 3,
+    borderRightWidth: 1,
+    borderRightColor: colors.border,
+  },
+  summaryLabel: { color: colors.subtle, fontSize: 7, fontWeight: "900" },
+  summaryValue: {
+    color: colors.ink,
+    fontSize: 9,
+    fontWeight: "800",
+    marginTop: 5,
+  },
+  specGroup: {
+    marginTop: spacing.lg,
+    borderTopWidth: 2,
+    borderTopColor: colors.primary,
+  },
+  specGroupTitle: {
+    color: colors.ink,
+    fontSize: 9,
+    fontWeight: "900",
+    paddingVertical: spacing.sm,
+    backgroundColor: "#F5F5F5",
+  },
+  descriptionNotice: {
+    marginTop: spacing.lg,
+    padding: spacing.md,
+    borderLeftWidth: 3,
+    borderLeftColor: colors.primary,
+    backgroundColor: "#FFFCF1",
+  },
+  descriptionNoticeTitle: { color: colors.ink, fontSize: 9, fontWeight: "900" },
+  descriptionNoticeText: {
+    color: colors.muted,
+    fontSize: 8,
+    lineHeight: 13,
+    marginTop: 4,
+  },
+  declarationTable: {
+    marginTop: spacing.lg,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  bodyConditionTitle: {
+    color: colors.ink,
+    fontSize: 12,
+    fontWeight: "700",
+    marginTop: spacing.xl,
+    marginBottom: spacing.md,
+  },
+  warning: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    marginTop: spacing.lg,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: "#FFF7D6",
+  },
+  warningText: {
+    flex: 1,
+    color: "#67591B",
+    fontSize: 10,
+    lineHeight: 15,
+    fontWeight: "600",
+  },
+  seller: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  sellerProfile: { flex: 1, flexDirection: "row", alignItems: "center" },
   sellerPressed: { opacity: 0.65 },
-  avatar: { width: 46, height: 46, borderRadius: radius.sm, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F2F7F9', alignItems: 'center', justifyContent: 'center' },
-  avatarText: { color: colors.brandBlue, fontSize: 11, fontWeight: '700' },
+  avatar: {
+    width: 46,
+    height: 46,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: "#CADCE5",
+    backgroundColor: "#F2F7F9",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarText: { color: colors.brandBlue, fontSize: 11, fontWeight: "700" },
   sellerCopy: { flex: 1, marginLeft: spacing.md },
-  sellerName: { color: colors.text, fontSize: 13, fontWeight: '900' },
-  sellerRating: { color: colors.success, fontSize: 10, marginTop: 4, fontWeight: '700' },
+  sellerName: { color: colors.text, fontSize: 13, fontWeight: "900" },
+  sellerRating: {
+    color: colors.success,
+    fontSize: 10,
+    marginTop: 4,
+    fontWeight: "700",
+  },
   sellerMeta: { color: colors.muted, fontSize: 8, marginTop: 4 },
-  messageSeller: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md, paddingHorizontal: spacing.md, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F4F8FA' },
-  messageSellerText: { flex: 1, color: colors.brandBlue, fontSize: 9, fontWeight: '700' },
-  safety: { flexDirection: 'row', alignItems: 'flex-start', marginTop: spacing.md, padding: spacing.md, borderWidth: 1, borderColor: '#BFDCCE', backgroundColor: colors.successSoft }, safetyCopy: { flex: 1, marginLeft: spacing.sm }, safetyTitle: { color: colors.success, fontSize: 9, fontWeight: '900' }, safetyText: { color: colors.muted, fontSize: 8, lineHeight: 13, marginTop: 3 },
-  reportRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm, paddingVertical: spacing.sm }, reportText: { color: colors.danger, fontSize: 9, fontWeight: '800' },
-  historyIntro: { color: colors.muted, fontSize: 10, lineHeight: 16 }, historyFacts: { marginTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.border },
-  bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', gap: spacing.sm, padding: spacing.md, paddingBottom: spacing.xl, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
-  soldBanner: { width: '100%', paddingVertical: spacing.sm, alignItems: 'center', backgroundColor: colors.danger },
-  soldBannerText: { color: colors.surface, fontSize: 15, fontWeight: '900', letterSpacing: 3 },
-  soldBar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, padding: spacing.md, paddingBottom: spacing.xl, backgroundColor: colors.danger },
-  soldBarText: { color: colors.surface, fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
-  secondaryButton: { flex: 0.85, height: 50, borderRadius: radius.md, borderWidth: 1, borderColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  offerButton: { flex: 1, height: 50, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandBlue, alignItems: 'center', justifyContent: 'center' },
-  primaryButton: { flex: 1.1, height: 50, borderRadius: radius.md, backgroundColor: colors.brandBlue, alignItems: 'center', justifyContent: 'center' },
+  messageSeller: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    paddingHorizontal: spacing.md,
+    borderWidth: 1,
+    borderColor: "#CADCE5",
+    backgroundColor: "#F4F8FA",
+  },
+  messageSellerText: {
+    flex: 1,
+    color: colors.brandBlue,
+    fontSize: 9,
+    fontWeight: "700",
+  },
+  safety: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    marginTop: spacing.md,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: "#BFDCCE",
+    backgroundColor: colors.successSoft,
+  },
+  safetyCopy: { flex: 1, marginLeft: spacing.sm },
+  safetyTitle: { color: colors.success, fontSize: 9, fontWeight: "900" },
+  safetyText: {
+    color: colors.muted,
+    fontSize: 8,
+    lineHeight: 13,
+    marginTop: 3,
+  },
+  reportRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+    paddingVertical: spacing.sm,
+  },
+  reportText: { color: colors.danger, fontSize: 9, fontWeight: "800" },
+  historyIntro: { color: colors.muted, fontSize: 10, lineHeight: 16 },
+  historyFacts: {
+    marginTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  bottomBar: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: "row",
+    gap: spacing.sm,
+    padding: spacing.md,
+    paddingBottom: spacing.xl,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  soldBanner: {
+    width: "100%",
+    paddingVertical: spacing.sm,
+    alignItems: "center",
+    backgroundColor: colors.danger,
+  },
+  soldBannerText: {
+    color: colors.surface,
+    fontSize: 15,
+    fontWeight: "900",
+    letterSpacing: 3,
+  },
+  soldBar: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    padding: spacing.md,
+    paddingBottom: spacing.xl,
+    backgroundColor: colors.danger,
+  },
+  soldBarText: {
+    color: colors.surface,
+    fontSize: 11,
+    fontWeight: "900",
+    letterSpacing: 0.5,
+  },
+  secondaryButton: {
+    flex: 0.85,
+    height: 50,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.ink,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  offerButton: {
+    flex: 1,
+    height: 50,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.brandBlue,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  primaryButton: {
+    flex: 1.1,
+    height: 50,
+    borderRadius: radius.md,
+    backgroundColor: colors.brandBlue,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   disabledButton: { opacity: 0.4 },
-  secondaryText: { color: colors.ink, fontSize: 10, fontWeight: '800' },
-  offerText: { color: colors.brandBlue, fontSize: 10, fontWeight: '800' },
-  primaryText: { color: colors.surface, fontSize: 10, fontWeight: '800' },
-  missing: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  missingTitle: { color: colors.ink, fontSize: 15, fontWeight: '700' },
+  secondaryText: { color: colors.ink, fontSize: 10, fontWeight: "800" },
+  offerText: { color: colors.brandBlue, fontSize: 10, fontWeight: "800" },
+  primaryText: { color: colors.surface, fontSize: 10, fontWeight: "800" },
+  missing: { flex: 1, alignItems: "center", justifyContent: "center" },
+  missingTitle: { color: colors.ink, fontSize: 15, fontWeight: "700" },
 });
 
-const rarityLabel = (rarity: VehicleRarity) => ({ special: 'ÖZEL', rare: 'NADİR', unique: 'TEKİL', standard: 'STANDART' })[rarity];
+const rarityLabel = (rarity: VehicleRarity) =>
+  ({ special: "ÖZEL", rare: "NADİR", unique: "TEKİL", standard: "STANDART" })[
+    rarity
+  ];

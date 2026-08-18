@@ -1,20 +1,19 @@
-import React, { Suspense } from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
-import { useIsFocused } from '@/hooks/useIsFocused';
+import { Suspense } from 'react';
+import { View, StyleSheet, ScrollView } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { Canvas } from '@react-three/fiber';
-import { Environment, OrbitControls } from '@react-three/drei';
+import { OrbitControls } from '@react-three/drei';
+import { StudioEnvironment } from '@/components/3d/StudioEnvironment';
 import { GalleryBuilding } from '../3d/GalleryBuilding';
 import { colors, spacing } from '@/constants/theme';
 
 const TIERS = [
-  { level: 1, title: 'Butik Galeri', req: 'Seviye 8-14', perks: ['12 araç envanteri', '15 konsinye', '3 vitrin aracı', 'Analiz paneli'] },
+  { level: 1, title: 'Butik Galeri', req: 'Seviye 10-14', perks: ['12 araç envanteri', '15 konsinye', '3 vitrin aracı', 'Analiz paneli'] },
   { level: 2, title: 'Lüks Galeri', req: 'Seviye 15-24', perks: ['24 araç envanteri', '30 konsinye', '6 vitrin aracı', 'Daha düşük komisyon tavanı'] },
   { level: 3, title: 'Premium Plaza', req: 'Seviye 25+', perks: ['40 araç envanteri', '60 konsinye', '10 vitrin aracı', 'Premium bina ve tema'] },
 ] as const;
 
 export function GalleryTiersPreview({ currentTier }: { currentTier: number }) {
-  const isFocused = useIsFocused();
-
   return (
     <View style={styles.container}>
       <Text style={styles.sectionTitle}>Galeri Binası Gelişimi</Text>
@@ -28,17 +27,17 @@ export function GalleryTiersPreview({ currentTier }: { currentTier: number }) {
           return (
             <View key={tier.level} style={[styles.card, isCurrent && styles.cardActive]}>
               <View style={styles.canvasContainer}>
-                <Canvas frameloop={isFocused && isCurrent ? 'always' : 'never'} camera={{ position: [-10, 8, 12], fov: 45 }}>
-                  <color attach="background" args={['#252535']} />
-                  <ambientLight intensity={0.5} />
-                  <directionalLight position={[5, 10, 5]} intensity={1.5} />
+                <Canvas frameloop="demand" dpr={1} camera={{ position: [-11, 7, 14], fov: 48 }}>
+                  <color attach="background" args={['#DDE3E7']} />
+                  <ambientLight intensity={1.15} />
+                  <directionalLight position={[5, 10, 8]} intensity={2.2} />
                   
+                  <GalleryBuilding tier={tier.level} name="GALERİ" showSignage={false} />
                   <Suspense fallback={null}>
-                    <GalleryBuilding tier={tier.level} name="GALERİ" />
-                    <Environment preset="city" />
+                    <StudioEnvironment />
                   </Suspense>
                   
-                  <OrbitControls enableZoom={false} enablePan={false} autoRotate autoRotateSpeed={1.0} maxPolarAngle={Math.PI / 2.1} />
+                  <OrbitControls target={[0, 1.5, -7]} enableZoom={false} enablePan={false} enableRotate={false} maxPolarAngle={Math.PI / 2.1} />
                 </Canvas>
               </View>
               <View style={styles.cardInfo}>
@@ -93,7 +92,7 @@ const styles = StyleSheet.create({
   },
   canvasContainer: {
     height: 160,
-    backgroundColor: '#252535',
+    backgroundColor: '#DDE3E7',
   },
   cardInfo: {
     padding: spacing.md,

@@ -7,6 +7,8 @@ export function useAdminMutations() {
   const generateRandomListings = useMutation(api.admin.generateRandom);
   const forceRemoveListing = useMutation(api.admin.forceRemoveListing);
   const createSystemVehicle = useMutation(api.admin.createSystemVehicle);
+  const generateSystemPhotoUploadUrl = useMutation(api.admin.generateSystemPhotoUploadUrl);
+  const setSystemListingPhotos = useMutation(api.admin.setSystemListingPhotos);
   const importMarket = useMutation(api.seed.importMarket);
-  return { createAuction, generateRandomListings, forceRemoveListing, createSystemVehicle, importMarket };
+  return { createAuction, generateRandomListings, forceRemoveListing, createSystemVehicle, generateSystemPhotoUploadUrl, setSystemListingPhotos, importMarket };
 }

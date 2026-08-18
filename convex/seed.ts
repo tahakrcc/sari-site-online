@@ -7,25 +7,23 @@ const SYSTEM = { type: 'system' as const, id: 'system-market', name: 'Sistem Paz
 // Admin, istemcideki statik katalog verisini bir kez sunucuya yükler.
 // Tüm seed araçları/ilanları sistem mülkiyetinde başlar; gerçek oyuncular satın alır.
 export const importMarket = mutation({
-  args: { vehicles: v.array(v.any()), listings: v.array(v.any()), conditions: v.optional(v.any()), classifieds: v.optional(v.array(v.any())) },
+  args: { vehicles: v.array(v.any()), listings: v.array(v.any()), conditions: v.optional(v.any()) },
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     if (player.role !== 'admin') throw new Error('Yalnızca admin seed yükleyebilir.');
     const now = Date.now();
     let insertedVehicles = 0;
+    let updatedVehicles = 0;
     let insertedListings = 0;
+    let updatedListings = 0;
     let insertedConditions = 0;
 
+    // Araçlar — mevcut ve SİSTEM sahipliyse yerinde güncelle (marka değişimi yansısın);
+    // oyuncuya satılmış araçlara dokunma; yoksa ekle.
     for (const v0 of args.vehicles) {
       const gameId: string = v0.id;
       if (!gameId) continue;
-      const existing = await ctx.db
-        .query('vehicles')
-        .withIndex('by_gameId', (q) => q.eq('gameId', gameId))
-        .unique();
-      if (existing) continue;
-      await ctx.db.insert('vehicles', {
-        gameId,
+      const vehicleFields = {
         brand: v0.brand,
         model: v0.model,
         trim: v0.trim,
@@ -51,6 +49,21 @@ export const importMarket = mutation({
         mediaCount: v0.mediaCount,
         exchange: v0.exchange,
         specifications: v0.specifications,
+      };
+      const existing = await ctx.db
+        .query('vehicles')
+        .withIndex('by_gameId', (q) => q.eq('gameId', gameId))
+        .unique();
+      if (existing) {
+        if (existing.ownerType === 'system') {
+          await ctx.db.patch(existing._id, vehicleFields);
+          updatedVehicles += 1;
+        }
+        continue;
+      }
+      await ctx.db.insert('vehicles', {
+        gameId,
+        ...vehicleFields,
         ownerType: SYSTEM.type,
         ownerId: SYSTEM.id,
         ownerName: SYSTEM.name,
@@ -62,17 +75,12 @@ export const importMarket = mutation({
       insertedVehicles += 1;
     }
 
+    // İlanlar — sistem ilanını aracına göre bul (ilan slug'ı değişmiş olabilir) ve
+    // yerinde güncelle; yoksa ve araç hâlâ sistemdeyse ekle.
     for (const l0 of args.listings) {
       const gameId: string = l0.id;
       if (!gameId) continue;
-      const existing = await ctx.db
-        .query('listings')
-        .withIndex('by_gameId', (q) => q.eq('gameId', gameId))
-        .unique();
-      if (existing) continue;
-      await ctx.db.insert('listings', {
-        gameId,
-        vehicleGameId: l0.vehicleId,
+      const listingFields = {
         brand: l0.brand,
         model: l0.model,
         trim: l0.trim,
@@ -80,11 +88,7 @@ export const importMarket = mutation({
         mileage: l0.mileage,
         price: l0.price,
         location: l0.location ?? 'Sistem Pazarı',
-        sellerType: SYSTEM.type,
-        sellerId: SYSTEM.id,
-        sellerName: SYSTEM.name,
         sellerRating: l0.sellerRating ?? 5,
-        status: 'active',
         featured: Boolean(l0.featured),
         fuel: l0.fuel,
         transmission: l0.transmission,
@@ -100,6 +104,34 @@ export const importMarket = mutation({
         mediaCount: l0.mediaCount,
         exchange: l0.exchange,
         specifications: l0.specifications,
+      };
+      const forVehicle = await ctx.db
+        .query('listings')
+        .withIndex('by_vehicle', (q) => q.eq('vehicleGameId', l0.vehicleId))
+        .collect();
+      const existingSystem = forVehicle.find((x) => x.sellerId === SYSTEM.id && x.status === 'active');
+      if (existingSystem) {
+        // Marka/model değiştiyse eski (yanlış markalı) fotoğrafları temizle ki
+        // yeniden çekilsin.
+        const brandChanged = existingSystem.brand !== l0.brand || existingSystem.model !== l0.model;
+        await ctx.db.patch(existingSystem._id, brandChanged ? { ...listingFields, mediaStorageIds: undefined } : listingFields);
+        updatedListings += 1;
+        continue;
+      }
+      // Aynı slug'la zaten varsa (kopya olmasın) atla.
+      const byId = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', gameId)).unique();
+      if (byId) continue;
+      // Araç oyuncuya satılmışsa sistem ilanı açma.
+      const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', l0.vehicleId)).unique();
+      if (vehicle && vehicle.ownerType !== SYSTEM.type) continue;
+      await ctx.db.insert('listings', {
+        gameId,
+        vehicleGameId: l0.vehicleId,
+        ...listingFields,
+        sellerType: SYSTEM.type,
+        sellerId: SYSTEM.id,
+        sellerName: SYSTEM.name,
+        status: 'active',
         postedAtLabel: l0.postedAt ?? 'Şimdi',
         publishedAt: now,
       });
@@ -130,43 +162,6 @@ export const importMarket = mutation({
       insertedConditions += 1;
     }
 
-    // Araç kiralama örnek ilanları — seed'i çalıştıran admin sahipli olur.
-    let insertedClassifieds = 0;
-    for (const c of args.classifieds ?? []) {
-      if (c.section !== 'rental') continue;
-      const gameId: string = c.id;
-      if (!gameId) continue;
-      const existing = await ctx.db
-        .query('classifiedListings')
-        .withIndex('by_gameId', (q) => q.eq('gameId', gameId))
-        .unique();
-      if (existing) continue;
-      const attributes = Array.isArray(c.attributes)
-        ? c.attributes.map((a: any) => ({ label: String(a.label), value: String(a.value) }))
-        : c.attributes
-          ? Object.entries(c.attributes as Record<string, string>).map(([label, value]) => ({ label, value: String(value) }))
-          : [];
-      await ctx.db.insert('classifiedListings', {
-        gameId,
-        section: c.section,
-        category: c.category,
-        title: c.title,
-        price: c.price,
-        priceSuffix: c.priceSuffix,
-        location: c.location ?? '',
-        monogram: c.monogram ?? 'SS',
-        sellerId: player._id,
-        sellerName: c.seller ?? player.displayName,
-        sellerRating: c.sellerRating ?? 5,
-        description: c.description ?? '',
-        attributes,
-        status: 'active',
-        featured: Boolean(c.featured),
-        publishedAt: now,
-      });
-      insertedClassifieds += 1;
-    }
-
-    return { insertedVehicles, insertedListings, insertedConditions, insertedClassifieds };
+    return { insertedVehicles, updatedVehicles, insertedListings, updatedListings, insertedConditions };
   },
 });

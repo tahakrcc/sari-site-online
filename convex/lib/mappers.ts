@@ -11,9 +11,37 @@ export function galleryInfoFromSeller(seller: Doc<'players'> | null | undefined)
   return { name: seller.gallery.name, plateText: seller.gallery.plateText, tier: galleryTier(seller.level) };
 }
 
-// vehicles doc -> istemcinin beklediği Vehicle şekli
-export function toClientVehicle(v: Doc<'vehicles'>) {
+// Araçların model3d'sine göre katalog stok fotoğraflarını (storage URL) toplu çözer.
+// Aynı model3d için katalog yalnızca bir kez okunur (liste sorgularında N+1 önlenir).
+// Dönen Map model3d -> fotoğraf URL dizisi. Katalogda fotoğraf yoksa boş dizi.
+export async function resolveVehiclePhotos(
+  ctx: any,
+  vehicles: Doc<'vehicles'>[],
+): Promise<Map<string, string[]>> {
+  const slugs = [...new Set(vehicles.map((v) => v.model3d).filter(Boolean) as string[])];
+  const entries = await Promise.all(
+    slugs.map(async (slug) => {
+      const catalog = await ctx.db
+        .query('vehicleCatalog')
+        .withIndex('by_model3d', (q: any) => q.eq('model3d', slug))
+        .collect();
+      const withPhotos = catalog.find((c: Doc<'vehicleCatalog'>) => c.photos && c.photos.length > 0);
+      if (!withPhotos?.photos) return [slug, [] as string[]] as const;
+      const urls = (
+        await Promise.all(withPhotos.photos.map((id: any) => ctx.storage.getUrl(id)))
+      ).filter(Boolean) as string[];
+      return [slug, urls] as const;
+    }),
+  );
+  return new Map(entries);
+}
+
+// vehicles doc -> istemcinin beklediği Vehicle şekli.
+// photoUrls: aracın model3d'sine karşılık gelen katalog stok fotoğrafları
+// (resolveVehiclePhotos ile çözülür). Yoksa boş dizi — istemci nötr yer tutucu gösterir.
+export function toClientVehicle(v: Doc<'vehicles'>, photoUrls: string[] = []) {
   return {
+    photoUrls,
     id: v.gameId,
     brand: v.brand,
     model: v.model,
@@ -35,6 +63,7 @@ export function toClientVehicle(v: Doc<'vehicles'>) {
     category: v.category,
     categoryLabel: v.categoryLabel,
     bodyType: v.bodyType,
+    model3d: v.model3d,
     usageLabel: v.usageLabel,
     description: v.description,
     mediaCount: v.mediaCount,
@@ -70,6 +99,7 @@ export async function toClientListing(
   if (info === undefined && l.sellerType === 'player' && l.sellerId) {
     info = galleryInfoFromSeller(await ctx.db.get(l.sellerId as any));
   }
+  if (l.hideGallery) info = undefined; // galeri sahibi "galerisiz" yayınladıysa marka gizli
   const galleryName = info?.name;
   const galleryPlateText = info?.plateText;
   const galleryTier = info?.tier;
@@ -97,6 +127,7 @@ export async function toClientListing(
     category: l.category,
     categoryLabel: l.categoryLabel,
     bodyType: l.bodyType,
+    model3d: l.model3d,
     usageLabel: l.usageLabel,
     description: l.description,
     rarity: l.rarity,

@@ -1,4 +1,5 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 
 import { colors, spacing } from '@/constants/theme';

@@ -2,9 +2,11 @@ import { v } from 'convex/values';
 import { mutation, query, internalMutation } from './_generated/server';
 import { Doc } from './_generated/dataModel';
 import { currentPlayer, requirePlayer } from './lib/players';
-import { getContestWeek } from './lib/contest';
+import { assertPlayersCanInteract, blockedPlayerIds } from './lib/blocks';
+import { GALLERY_CONTEST_REWARDS, getContestWeek } from './lib/contest';
 
 const iso = (ms: number) => new Date(ms).toISOString();
+const fmt = (value: number) => new Intl.NumberFormat('tr-TR').format(value);
 
 function scoreEntry(entry: Doc<'contestEntries'>, votes: Doc<'contestVotes'>[]) {
   return entry.baseVoteCount + votes.filter((vote) => vote.entryId === entry._id).length;
@@ -44,16 +46,19 @@ export const current = query({
       .collect();
     const ranked = [...entries]
       .map((entry) => ({ entry, score: scoreEntry(entry, votes) }))
-      .sort((a, b) => b.score - a.score);
+      .sort((a, b) => b.score - a.score || a.entry.joinedAt - b.entry.joinedAt);
     const ended = Date.now() >= week.endsAt;
     const myVote = player ? votes.find((vote) => vote.voterId === player._id) : undefined;
     const myEntry = player ? entries.find((entry) => entry.playerId === player._id) : undefined;
+    const blockedIds = player ? await blockedPlayerIds(ctx, player._id) : new Set<string>();
+    const visibleRanked = ranked.filter(({ entry }) => !blockedIds.has(entry.playerId));
     return {
       weekKey: week.weekKey,
       startsAt: iso(week.startsAt),
       endsAt: iso(week.endsAt),
       ended,
-      entries: ranked.map(({ entry, score }) => ({
+      rewards: GALLERY_CONTEST_REWARDS.map((reward) => ({ ...reward })),
+      entries: visibleRanked.map(({ entry, score }) => ({
         id: entry._id,
         playerId: entry.playerId,
         playerName: entry.playerName,
@@ -103,7 +108,8 @@ export const vote = mutation({
     if (Date.now() >= week.endsAt) throw new Error('Bu haftanın oylaması sona erdi.');
     const entry = await ctx.db.get(args.entryId);
     if (!entry || entry.weekKey !== week.weekKey) throw new Error('Yarışma katılımı bulunamadı.');
-    if (entry.playerId === player._id) throw new Error('Kendi garajınıza oy veremezsiniz.');
+    if (entry.playerId === player._id) throw new Error('Kendi galerinize oy veremezsiniz.');
+    await assertPlayersCanInteract(ctx, player._id, entry.playerId);
     const already = await ctx.db
       .query('contestVotes')
       .withIndex('by_week_voter', (q) => q.eq('weekKey', week.weekKey).eq('voterId', player._id))
@@ -113,7 +119,7 @@ export const vote = mutation({
   },
 });
 
-// Süresi biten haftaların kazananına prestij ödülü verir (idempotent). Cron çağırır.
+// Süresi biten haftaların ilk üç galerisine haftalık ödülü verir (idempotent). Cron çağırır.
 export const finalizeDue = internalMutation({
   args: {},
   handler: async (ctx) => {
@@ -128,7 +134,8 @@ export const finalizeDue = internalMutation({
         .query('contestVotes')
         .withIndex('by_week', (q) => q.eq('weekKey', weekKey))
         .collect();
-      const winner = [...weekEntries].sort((a, b) => scoreEntry(b, votes) - scoreEntry(a, votes))[0];
+      const ranked = [...weekEntries].sort((a, b) => scoreEntry(b, votes) - scoreEntry(a, votes) || a.joinedAt - b.joinedAt);
+      const winner = ranked[0];
       if (!winner) continue;
       const existingResult = await ctx.db.query('contestResults').withIndex('by_week', (q) => q.eq('weekKey', weekKey)).unique();
       if (!existingResult) {
@@ -142,16 +149,28 @@ export const finalizeDue = internalMutation({
           finalizedAt: now,
         });
       }
-      const player = await ctx.db.get(winner.playerId);
-      if (!player) continue;
-      const awards = player.garageContestAwards ?? [];
-      if (awards.some((award) => award.weekKey === weekKey)) continue;
-      await ctx.db.patch(player._id, {
-        garageContestAwards: [
-          { weekKey, rank: 1, title: 'Haftanın Garajı', expiresAt: now + 7 * 24 * 60 * 60 * 1000 },
-          ...awards,
-        ],
-      });
+      for (const [index, placement] of ranked.slice(0, GALLERY_CONTEST_REWARDS.length).entries()) {
+        const reward = GALLERY_CONTEST_REWARDS[index];
+        const player = await ctx.db.get(placement.playerId);
+        if (!player) continue;
+        const awards = player.garageContestAwards ?? [];
+        if (awards.some((award) => award.weekKey === weekKey)) continue;
+        await ctx.db.patch(player._id, {
+          balance: player.balance + reward.amount,
+          garageContestAwards: [
+            { weekKey, rank: reward.rank, title: reward.title, expiresAt: now + 7 * 24 * 60 * 60 * 1000 },
+            ...awards,
+          ],
+        });
+        await ctx.db.insert('notifications', {
+          playerId: player._id,
+          type: 'gallery_contest_reward',
+          title: `${reward.rank}. sıra galeri ödülü`,
+          message: `${placement.galleryName}, haftalık oylamayı ${reward.rank}. sırada tamamladı. ${fmt(reward.amount)} ₺ hesabına eklendi.`,
+          read: false,
+          createdAt: now,
+        });
+      }
     }
   },
 });

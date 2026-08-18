@@ -1,7 +1,7 @@
 import { MutationCtx } from '../_generated/server';
 import { Doc } from '../_generated/dataModel';
 
-const BODY_PARTS = [
+export const BODY_PARTS = [
   'front_bumper', 'hood', 'roof', 'trunk', 'rear_bumper',
   'left_front_fender', 'right_front_fender', 'left_front_door', 'right_front_door',
   'left_rear_door', 'right_rear_door',
@@ -36,8 +36,13 @@ export function synthesizeCondition(vehicle: { gameId: string; rarity: string; m
   const flaws = overall < 70 ? 3 : overall < 82 ? 2 : overall < 92 ? 1 : 0;
   for (let i = 0; i < flaws; i += 1) {
     const part = BODY_PARTS[Math.floor(rng() * BODY_PARTS.length)];
-    if (rng() < 0.3 && overall < 72) { if (!replaced.includes(part)) replaced.push(part); }
-    else if (!painted.includes(part)) painted.push(part);
+    if (rng() < 0.3 && overall < 72) {
+      const paintedIndex = painted.indexOf(part);
+      if (paintedIndex >= 0) painted.splice(paintedIndex, 1);
+      if (!replaced.includes(part)) replaced.push(part);
+    } else if (!painted.includes(part) && !replaced.includes(part)) {
+      painted.push(part);
+    }
   }
   const damageRecord = overall < 68 ? Math.round((rng() * 150000 + 40000) / 500) * 500 : overall < 80 ? Math.round((rng() * 40000) / 500) * 500 : 0;
   return {

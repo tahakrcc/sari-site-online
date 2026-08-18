@@ -4,9 +4,11 @@ import { ColorValue } from 'react-native';
 
 const iconMap = {
   bell: { ios: 'bell', android: 'notifications', web: 'notifications' },
+  gift: { ios: 'gift', android: 'redeem', web: 'redeem' },
   heart: { ios: 'heart', android: 'favorite_border', web: 'favorite_border' },
   heartFill: { ios: 'heart.fill', android: 'favorite', web: 'favorite' },
   search: { ios: 'magnifyingglass', android: 'search', web: 'search' },
+  profile: { ios: 'person.crop.circle', android: 'account_circle', web: 'account_circle' },
   filter: { ios: 'slider.horizontal.3', android: 'tune', web: 'tune' },
   car: { ios: 'car', android: 'directions_car', web: 'directions_car' },
   suv: { ios: 'mountain.2', android: 'terrain', web: 'terrain' },

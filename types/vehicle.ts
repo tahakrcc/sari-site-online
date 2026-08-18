@@ -45,11 +45,14 @@ export type Vehicle = {
   category?: VehicleCategory;
   categoryLabel?: string;
   bodyType?: string;
+  model3d?: string;
   usageLabel?: string;
   description?: string;
   specifications?: VehicleSpecification[];
   mediaCount?: number;
   exchange?: boolean;
+  // Aracın model3d'sine karşılık gelen katalog stok fotoğrafları (storage URL).
+  photoUrls?: string[];
 };
 
 // Bu kayıt yalnızca backend/ekspertiz alanında tutulacak. Public Vehicle içine eklenmez.

@@ -1,13 +1,18 @@
+import { runtimeLocaleTag } from '@/lib/runtimeLocale';
+
 import { useRouter } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
+import { PlayerAvatar } from '@/components/ui/PlayerAvatar';
 import { colors, spacing } from '@/constants/theme';
 import { levelProgressPercent, profileFrameUnlocks, xpRewards, xpRequiredForLevel } from '@/data/levels';
 import { useSelectFrameMutation } from '@/hooks/api';
 import { usePlayerStore } from '@/store/player';
 import { PlayerXpReason, ProfileFrame } from '@/types/player';
+import { notifyActionError } from '@/lib/errors';
 
 const rewardRows: { reason: PlayerXpReason; label: string }[] = [
   { reason: 'purchase', label: 'Başarılı araç satın alma' },
@@ -23,7 +28,7 @@ export default function LevelScreen() {
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
   const selectFrame = useSelectFrameMutation();
-  const selectProfileFrame = (frame: ProfileFrame) => { selectFrame({ frame }).catch(() => {}); };
+  const selectProfileFrame = (frame: ProfileFrame) => { selectFrame({ frame }).catch((error) => notifyActionError('Çerçeve seçilemedi', error)); };
   const progress = levelProgressPercent(player.xp, player.level);
   const currentFloor = xpRequiredForLevel(player.level);
   const remainingXp = Math.max(0, player.nextLevelXp - player.xp);
@@ -34,9 +39,9 @@ export default function LevelScreen() {
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.hero}>
           <Text style={styles.heroEyebrow}>OYUNCU SEVİYESİ</Text>
-          <View style={styles.heroRow}><Text style={styles.level}>{player.level}</Text><View style={styles.heroCopy}><Text style={styles.title}>{player.levelTitle}</Text><Text style={styles.xp}>{player.xp.toLocaleString('tr-TR')} toplam XP</Text></View></View>
+          <View style={styles.heroRow}><Text style={styles.level}>{player.level}</Text><View style={styles.heroCopy}><Text style={styles.title}>{player.levelTitle}</Text><Text style={styles.xp}>{player.xp.toLocaleString(runtimeLocaleTag())} toplam XP</Text></View></View>
           <View style={styles.progress}><View style={[styles.progressFill, { width: `${progress}%` }]} /></View>
-          <View style={styles.progressMeta}><Text style={styles.progressText}>{(player.xp - currentFloor).toLocaleString('tr-TR')} XP</Text><Text style={styles.progressText}>{remainingXp.toLocaleString('tr-TR')} XP kaldı</Text></View>
+          <View style={styles.progressMeta}><Text style={styles.progressText}>{(player.xp - currentFloor).toLocaleString(runtimeLocaleTag())} XP</Text><Text style={styles.progressText}>{remainingXp.toLocaleString(runtimeLocaleTag())} XP kaldı</Text></View>
         </View>
 
         <SectionTitle title="XP Kazanma Yolları" />
@@ -49,7 +54,7 @@ export default function LevelScreen() {
           {profileFrameUnlocks.map((unlock) => {
             const unlocked = player.unlockedProfileFrames.includes(unlock.frame);
             const selected = player.profileFrame === unlock.frame;
-            return <Pressable accessibilityLabel={`${unlock.label}${unlocked ? selected ? ' seçili' : ' seç' : ` Seviye ${unlock.level} kilitli`}`} key={unlock.frame} disabled={!unlocked} onPress={() => selectProfileFrame(unlock.frame)} style={[styles.frameRow, selected && styles.selectedFrame, !unlocked && styles.lockedFrame]}><FramePreview frame={unlock.frame} /><View style={styles.frameCopy}><Text style={styles.frameTitle}>{unlock.label}</Text><Text style={styles.frameMeta}>Seviye {unlock.level} itibarıyla açılır</Text></View>{selected ? <Text style={styles.selectedText}>KULLANILIYOR</Text> : <AppIcon name={unlocked ? 'right' : 'lock'} size={14} color={unlocked ? colors.brandBlue : colors.subtle} />}</Pressable>;
+            return <Pressable accessibilityLabel={`${unlock.label}${unlocked ? selected ? ' seçili' : ' seç' : ` Seviye ${unlock.level} kilitli`}`} key={unlock.frame} disabled={!unlocked} onPress={() => selectProfileFrame(unlock.frame)} style={[styles.frameRow, selected && styles.selectedFrame, !unlocked && styles.lockedFrame]}><PlayerAvatar style={player.avatarStyle} frame={unlock.frame} size={58} /><View style={styles.frameCopy}><Text style={styles.frameTitle}>{unlock.label}</Text><Text style={styles.frameMeta}>Seviye {unlock.level} itibarıyla açılır</Text></View>{selected ? <Text style={styles.selectedText}>KULLANILIYOR</Text> : <AppIcon name={unlocked ? 'right' : 'lock'} size={14} color={unlocked ? colors.brandBlue : colors.subtle} />}</Pressable>;
           })}
         </View>
 
@@ -67,11 +72,7 @@ function SectionTitle({ title }: { title: string }) {
   return <Text style={styles.sectionTitle}>{title}</Text>;
 }
 
-function FramePreview({ frame }: { frame: ProfileFrame }) {
-  return <View style={[styles.framePreview, frame === 'silver' && styles.silver, frame === 'gold' && styles.gold, frame === 'platinum' && styles.platinum, frame === 'legend' && styles.legend]}><Text style={styles.frameInitials}>SS</Text></View>;
-}
-
-const formatEventTime = (value: string) => new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
+const formatEventTime = (value: string) => new Intl.DateTimeFormat(runtimeLocaleTag(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },

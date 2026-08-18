@@ -1,17 +1,37 @@
+import { runtimeLocaleTag } from '@/lib/runtimeLocale';
+
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { BodyConditionSelector } from '@/components/vehicle/BodyConditionSelector';
+import { InspectionComparison } from '@/components/vehicle/InspectionComparison';
+import { ActionButton } from '@/components/ui/ActionButton';
 import { colors, spacing } from '@/constants/theme';
 import { formatMileage, formatPrice } from '@/data/mock';
-import { useInspectionMutations, useMyReports } from '@/hooks/api';
+import { useMyReports } from '@/hooks/api';
+import { useInspectionTimers, inspectionRemainingMs, INSPECTION_DURATION_MS } from '@/store/inspection';
 import { useListingById, useVehicleById } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { calculateInspectionFee } from '@/types/inspection';
 import { createOriginalBodyCondition } from '@/types/market';
+
+// Ekranda dönen "canlı" efekt satırları.
+const LIVE_MESSAGES = [
+  'Şasi numarası araç kaydıyla eşleştiriliyor…',
+  'Boya kalınlığı panel panel taranıyor…',
+  'Motor kompresyon değerleri okunuyor…',
+  'Şanzıman ve aktarma tepkisi ölçülüyor…',
+  'Airbag ve güvenlik modülleri sorgulanıyor…',
+  'Hasar kaydı geçmişi doğrulanıyor…',
+  'Kilometre tutarlılığı kontrol ediliyor…',
+  'Süspansiyon ve fren balataları değerlendiriliyor…',
+  'Elektronik arıza kodları taranıyor…',
+  'Genel kondisyon puanı hesaplanıyor…',
+];
 
 export default function InspectionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -20,11 +40,25 @@ export default function InspectionScreen() {
   const vehicle = useVehicleById(listing?.vehicleId);
   const player = usePlayerStore((state) => state.player);
   const reports = useMyReports();
-  const { runInspection } = useInspectionMutations();
-  const [error, setError] = useState('');
+  const [error] = useState('');
+  const [now, setNow] = useState(Date.now());
+  const timers = useInspectionTimers((s) => s.active);
+  const startTimer = useInspectionTimers((s) => s.start);
+  const active = timers[id];
+  const inspectionStarted = Boolean(active);
   const report = reports.find((item) => item.listingId === id);
   const fee = calculateInspectionFee(listing?.price ?? 0);
   const roadVehicle = ['automobile', 'suv', 'electric', 'classic', 'commercial'].includes(listing?.category ?? 'automobile');
+  const inspectionSteps = useMemo(() => roadVehicle ? [
+    { icon: 'car' as const, title: 'Dış gövde kontrolü', description: 'Kaporta parçaları, boya ve değişen kayıtları taranır.' },
+    { icon: 'settings' as const, title: 'Motor ve şanzıman', description: 'Mekanik kondisyon ve aktarma sistemi ölçülür.' },
+    { icon: 'shield' as const, title: 'Güvenlik sistemleri', description: 'Airbag durumu ve hasar geçmişi doğrulanır.' },
+    { icon: 'document' as const, title: 'Kilometre doğrulama', description: 'Araç kaydı ile ilan kilometresi karşılaştırılır.' },
+  ] : [
+    { icon: 'car' as const, title: 'Gövde ve yapı', description: 'Ana gövde ile yapısal kondisyon taranır.' },
+    { icon: 'settings' as const, title: 'Mekanik sistemler', description: 'Motor, aktarım ve hareket sistemleri ölçülür.' },
+    { icon: 'document' as const, title: 'Bakım geçmişi', description: 'Bakım ve kullanım kayıtları doğrulanır.' },
+  ], [roadVehicle]);
   const bodyParts = useMemo(() => {
     const map = createOriginalBodyCondition();
     if (!report) return map;
@@ -34,22 +68,29 @@ export default function InspectionScreen() {
     return map;
   }, [report]);
 
+  // Ekspertiz sürerken saniye akışını göster. Süre store'da tutulur; ekrandan çıkıp
+  // geri dönülse bile kalan süre store'dan okunur. Tamamlanma + rapor üretimi (ücret düşme)
+  // InspectionWatcher tarafından arka planda yapılır, bu ekran açık olmasa bile.
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setNow(Date.now()), 200);
+    return () => clearInterval(timer);
+  }, [active]);
+
   if (!listing || !vehicle) {
     return <View style={styles.screen}><MarketHeader title="Ekspertiz" compact onBack={() => router.back()} /><View style={styles.missing}><Text style={styles.missingTitle}>İlan veya araç kaydı bulunamadı.</Text></View></View>;
   }
 
-  const startInspection = async () => {
-    setError('');
-    try {
-      await runInspection({ listingGameId: listing.id });
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Ekspertiz başlatılamadı.');
-    }
-  };
+  const elapsedMs = active ? Math.min(INSPECTION_DURATION_MS, now - active.startAt) : report ? INSPECTION_DURATION_MS : 0;
+  const progressPct = Math.min(100, Math.round((elapsedMs / INSPECTION_DURATION_MS) * 100));
+  const remainingMs = inspectionRemainingMs(active, now);
+  const remainingLabel = `${Math.floor(remainingMs / 60000)}:${String(Math.floor((remainingMs % 60000) / 1000)).padStart(2, '0')}`;
+  const activeStep = Math.min(inspectionSteps.length - 1, Math.floor((elapsedMs / INSPECTION_DURATION_MS) * inspectionSteps.length));
+  const liveMessage = LIVE_MESSAGES[Math.floor(elapsedMs / 2500) % LIVE_MESSAGES.length];
 
   return (
     <View style={styles.screen}>
-      <MarketHeader title={report ? 'Bağımsız Durum Raporu' : roadVehicle ? 'Ekspertiz' : 'Durum Raporu'} compact onBack={() => router.back()} />
+      <MarketHeader title={report ? 'Ekspertiz Raporu' : 'Ekspertiz'} compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.vehicleCard}>
           <View style={styles.vehicleIcon}><AppIcon name="document" size={24} color={colors.brandBlue} /></View>
@@ -57,7 +98,44 @@ export default function InspectionScreen() {
           {report && <View style={styles.approved}><Text style={styles.approvedText}>ONAYLANDI</Text></View>}
         </View>
 
-        {!report ? (
+        {!report ? inspectionStarted ? (
+          <View style={styles.wizard}>
+            <View style={styles.scanHead}>
+              <View style={styles.scanRing}>
+                <Text style={styles.scanRingPct}>%{progressPct}</Text>
+                <Text style={styles.scanRingLabel}>tamamlandı</Text>
+              </View>
+              <View style={styles.scanHeadCopy}>
+                <Text style={styles.scanCountdown}>{remainingLabel}</Text>
+                <Text style={styles.scanCountdownLabel}>tahmini kalan süre</Text>
+              </View>
+            </View>
+            <View style={styles.wizardTrack}><View style={[styles.wizardFill, { width: `${progressPct}%` }]} /></View>
+            <View style={styles.liveRow}>
+              <ActivityIndicator size="small" color={colors.brandBlue} />
+              <Text style={styles.liveText} numberOfLines={1}>{liveMessage}</Text>
+            </View>
+            <View style={styles.stepList}>
+              {inspectionSteps.map((step, index) => {
+                const done = index < activeStep;
+                const active = index === activeStep;
+                return (
+                  <View key={step.title} style={[styles.stepRow, active && styles.stepRowActive]}>
+                    <View style={[styles.stepDot, done && styles.stepDotDone, active && styles.stepDotActive]}>
+                      {done ? <AppIcon name="verified" size={13} color={colors.surface} /> : active ? <ActivityIndicator size="small" color={colors.brandBlue} /> : null}
+                    </View>
+                    <View style={styles.stepCopy}>
+                      <Text style={[styles.stepTitle, !done && !active && styles.stepTitlePending]}>{step.title}</Text>
+                      <Text style={styles.stepStatus}>{done ? '✓ Tamamlandı' : active ? 'İnceleniyor…' : 'Sırada bekliyor'}</Text>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+            {error ? <View style={styles.errorBox}><AppIcon name="warning" size={18} color={colors.danger} /><Text style={styles.errorText}>{error}</Text></View> : null}
+            <Text style={styles.finePrint}>Ekspertiz sürüyor; ekranı kapatma. Rapor tamamlandığında otomatik açılır ve ücret o an bakiyenden düşer.</Text>
+          </View>
+        ) : (
           <>
             <View style={styles.intro}>
               <AppIcon name="shield" size={30} color={colors.brandBlue} />
@@ -73,7 +151,7 @@ export default function InspectionScreen() {
               <View style={styles.paymentLine}><Text style={styles.paymentMeta}>İşlem sonrası</Text><Text style={styles.paymentMetaValue}>{formatPrice(Math.max(0, player.balance - fee))}</Text></View>
             </View>
             {error ? <View style={styles.errorBox}><AppIcon name="warning" size={18} color={colors.danger} /><Text style={styles.errorText}>{error}</Text></View> : null}
-            <Pressable accessibilityLabel="Ekspertizi başlat" disabled={player.balance < fee || vehicle.currentOwner.id === player.id} onPress={startInspection} style={[styles.startButton, (player.balance < fee || vehicle.currentOwner.id === player.id) && styles.disabled]}><Text style={styles.startButtonText}>{vehicle.currentOwner.id === player.id ? 'Kendi Aracın İçin Kullanılamaz' : 'Ekspertizi Başlat'}</Text></Pressable>
+            <Pressable accessibilityLabel="Ekspertizi başlat" disabled={player.balance < fee || vehicle.currentOwner.id === player.id} onPress={() => startTimer(listing.id)} style={[styles.startButton, (player.balance < fee || vehicle.currentOwner.id === player.id) && styles.disabled]}><Text style={styles.startButtonText}>{vehicle.currentOwner.id === player.id ? 'Kendi Aracın İçin Kullanılamaz' : 'Ekspertizi Başlat'}</Text></Pressable>
             <Text style={styles.finePrint}>Onayladığında ücret bakiyenden düşer ve 25 XP kazanırsın.</Text>
           </>
         ) : (
@@ -92,6 +170,8 @@ export default function InspectionScreen() {
               <InfoRow label="Airbag durumu" value={airbagLabel(report.condition.airbagStatus as 'original' | 'deployed' | 'repaired')} alert={report.condition.airbagStatus !== 'original'} />
               <InfoRow label="Kilometre" value={report.condition.mileageVerified ? 'Doğrulandı' : 'Doğrulanamadı'} alert={!report.condition.mileageVerified} />
             </View>
+            <Text style={styles.sectionTitle}>İlan beyanı ile karşılaştırma</Text>
+            <InspectionComparison declaration={listing.sellerDeclaration} condition={report.condition} listingMileage={listing.mileage} />
             {roadVehicle ? <><Text style={styles.sectionTitle}>Kaporta ekspertizi</Text><BodyConditionSelector value={bodyParts} readonly /></> : null}
             <View style={styles.securityNote}><AppIcon name="lock" size={18} color={colors.brandBlue} /><Text style={styles.securityText}>Bu rapor sistemdeki gerçek kondisyon kaydından oluşturuldu. Satıcının beyanından bağımsızdır.</Text></View>
           </>
@@ -110,7 +190,7 @@ function InfoRow({ label, value, alert = false }: { label: string; value: string
 }
 
 const airbagLabel = (status: 'original' | 'deployed' | 'repaired') => ({ original: 'Orijinal', deployed: 'Açılmış', repaired: 'Onarılmış' })[status];
-const formatReportDate = (value: string) => new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
+const formatReportDate = (value: string) => new Intl.DateTimeFormat(runtimeLocaleTag(), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
@@ -162,4 +242,38 @@ const styles = StyleSheet.create({
   securityText: { flex: 1, color: colors.muted, fontSize: 9, lineHeight: 14 },
   missing: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   missingTitle: { color: colors.ink, fontSize: 14, fontWeight: '700' },
+  wizard: { marginTop: spacing.sm },
+  scanHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg, padding: spacing.lg, borderWidth: 1, borderColor: colors.brandBlue, backgroundColor: '#F4FAFC' },
+  scanRing: { width: 78, height: 78, borderRadius: 39, borderWidth: 4, borderColor: colors.brandBlue, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
+  scanRingPct: { color: colors.brandBlue, fontSize: 18, fontWeight: '900' },
+  scanRingLabel: { color: colors.muted, fontSize: 7, fontWeight: '700' },
+  scanHeadCopy: { flex: 1 },
+  scanCountdown: { color: colors.ink, fontSize: 30, fontWeight: '900' },
+  scanCountdownLabel: { color: colors.muted, fontSize: 9, marginTop: 2 },
+  liveRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md, padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.ink },
+  liveText: { flex: 1, color: colors.primary, fontSize: 10, fontWeight: '700' },
+  stepList: { marginTop: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  stepRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 56, paddingHorizontal: spacing.md, borderBottomWidth: 1, borderBottomColor: '#EEEEEE' },
+  stepRowActive: { backgroundColor: '#F4FAFC' },
+  stepDot: { width: 26, height: 26, borderRadius: 13, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
+  stepDotDone: { borderColor: colors.success, backgroundColor: colors.success },
+  stepDotActive: { borderColor: colors.brandBlue },
+  stepCopy: { flex: 1 },
+  stepTitle: { color: colors.ink, fontSize: 11, fontWeight: '800' },
+  stepTitlePending: { color: colors.subtle },
+  stepStatus: { color: colors.muted, fontSize: 8, marginTop: 2 },
+  wizardProgressRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2 },
+  wizardEyebrow: { color: colors.muted, fontSize: 11, fontWeight: '900', letterSpacing: 0.8 },
+  wizardPercent: { color: colors.brandBlue, fontSize: 12, fontWeight: '900' },
+  wizardTrack: { height: 6, marginTop: spacing.sm, backgroundColor: '#DCE3E7' },
+  wizardFill: { height: '100%', backgroundColor: colors.primary },
+  wizardCard: { alignItems: 'center', marginTop: spacing.md, padding: spacing.xxl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  wizardIcon: { width: 64, height: 64, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F0F7FA' },
+  wizardTitle: { color: colors.ink, fontSize: 18, fontWeight: '900', textAlign: 'center', marginTop: spacing.lg },
+  wizardText: { color: colors.muted, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: spacing.sm },
+  scanRows: { alignSelf: 'stretch', marginTop: spacing.xl, borderTopWidth: 1, borderTopColor: colors.border },
+  scanRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
+  scanText: { color: colors.text, fontSize: 12, fontWeight: '600' },
+  skipButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: spacing.sm },
+  skipText: { color: colors.brandBlue, fontSize: 12, fontWeight: '800' },
 });

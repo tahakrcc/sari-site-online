@@ -25,6 +25,11 @@ export function useMyOffers(): VehicleOffer[] {
   return (offers ?? []).map(toVehicleOffer);
 }
 
+export function useMyOffersState() {
+  const offers = useQuery(api.offers.mine);
+  return { items: (offers ?? []).map(toVehicleOffer), isLoading: offers === undefined };
+}
+
 export function useOfferMutations() {
   const submitOffer = useMutation(api.offers.submit);
   const respondToOffer = useMutation(api.offers.respond);

@@ -1,22 +1,25 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
-import { VehicleArtwork } from '@/components/ui/VehicleArtwork';
+import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
+import { ScreenState } from '@/components/ui/ScreenState';
 import { colors, spacing } from '@/constants/theme';
 import { auctionDisplayStatus, formatAuctionCountdown, highestAuctionBid } from '@/data/auctions';
 import { formatPrice } from '@/data/mock';
-import { useAllVehicles } from '@/hooks/useMarketData';
-import { VehicleAuction } from '@/types/auction';
+import { useAllVehiclesState } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
-import { useAuctions } from '@/hooks/api';
+import { useAuctionsState } from '@/hooks/api';
 
 export default function AuctionsScreen() {
   const router = useRouter();
-  const auctions = useAuctions();
-  const vehicles = useAllVehicles();
+  const auctionsState = useAuctionsState();
+  const vehiclesState = useAllVehiclesState();
+  const auctions = auctionsState.items;
+  const vehicles = vehiclesState.items;
   const isAdmin = usePlayerStore((state) => state.player.role === 'admin');
   const [now, setNow] = useState(Date.now());
 
@@ -29,8 +32,8 @@ export default function AuctionsScreen() {
   const ordered = [...auctions].sort((a, b) => Date.parse(a.endsAt) - Date.parse(b.endsAt));
 
   return <View style={styles.screen}><MarketHeader title="Açık Artırmalar" compact onBack={() => router.back()} /><View style={styles.header}><View style={styles.liveDot} /><Text style={styles.headerTitle}>CANLI KOLEKSİYON İHALELERİ</Text>{isAdmin ? <Pressable accessibilityLabel="Açık artırma başlat" onPress={() => router.push('/admin/auction/new')} style={styles.startButton}><Text style={styles.startButtonText}>+ BAŞLAT</Text></Pressable> : <Text style={styles.headerCount}>{auctions.filter((auction) => auctionDisplayStatus(auction, now) === 'active').length} aktif</Text>}</View><ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-    {ordered.map((auction) => { const vehicle = vehicles.find((item) => item.id === auction.vehicleId); if (!vehicle) return null; const status = auctionDisplayStatus(auction, now); const highest = highestAuctionBid(auction); return <Pressable accessibilityLabel={`${vehicle.brand} ${vehicle.model} açık artırmasını aç`} key={auction.id} onPress={() => router.push(`/auction/${auction.id}`)} style={styles.card}><View style={[styles.thumb, { width: 116, height: 94 }]}><VehicleArtwork color={vehicle.color} category={vehicle.category} compact /><Text style={[styles.status, status === 'active' ? styles.active : status === 'scheduled' ? styles.scheduled : styles.ended]}>{status === 'active' ? 'CANLI' : status === 'scheduled' ? 'YAKLAŞAN' : 'SONUÇLANDI'}</Text></View><View style={styles.copy}><Text style={styles.title}>{vehicle.brand} {vehicle.model}{vehicle.specialName ? ` ${vehicle.specialName}` : ''}</Text><Text style={styles.serial}>{vehicle.serialNumber ?? vehicle.id}</Text><Text style={styles.priceLabel}>{highest ? 'EN YÜKSEK TEKLİF' : 'BAŞLANGIÇ FİYATI'}</Text><Text style={styles.price}>{formatPrice(highest?.amount ?? auction.startingPrice)}</Text><Text style={styles.timer}>{status === 'active' ? `${formatAuctionCountdown(auction.endsAt, now)} kaldı` : status === 'scheduled' ? `${formatAuctionCountdown(auction.startsAt, now)} sonra` : auction.winner ? `${auction.winner.displayName} kazandı` : 'Teklif verilmedi'}</Text></View><AppIcon name="right" size={15} color={colors.subtle} /></Pressable>; })}
-    {ordered.length === 0 && <View style={styles.empty}><AppIcon name="bell" size={30} color={colors.subtle} /><Text style={styles.emptyTitle}>Açık artırma bulunmuyor</Text><Text style={styles.emptyText}>Admin tarafından açık artırmaya çıkarılan özel araçlar burada görünür.</Text></View>}
+    {ordered.map((auction) => { const vehicle = vehicles.find((item) => item.id === auction.vehicleId); if (!vehicle) return null; const status = auctionDisplayStatus(auction, now); const highest = highestAuctionBid(auction); return <Pressable accessibilityLabel={`${vehicle.brand} ${vehicle.model} açık artırmasını aç`} key={auction.id} onPress={() => router.push(`/auction/${auction.id}`)} style={styles.card}><View style={[styles.thumb, { width: 116, height: 94 }]}><View style={{ flex: 1, pointerEvents: 'none' }}><VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} style={{ flex: 1, width: '100%' }} /></View><Text style={[styles.status, status === 'active' ? styles.active : status === 'scheduled' ? styles.scheduled : styles.ended]}>{status === 'active' ? 'CANLI' : status === 'scheduled' ? 'YAKLAŞAN' : 'SONUÇLANDI'}</Text></View><View style={styles.copy}><Text style={styles.title}>{vehicle.brand} {vehicle.model}{vehicle.specialName ? ` ${vehicle.specialName}` : ''}</Text><Text style={styles.serial}>{vehicle.serialNumber ?? vehicle.id}</Text><Text style={styles.priceLabel}>{highest ? 'EN YÜKSEK TEKLİF' : 'BAŞLANGIÇ FİYATI'}</Text><Text style={styles.price}>{formatPrice(highest?.amount ?? auction.startingPrice)}</Text><Text style={styles.timer}>{status === 'active' ? `${formatAuctionCountdown(auction.endsAt, now)} kaldı` : status === 'scheduled' ? `${formatAuctionCountdown(auction.startsAt, now)} sonra` : auction.winner ? `${auction.winner.displayName} kazandı` : 'Teklif verilmedi'}</Text></View><AppIcon name="right" size={15} color={colors.subtle} /></Pressable>; })}
+    {auctionsState.isLoading || vehiclesState.isLoading ? <ScreenState kind="loading" title="Açık artırmalar yükleniyor" description="İhale ve araç verileri hazırlanıyor." /> : ordered.length === 0 && <View style={styles.empty}><AppIcon name="bell" size={30} color={colors.subtle} /><Text style={styles.emptyTitle}>Açık artırma bulunmuyor</Text><Text style={styles.emptyText}>Admin tarafından açık artırmaya çıkarılan özel araçlar burada görünür.</Text></View>}
   </ScrollView></View>;
 }
 

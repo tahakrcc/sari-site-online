@@ -55,7 +55,9 @@
     "test:once": "vitest run",
     "typecheck": "tsc --noEmit",
     "doctor": "npx expo-doctor@latest",
-    "check": "npm run typecheck && npm run test:once && npx expo install --check && npm run doctor"
+    "check": "npm run typecheck && npm run test:once && npx expo install --check && npm run doctor",
+    "check:release": "RELEASE_CHECK=1 node scripts/check-release-readiness.mjs",
+    "eas-build-pre-install": "node scripts/check-release-readiness.mjs"
   },
   "private": true
 }

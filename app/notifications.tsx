@@ -1,13 +1,80 @@
-import { useRouter } from 'expo-router';
-import { useEffect } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
-import { AppIcon } from '@/components/ui/AppIcon'; import { MarketHeader } from '@/components/ui/MarketHeader'; import { colors, spacing } from '@/constants/theme'; import { useMyNotifications, useNotificationMutations } from '@/hooks/api';
+import { useRouter } from 'expo-router';
+import { useState } from 'react';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
+
+import { AppIcon } from '@/components/ui/AppIcon'; import { MarketHeader } from '@/components/ui/MarketHeader'; import { ScreenState } from '@/components/ui/ScreenState'; import { colors, spacing } from '@/constants/theme'; import { useMyNotificationsState, useNotificationMutations } from '@/hooks/api';
 
 export default function NotificationsScreen() {
-  const router = useRouter(); const notifications = useMyNotifications(); const { markAllRead: markRead } = useNotificationMutations();
-  useEffect(() => { markRead({}); }, [markRead]);
-  return <View style={styles.screen}><MarketHeader title="Bildirimler" compact onBack={() => router.back()} /><FlatList data={notifications} keyExtractor={(item) => item.id} contentContainerStyle={styles.content} initialNumToRender={12} maxToRenderPerBatch={10} windowSize={7} renderItem={({ item }) => <Pressable accessibilityLabel={`${item.title} ilanını aç`} onPress={() => item.listingGameId && router.push(`/listing/${item.listingGameId}`)} style={({ pressed }) => [styles.card, !item.read && styles.unread, pressed && styles.pressed]}><View style={styles.icon}><AppIcon name={item.type === 'followed_listing' ? 'document' : item.type === 'price_drop' ? 'bell' : item.type === 'sold' ? 'verified' : 'warning'} size={20} color={item.type === 'removed' ? colors.danger : colors.brandBlue} /></View><View style={styles.copy}><Text style={styles.title}>{item.title}</Text><Text style={styles.message}>{item.message}</Text><Text style={styles.time}>{formatNotificationDate(item.createdAt)}</Text></View><AppIcon name="right" size={14} color={colors.subtle} /></Pressable>} ListEmptyComponent={<View style={styles.empty}><AppIcon name="bell" size={30} color={colors.subtle} /><Text style={styles.emptyTitle}>Yeni bildirim yok</Text><Text style={styles.emptyText}>Fiyat alarmları, takip edilen satıcılar ve favori ilan hareketleri burada görünür.</Text></View>} /></View>;
+  const router = useRouter(); const notificationState = useMyNotificationsState(); const notifications = notificationState.items; const { markAllRead, markRead, removeNotification, removeAllNotifications } = useNotificationMutations();
+  const [busy, setBusy] = useState(false);
+  const unreadCount = notifications.reduce((count, item) => count + (item.read ? 0 : 1), 0);
+  // Bildirimler artık ekran açılınca otomatik okunmuş sayılmaz; kullanıcı kendi işaretler.
+  const onRemove = (notificationId: string) => { void removeNotification({ notificationId: notificationId as never }).catch(() => undefined); };
+  const onOpen = (item: { id: string; read: boolean; type: string; listingGameId?: string; vehicleGameId?: string }) => {
+    if (!item.read) void markRead({ notificationId: item.id as never }).catch(() => undefined);
+    openNotification(router, item);
+  };
+  const run = (action: () => Promise<void>) => { if (busy) return; setBusy(true); void action().catch(() => undefined).finally(() => setBusy(false)); };
+  const confirmRemoveAll = () => {
+    if (busy || notifications.length === 0) return;
+    Alert.alert('Tümünü sil', 'Tüm bildirimlerin kalıcı olarak silinecek. Onaylıyor musun?', [
+      { text: 'Vazgeç', style: 'cancel' },
+      { text: 'Sil', style: 'destructive', onPress: () => run(removeAllNotifications) },
+    ]);
+  };
+  return <View style={styles.screen}><MarketHeader title="Bildirimler" compact onBack={() => router.back()} />
+    <View style={styles.actions}>
+      <Pressable accessibilityLabel="Tüm bildirimleri okundu işaretle" disabled={busy || unreadCount === 0} onPress={() => run(markAllRead)} style={[styles.action, (busy || unreadCount === 0) && styles.actionDisabled]}><AppIcon name="verified" size={14} color={unreadCount === 0 ? colors.subtle : colors.brandBlue} /><Text style={[styles.actionText, unreadCount === 0 && styles.actionTextDisabled]}>Tümünü Oku{unreadCount > 0 ? ` (${unreadCount})` : ''}</Text></Pressable>
+      <Pressable accessibilityLabel="Tüm bildirimleri sil" disabled={busy || notifications.length === 0} onPress={confirmRemoveAll} style={[styles.action, (busy || notifications.length === 0) && styles.actionDisabled]}><AppIcon name="close" size={14} color={notifications.length === 0 ? colors.subtle : colors.danger} /><Text style={[styles.actionText, { color: notifications.length === 0 ? colors.subtle : colors.danger }]}>Tümünü Sil</Text></Pressable>
+    </View><FlatList data={notifications} keyExtractor={(item) => item.id} contentContainerStyle={styles.content} initialNumToRender={12} maxToRenderPerBatch={10} windowSize={7} renderItem={({ item }) => <Pressable accessibilityLabel={`${item.title} bildirimini aç`} onPress={() => onOpen(item)} style={({ pressed }) => [styles.card, !item.read && styles.unread, pressed && styles.pressed]}><View style={styles.icon}><AppIcon name={notificationIcon(item.type)} size={20} color={notificationColor(item.type)} /></View><View style={styles.copy}><Text style={styles.title}>{item.title}</Text><Text style={styles.message}>{item.message}</Text><Text style={styles.time}>{formatNotificationDate(item.createdAt)}</Text></View><Pressable accessibilityLabel="Bildirimi sil" hitSlop={10} onPress={(event) => { event.stopPropagation(); onRemove(item.id); }} style={styles.removeButton}><AppIcon name="close" size={14} color={colors.subtle} /></Pressable></Pressable>} ListEmptyComponent={notificationState.isLoading ? <ScreenState kind="loading" compact title="Bildirimler yükleniyor" description="Güncel hareketler hazırlanıyor." /> : <ScreenState kind="empty" compact icon="bell" title="Yeni bildirim yok" description="Fiyat alarmları, takip edilen satıcılar ve favori ilan hareketleri burada görünür." />} /></View>;
 }
-const formatNotificationDate = (value: string | number) => new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
-const styles = StyleSheet.create({ screen: { flex: 1, backgroundColor: colors.background }, content: { padding: spacing.lg, gap: spacing.sm, paddingBottom: spacing.xxxl }, card: { flexDirection: 'row', alignItems: 'center', padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, unread: { borderLeftWidth: 3, borderLeftColor: colors.primary }, pressed: { opacity: 0.65 }, icon: { width: 40, height: 40, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F4F8FA', alignItems: 'center', justifyContent: 'center' }, copy: { flex: 1, marginLeft: spacing.md, marginRight: spacing.sm }, title: { color: colors.ink, fontSize: 11, fontWeight: '700' }, message: { color: colors.muted, fontSize: 9, lineHeight: 14, marginTop: 4 }, time: { color: colors.subtle, fontSize: 7, marginTop: 5 }, empty: { alignItems: 'center', padding: spacing.xxxl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, emptyTitle: { color: colors.ink, fontSize: 13, fontWeight: '700', marginTop: spacing.md }, emptyText: { color: colors.muted, fontSize: 9, textAlign: 'center', marginTop: 4 } });
+// Sunucunun ürettiği tüm bildirim tipleri için ikon/renk eşlemesi. Eşlenmemiş tipler
+// nötr bir ikona düşer (uyarı ikonuna değil — ödül/teklif bildirimleri hata gibi görünmesin).
+type NotificationKind =
+  | 'reward' | 'trade' | 'offer' | 'message' | 'gallery' | 'alert' | 'danger' | 'info';
+
+const NOTIFICATION_KINDS: Record<string, NotificationKind> = {
+  achievement: 'reward', level_up: 'reward', daily_reward: 'reward',
+  weekly_mission: 'reward', gallery_contest_reward: 'reward',
+  sold: 'trade', auction_sold: 'trade', auction_won: 'trade',
+  commission: 'trade', market_fee: 'trade', listing_fee: 'trade',
+  offer: 'offer', counter: 'offer', accepted: 'offer', rejected: 'danger',
+  message: 'message',
+  gallery_deal: 'gallery', gallery_update: 'gallery',
+  price_drop: 'alert', listing: 'info', player: 'info', system: 'info',
+  report_resolved: 'alert',
+};
+
+const KIND_ICONS: Record<NotificationKind, string> = {
+  reward: 'rare', trade: 'verified', offer: 'document', message: 'message',
+  gallery: 'car', alert: 'bell', danger: 'warning', info: 'document',
+};
+
+const kindOf = (type: string): NotificationKind => NOTIFICATION_KINDS[type] ?? 'info';
+const notificationIcon = (type: string) => KIND_ICONS[kindOf(type)] as never;
+const notificationColor = (type: string) => {
+  const kind = kindOf(type);
+  if (kind === 'danger') return colors.danger;
+  if (kind === 'reward') return colors.primaryDark;
+  if (kind === 'trade') return colors.success;
+  return colors.brandBlue;
+};
+
+// Bildirime dokununca ilgili ekrana götürür (ödüllerin ilanı yoktur → Ödül Merkezi).
+function openNotification(
+  router: ReturnType<typeof useRouter>,
+  item: { type: string; listingGameId?: string; vehicleGameId?: string },
+) {
+  const kind = kindOf(item.type);
+  if (item.type === 'report_resolved') return router.push('/my-reports');
+  if (kind === 'reward') return router.push(item.type === 'weekly_mission' ? '/missions' : '/rewards');
+  if (item.listingGameId) return router.push(`/listing/${item.listingGameId}`);
+  if (item.vehicleGameId) return router.push(`/vehicle/${item.vehicleGameId}`);
+}
+
+const formatNotificationDate = (value: string | number) => new Intl.DateTimeFormat(runtimeLocaleTag(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
+const styles = StyleSheet.create({ screen: { flex: 1, backgroundColor: colors.background }, content: { padding: spacing.lg, gap: spacing.sm, paddingBottom: spacing.xxxl }, card: { minHeight: 72, flexDirection: 'row', alignItems: 'center', padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, unread: { borderLeftWidth: 3, borderLeftColor: colors.primary }, pressed: { opacity: 0.65 }, icon: { width: 44, height: 44, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F4F8FA', alignItems: 'center', justifyContent: 'center' }, copy: { flex: 1, marginLeft: spacing.md, marginRight: spacing.sm }, title: { color: colors.ink, fontSize: 14, fontWeight: '700' }, message: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 4 }, time: { color: colors.subtle, fontSize: 11, marginTop: 5 }, removeButton: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }, actions: { flexDirection: 'row', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingTop: spacing.md }, action: { flex: 1, minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, actionDisabled: { opacity: 0.5 }, actionText: { color: colors.brandBlue, fontSize: 10, fontWeight: '900' }, actionTextDisabled: { color: colors.subtle } });

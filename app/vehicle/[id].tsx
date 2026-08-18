@@ -1,9 +1,14 @@
+import { runtimeLocaleTag } from '@/lib/runtimeLocale';
+
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
-import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
+import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
+import { Vehicle3DModal } from '@/components/3d/Vehicle3DModal';
 import { colors, radius, spacing } from '@/constants/theme';
 import { formatMileage, formatPrice } from '@/data/mock';
 import { useVehicleById } from '@/hooks/useMarketData';
@@ -15,6 +20,7 @@ export default function VehicleProfileScreen() {
   const router = useRouter();
   const vehicle = useVehicleById(id);
   const playerId = usePlayerStore((state) => state.player.id);
+  const [show3D, setShow3D] = useState(false);
 
   if (!vehicle) {
     return (
@@ -40,7 +46,11 @@ export default function VehicleProfileScreen() {
       <MarketHeader title="Araç Profili" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={{ height: 220, margin: spacing.md, overflow: 'hidden', borderRadius: radius.md, borderWidth: 1, borderColor: colors.border }}>
-          <VehicleCanvas color={vehicle.color} category={vehicle.category} autoRotate={true} />
+          <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} />
+          <Pressable accessibilityLabel="Aracı 3D görüntüle" onPress={() => setShow3D(true)} style={styles.doorButton}>
+            <AppIcon name="car" size={15} color={colors.surface} />
+            <Text style={styles.doorButtonText}>3D Gör</Text>
+          </Pressable>
         </View>
 
         <View style={styles.identityHeader}>
@@ -51,8 +61,6 @@ export default function VehicleProfileScreen() {
           </View>
           <View style={styles.rarityBadge}><Text style={styles.rarityText}>{rarityLabel(vehicle.rarity)}</Text></View>
         </View>
-        {vehicle.currentOwner.id === playerId && <Pressable accessibilityLabel="Bu araçla paylaşım görseli oluştur" onPress={() => router.push({ pathname: '/share-studio', params: { vehicleId: vehicle.id } })} style={styles.shareStudioLink}><AppIcon name="share" size={18} color={colors.brandBlue} /><View style={styles.shareStudioCopy}><Text style={styles.shareStudioTitle}>Bu araçla paylaşım görseli oluştur</Text><Text style={styles.shareStudioText}>Hazır sahne, poz ve özel plaka seç</Text></View><AppIcon name="right" size={14} color={colors.subtle} /></Pressable>}
-
         <Section title="Araç kimliği">
           <InfoRow label="Marka / Model" value={`${vehicle.brand} ${vehicle.model}`} />
           <InfoRow label="Paket" value={vehicle.trim} />
@@ -111,6 +119,7 @@ export default function VehicleProfileScreen() {
           {transfers.length === 0 && <View style={styles.noTransfer}><Text style={styles.noTransferText}>Araç henüz ilk sahibinden başka bir oyuncuya devredilmedi.</Text></View>}
         </View>
       </ScrollView>
+      <Vehicle3DModal visible={show3D} onClose={() => setShow3D(false)} brand={vehicle.brand} model={vehicle.model} model3dSlug={vehicle.model3d} />
     </View>
   );
 }
@@ -144,20 +153,18 @@ function OwnershipItem({ record, current, first }: { record: VehicleOwnershipRec
 }
 
 const rarityLabel = (rarity: 'standard' | 'special' | 'rare' | 'unique') => ({ standard: 'STANDART', special: 'ÖZEL', rare: 'NADİR', unique: 'TEKİL' })[rarity];
-const formatDate = (value: string) => new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(value));
-const formatFullDate = (value: string) => new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
-const initials = (value: string) => value.split(' ').slice(0, 2).map((part) => part[0]).join('').toLocaleUpperCase('tr-TR');
+const formatDate = (value: string) => new Intl.DateTimeFormat(runtimeLocaleTag(), { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(value));
+const formatFullDate = (value: string) => new Intl.DateTimeFormat(runtimeLocaleTag(), { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
+const initials = (value: string) => value.split(' ').slice(0, 2).map((part) => part[0]).join('').toLocaleUpperCase(runtimeLocaleTag());
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
+  doorButton: { position: 'absolute', right: 10, bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, height: 34, borderRadius: 17, backgroundColor: 'rgba(20,22,26,0.82)' },
+  doorButtonText: { color: colors.surface, fontSize: 10, fontWeight: '800' },
   content: { paddingBottom: spacing.xxxl },
   identityHeader: { flexDirection: 'row', alignItems: 'center', padding: spacing.lg, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   verifiedIcon: { width: 36, height: 36, borderWidth: 1, borderColor: '#D5E2E9', backgroundColor: '#F5F9FB', alignItems: 'center', justifyContent: 'center' },
   identityCopy: { flex: 1, marginLeft: spacing.md },
-  shareStudioLink: { minHeight: 58, flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.lg, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: '#F4F8FA' },
-  shareStudioCopy: { flex: 1, marginLeft: spacing.md },
-  shareStudioTitle: { color: colors.brandBlue, fontSize: 10, fontWeight: '800' },
-  shareStudioText: { color: colors.muted, fontSize: 8, marginTop: 3 },
   vehicleName: { color: colors.ink, fontSize: 16, fontWeight: '700' },
   vehicleId: { color: colors.brandBlue, fontSize: 10, fontWeight: '700', letterSpacing: 0.6, marginTop: 4 },
   rarityBadge: { borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F2F7F9', paddingHorizontal: 7, paddingVertical: 5 },

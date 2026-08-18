@@ -23,6 +23,8 @@ export function activeConsignmentLimit(level: number): number {
   return { 1: 15, 2: 30, 3: 60 }[galleryTier(level)];
 }
 
+// Galerinin vitrininde sergileyebileceği araç sayısı (tier'a bağlı). Galerisi
+// olmayan oyuncuların tabanı 1'dir; bu fonksiyon yalnızca galeri sahipleri için çağrılır.
 export function showcaseSlots(level: number): number {
   return { 1: 3, 2: 6, 3: 10 }[galleryTier(level)];
 }

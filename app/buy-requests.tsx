@@ -1,22 +1,27 @@
+import { runtimeLocaleTag } from '@/lib/runtimeLocale';
+
 import { useRouter } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
+import { ScreenState } from '@/components/ui/ScreenState';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
-import { useBuyRequests } from '@/hooks/api';
+import { useBuyRequestsState } from '@/hooks/api';
 
 export default function BuyRequestsScreen() {
   const router = useRouter();
-  const requests = useBuyRequests();
+  const requestState = useBuyRequestsState();
+  const requests = requestState.items;
 
   return (
     <View style={styles.screen}>
       <MarketHeader title="Galeri Alım Talepleri" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.intro}>Galeriler belirli araçları almak istiyor. Uygun aracın varsa teklif verip galeriye satabilirsin.</Text>
-        {requests.length === 0 ? (
+        {requestState.isLoading ? <ScreenState kind="loading" title="Alım talepleri yükleniyor" description="Galerilerin güncel talepleri hazırlanıyor." /> : requests.length === 0 ? (
           <View style={styles.empty}><Text style={styles.emptyText}>Şu anda aktif alım talebi yok.</Text></View>
         ) : requests.map((r: any) => (
           <View key={r.id} style={styles.card}>
@@ -27,7 +32,7 @@ export default function BuyRequestsScreen() {
             <Text style={styles.criteria}>
               {[r.brand, r.model].filter(Boolean).join(' ') || 'Marka/model farketmez'}
               {r.minYear || r.maxYear ? ` · ${r.minYear ?? '…'}-${r.maxYear ?? '…'}` : ''}
-              {r.maxMileage ? ` · ≤${new Intl.NumberFormat('tr-TR').format(r.maxMileage)} km` : ''}
+              {r.maxMileage ? ` · ≤${new Intl.NumberFormat(runtimeLocaleTag()).format(r.maxMileage)} km` : ''}
             </Text>
             {r.note ? <Text style={styles.note}>{r.note}</Text> : null}
             <Pressable

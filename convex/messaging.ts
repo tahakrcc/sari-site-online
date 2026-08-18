@@ -5,6 +5,7 @@ import { currentPlayer, requirePlayer } from './lib/players';
 import { messagePresets } from './lib/presets';
 import { checkRateLimit } from './lib/rateLimit';
 import { hasInspectionAccess } from './lib/inspectionAccess';
+import { blockedPlayerIds } from './lib/blocks';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const THREAD_LIST_LIMIT = 100;
@@ -15,9 +16,7 @@ function toClient(thread: Doc<'messageThreads'>, viewerId?: string, summary = fa
   return {
     id: thread._id,
     listingId: thread.listingGameId,
-    listingKind: thread.listingKind ?? 'vehicle',
     listingTitle: thread.listingTitle,
-    classifiedSection: thread.classifiedSection,
     vehicleId: thread.vehicleGameId,
     buyerId: thread.buyerId,
     buyerName: thread.buyerName,
@@ -56,8 +55,13 @@ export const myThreads = query({
       .withIndex('by_seller_updatedAt', (q) => q.eq('sellerId', player._id))
       .order('desc')
       .take(THREAD_LIST_LIMIT);
+    const blockedIds = await blockedPlayerIds(ctx, player._id);
     return [...asBuyer, ...asSeller]
       .filter((t) => !(t.hiddenForIds ?? []).includes(player._id))
+      .filter((t) => {
+        const otherId = t.buyerId === player._id ? t.sellerId : t.buyerId;
+        return otherId === 'system-market' || !blockedIds.has(otherId);
+      })
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, THREAD_LIST_LIMIT)
       .map((thread) => toClient(thread, player._id, true));
@@ -90,6 +94,10 @@ export const getThread = query({
       )
       .unique();
     if (thread && thread.buyerId !== player._id && thread.sellerId !== player._id) return null;
+    if (thread) {
+      const otherId = thread.buyerId === player._id ? thread.sellerId : thread.buyerId;
+      if (otherId !== 'system-market' && (await blockedPlayerIds(ctx, player._id)).has(otherId)) return null;
+    }
     return thread ? toClient(thread, player._id) : null;
   },
 });
@@ -109,25 +117,26 @@ export const ensureThread = mutation({
       .query('listings')
       .withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId))
       .unique();
-    const classifiedListing = vehicleListing ? null : await ctx.db
-      .query('classifiedListings')
-      .withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId))
-      .unique();
-    const listing = vehicleListing ?? classifiedListing;
-    if (!listing || listing.status !== 'active') throw new Error('Mesajlaşma için aktif ilan bulunamadı.');
-    if (listing.sellerId === player._id) throw new Error('Mesajlaşılacak alıcı bulunamadı.');
+    if (!vehicleListing || vehicleListing.status !== 'active') throw new Error('Mesajlaşma için aktif ilan bulunamadı.');
+    if (vehicleListing.sellerId === player._id) throw new Error('Mesajlaşılacak alıcı bulunamadı.');
+    if (vehicleListing.sellerType === 'player') {
+      const sellerId = vehicleListing.sellerId as Id<'players'>;
+      const [blockedByBuyer, blockedBySeller] = await Promise.all([
+        ctx.db.query('playerBlocks').withIndex('by_pair', (q) => q.eq('blockerId', player._id).eq('blockedId', sellerId)).unique(),
+        ctx.db.query('playerBlocks').withIndex('by_pair', (q) => q.eq('blockerId', sellerId).eq('blockedId', player._id)).unique(),
+      ]);
+      if (blockedByBuyer || blockedBySeller) throw new Error('Engellenen oyuncularla mesajlaşılamaz.');
+    }
 
     const now = Date.now();
     return ctx.db.insert('messageThreads', {
       listingGameId: args.listingGameId,
-      listingKind: vehicleListing ? 'vehicle' : 'classified',
-      listingTitle: vehicleListing ? `${vehicleListing.brand} ${vehicleListing.model} ${vehicleListing.trim}` : classifiedListing!.title,
-      classifiedSection: classifiedListing?.section,
-      vehicleGameId: vehicleListing?.vehicleGameId,
+      listingTitle: `${vehicleListing.brand} ${vehicleListing.model} ${vehicleListing.trim}`,
+      vehicleGameId: vehicleListing.vehicleGameId,
       buyerId: player._id,
       buyerName: player.displayName,
-      sellerId: listing.sellerId,
-      sellerName: listing.sellerName,
+      sellerId: vehicleListing.sellerId,
+      sellerName: vehicleListing.sellerName,
       messages: [],
       createdAt: now,
       updatedAt: now,
@@ -143,11 +152,19 @@ export const sendPreset = mutation({
     const thread = await ctx.db.get(args.threadId);
     if (!thread) throw new Error('Konuşma bulunamadı.');
     if (player._id !== thread.buyerId && player._id !== thread.sellerId) throw new Error('Bu konuşmaya mesaj gönderemezsiniz.');
+    if (thread.sellerId !== 'system-market') {
+      const otherId = (player._id === thread.buyerId ? thread.sellerId : thread.buyerId) as Id<'players'>;
+      const [blockedByMe, blockedByOther] = await Promise.all([
+        ctx.db.query('playerBlocks').withIndex('by_pair', (q) => q.eq('blockerId', player._id).eq('blockedId', otherId)).unique(),
+        ctx.db.query('playerBlocks').withIndex('by_pair', (q) => q.eq('blockerId', otherId).eq('blockedId', player._id)).unique(),
+      ]);
+      if (blockedByMe || blockedByOther) throw new Error('Engellenen oyuncularla mesajlaşılamaz.');
+    }
     const audience = player._id === thread.sellerId ? 'seller' : 'buyer';
     const preset = messagePresets.find((p) => p.id === args.presetId);
     if (!preset || preset.audience !== audience) throw new Error('Bu hazır mesaj rolünüz için kullanılamaz.');
     if (preset.requiresInspection) {
-      if (audience !== 'buyer' || thread.listingKind === 'classified') throw new Error('Bu mesaj için ekspertiz raporu gereklidir.');
+      if (audience !== 'buyer') throw new Error('Bu mesaj için ekspertiz raporu gereklidir.');
       if (!(await hasInspectionAccess(ctx, thread.listingGameId, player._id))) {
         throw new Error('Bu mesaj için önce ekspertiz raporunu açmalısınız.');
       }

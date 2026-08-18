@@ -9,6 +9,8 @@ export type PlayerGallery = {
   plateText?: string;
   logoText?: string;
   announcement?: string;
+  ownedCustomizationIds?: string[];
+  equippedCustomizationIds?: string[];
   trustScore?: number;
   verified?: boolean;
   benefits?: {

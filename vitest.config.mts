@@ -1,6 +1,11 @@
 import { defineConfig } from 'vitest/config';
+import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
+  // tsconfig'deki "@/*" → proje kökü alias'ını testlerde de çöz (bkz. tsconfig paths).
+  resolve: {
+    alias: { '@': fileURLToPath(new URL('.', import.meta.url)) },
+  },
   test: {
     environment: 'edge-runtime',
     include: ['convex/**/*.test.ts'],

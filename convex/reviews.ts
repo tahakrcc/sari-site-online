@@ -3,6 +3,7 @@ import { mutation, query } from './_generated/server';
 import { Id } from './_generated/dataModel';
 import { currentPlayer, requirePlayer } from './lib/players';
 import { checkAchievements } from './lib/achievements';
+import { blockedPlayerIds } from './lib/blocks';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const ALLOWED_TAGS = ['reliable', 'accurate_listing', 'fast_transfer', 'good_communication'];
@@ -11,6 +12,8 @@ const ALLOWED_TAGS = ['reliable', 'accurate_listing', 'fast_transfer', 'good_com
 export const forPlayer = query({
   args: { playerId: v.id('players') },
   handler: async (ctx, args) => {
+    const viewer = await currentPlayer(ctx);
+    if (viewer && viewer._id !== args.playerId && (await blockedPlayerIds(ctx, viewer._id)).has(args.playerId)) return [];
     const reviews = await ctx.db
       .query('reviews')
       .withIndex('by_reviewee', (q) => q.eq('revieweeId', args.playerId))
