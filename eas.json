@@ -8,7 +8,7 @@
       "distribution": "internal"
     },
     "production": {
-      "autoIncrement": true,
+      "autoIncrement": false,
       "environment": "production",
       "env": {
         "EXPO_PUBLIC_CONVEX_URL": "https://shocking-rabbit-956.convex.cloud",

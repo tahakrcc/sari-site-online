@@ -49,3 +49,7 @@ assets/models/
 backup-artifacts/
 *.convex-backup.zip
 *.convex-backup.manifest.json
+
+# Build/araç çıktıları — repoya gerekmez
+dist-web/
+graphify-out/
