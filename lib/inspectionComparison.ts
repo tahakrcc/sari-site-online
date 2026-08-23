@@ -3,7 +3,7 @@ import {
   BodyPartStatus,
   SellerVehicleDeclaration,
 } from '../types/market';
-import { vehiclePartIds, vehiclePartLabel } from '@/shared/vehicleParts';
+import { vehiclePartIds, vehiclePartLabel } from '../shared/vehicleParts';
 
 // Ekspertiz sonucu Convex'ten gevşek tiplerle (string[] / string) gelir; bu yüzden
 // karşılaştırma dar VehiclePrivateCondition yerine yapısal, gevşek bir girdi kabul eder.
