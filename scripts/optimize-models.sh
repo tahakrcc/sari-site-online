@@ -4,7 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-SRC="assets/models"
+# Ham Meshy glb'leri build boyutunu şişirmesin diye proje dışına taşındı.
+# Yeniden optimize gerekirse bu klasörden okunur (bkz. ../sari-araba-ham-modeller).
+SRC="../sari-araba-ham-modeller"
 OUT="models-dist"
 MAP="scripts/model-map.txt"
 mkdir -p "$OUT"
