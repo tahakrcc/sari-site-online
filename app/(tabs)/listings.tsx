@@ -13,10 +13,12 @@ import { MarketHeader } from '@/components/ui/MarketHeader';
 import { ScreenState } from '@/components/ui/ScreenState';
 import { colors, spacing } from '@/constants/theme';
 import { categoryMeta } from '@/data/categories';
-import { usePaginatedListings, useActiveListingsCount } from '@/hooks/useMarketData';
+import { usePaginatedListings, useActiveListingsCount, useMarketAggregations, useGlobalSearchListings } from '@/hooks/useMarketData';
 import { Listing } from '@/types/market';
 import { VehicleCategory } from '@/types/vehicle';
 import { GuideTarget } from '@/components/tutorial/GuideTargets';
+import { isListingPromoted } from '@/lib/promotion';
+import { useMinuteNow } from '@/hooks/useClockRefresh';
 
 type SortMode = 'recommended' | 'newest' | 'priceLow';
 // Filtre yalnızca Marka + Model + Fiyat. (category yalnızca navigasyondan gelir,
@@ -36,13 +38,24 @@ export default function ListingsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ category?: string; q?: string; brand?: string }>();
-  const listingFeed = usePaginatedListings(20);
-  const listings = listingFeed.items;
   const totalActive = useActiveListingsCount();
   const initialFilters = { ...emptyFilters(), category: (params.category as VehicleCategory) || 'all', brands: params.brand ? [params.brand] : [] };
   const [query, setQuery] = useState(params.q ?? '');
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [draft, setDraft] = useState<Filters>(initialFilters);
+
+  const listingFeed = usePaginatedListings({
+    category: filters.category === 'all' ? undefined : filters.category,
+    brands: filters.brands.length > 0 ? filters.brands : undefined,
+    models: filters.models.length > 0 ? filters.models : undefined,
+    minPrice: filters.minPrice ? parseInt(filters.minPrice, 10) : undefined,
+    maxPrice: filters.maxPrice ? parseInt(filters.maxPrice, 10) : undefined,
+  }, 20);
+  const searchFeed = useGlobalSearchListings(query);
+  const isSearchActive = query.trim().length > 0;
+  const listings = isSearchActive ? searchFeed.items : listingFeed.items;
+  const marketAggregations = useMarketAggregations();
+
   const [filterOpen, setFilterOpen] = useState(false);
   const sort: SortMode = 'recommended';
   const [openSections, setOpenSections] = useState<AccordionKey[]>(['brand']);
@@ -52,7 +65,10 @@ export default function ListingsScreen() {
     setFilters(next); setDraft(next); setQuery(params.q ?? '');
   }, [params.brand, params.category, params.q]);
 
-  const results = useMemo(() => sortListings(filterListings(listings, filters, query), sort), [filters, listings, query, sort]);
+  // Öne çıkarma süresi dolduğunda sıralama yerelde tazelenir; sunucuya zaman
+  // argümanı gönderilmez.
+  const promotionNow = useMinuteNow();
+  const results = useMemo(() => sortListings(filterListings(listings, filters, query), sort, promotionNow), [filters, listings, promotionNow, query, sort]);
   const draftResults = useMemo(() => filterListings(listings, draft, query), [draft, listings, query]);
   const priceScope = useMemo(() => filterListings(listings, { ...draft, minPrice: '', maxPrice: '' }, query), [draft, listings, query]);
   const priceBounds = useMemo(() => priceScope.length ? { min: Math.min(...priceScope.map((item) => item.price)), max: Math.max(...priceScope.map((item) => item.price)) } : undefined, [priceScope]);
@@ -63,7 +79,8 @@ export default function ListingsScreen() {
   const applyFilters = () => { setFilters(draft); setFilterOpen(false); };
   const clearFilters = () => { const cleared = { ...emptyFilters(), category: draft.category }; setDraft(cleared); };
 
-  if (listingFeed.isLoadingFirst) return <View style={styles.screen}><MarketHeader title="İlanlar" compact /><ScreenState kind="loading" title="İlanlar yükleniyor" description="Piyasa verileri hazırlanıyor." /></View>;
+  const isLoadingFirst = isSearchActive ? searchFeed.isLoading : listingFeed.isLoadingFirst;
+  if (isLoadingFirst) return <View style={styles.screen}><MarketHeader title="İlanlar" compact /><ScreenState kind="loading" title="İlanlar yükleniyor" description="Piyasa verileri hazırlanıyor." /></View>;
 
   return <View style={styles.screen}>
     <MarketHeader title="İlanlar" compact />
@@ -71,15 +88,15 @@ export default function ListingsScreen() {
 
     {activeCount ? <ScrollView horizontal style={styles.activeScroller} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.activeFilters}><Text style={styles.activeLabel}>AKTİF FİLTRELER</Text>{filterSummaries(filters).map((item) => <View key={item} style={styles.activeChip}><Text style={styles.activeChipText}>{item}</Text></View>)}<Pressable accessibilityLabel="Tüm filtreleri kaldır" onPress={() => { const cleared = { ...emptyFilters(), category: filters.category }; setFilters(cleared); setDraft(cleared); }}><Text style={styles.clearInline}>Temizle</Text></Pressable></ScrollView> : null}
 
-    <View style={styles.resultRow}><View><Text style={styles.resultTitle}>{activeCategory.label}</Text><Text style={styles.result}>{(activeCount > 0 ? results.length : (totalActive ?? results.length))} ilan bulundu</Text></View><Text style={styles.updated}>Son güncelleme: şimdi</Text></View>
+    <View style={styles.resultRow}><View><Text style={styles.resultTitle}>{activeCategory.label}</Text><Text style={styles.result}>{activeCount > 0 ? results.length : totalActive !== undefined && totalActive >= 5001 ? '5000+' : (totalActive ?? results.length)} ilan bulundu</Text></View><Text style={styles.updated}>Son güncelleme: şimdi</Text></View>
     <View style={styles.columnHeader}><Text style={styles.columnListing}>İLAN BİLGİLERİ</Text><Text style={styles.columnPrice}>FİYAT / TARİH</Text></View>
-    <GuideTarget id="listings.results" style={styles.resultsGuide}><FlatList data={results} keyExtractor={(item) => item.id} renderItem={({ item }) => <ListingCard listing={item} horizontal onPress={() => router.push(`/listing/${item.id}`)} />} contentContainerStyle={styles.list} ItemSeparatorComponent={() => <View style={styles.separator} />} initialNumToRender={6} maxToRenderPerBatch={6} windowSize={5} showsVerticalScrollIndicator={false} onEndReachedThreshold={0.6} onEndReached={() => { if (listingFeed.canLoadMore) listingFeed.loadMore(20); }} ListFooterComponent={listingFeed.isLoadingMore ? <View style={styles.footerLoad}><ActivityIndicator color={colors.brandBlue} /></View> : listingFeed.canLoadMore ? <Pressable accessibilityLabel="Sonraki sayfa" onPress={() => listingFeed.loadMore(20)} style={styles.loadMore}><Text style={styles.loadMoreText}>Sonraki sayfa ▾</Text></Pressable> : null} ListEmptyComponent={<View style={styles.empty}><Text style={styles.emptyTitle}>Bu ölçütlerde ilan bulunamadı.</Text><Text style={styles.emptyText}>Filtreleri değiştirerek yeniden arayın.</Text><Pressable accessibilityLabel="Filtreleri yeniden aç" onPress={openFilters} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Filtreleri Değiştir</Text></Pressable></View>} /></GuideTarget>
+    <GuideTarget id="listings.results" style={styles.resultsGuide}><FlatList data={results} keyExtractor={(item) => item.id} renderItem={({ item }) => <ListingCard listing={item} horizontal onPress={() => router.push(`/listing/${item.id}`)} />} contentContainerStyle={styles.list} ItemSeparatorComponent={() => <View style={styles.separator} />} initialNumToRender={6} maxToRenderPerBatch={6} windowSize={5} showsVerticalScrollIndicator={false} onEndReachedThreshold={0.6} onEndReached={() => { if (!isSearchActive && listingFeed.canLoadMore) listingFeed.loadMore(20); }} ListFooterComponent={!isSearchActive && listingFeed.isLoadingMore ? <View style={styles.footerLoad}><ActivityIndicator color={colors.brandBlue} /></View> : (!isSearchActive && listingFeed.canLoadMore) ? <Pressable accessibilityLabel="Sonraki sayfa" onPress={() => listingFeed.loadMore(20)} style={styles.loadMore}><Text style={styles.loadMoreText}>Sonraki sayfa ▾</Text></Pressable> : null} ListEmptyComponent={<View style={styles.empty}><Text style={styles.emptyTitle}>Bu ölçütlerde ilan bulunamadı.</Text><Text style={styles.emptyText}>Filtreleri değiştirerek yeniden arayın.</Text><Pressable accessibilityLabel="Filtreleri yeniden aç" onPress={openFilters} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Filtreleri Değiştir</Text></Pressable></View>} /></GuideTarget>
 
     <Modal visible={filterOpen} transparent animationType="fade" onRequestClose={() => setFilterOpen(false)}>
       <View style={styles.modalRow}><View style={[styles.drawer, { paddingTop: insets.top }]}><View style={styles.drawerHeader}><Pressable accessibilityLabel="Filtre panelini kapat" onPress={() => setFilterOpen(false)} style={styles.closeButton}><AppIcon name="back" size={19} color={colors.surface} /></Pressable><View><Text style={styles.drawerTitle}>Detaylı Arama</Text><Text style={styles.drawerSubtitle}>Marka, model ve fiyata göre filtrele</Text></View></View>
         <ScrollView contentContainerStyle={styles.drawerContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <AccordionSection id="brand" title="Marka" summary={draft.brands.length ? `${draft.brands.length} marka seçildi` : 'Tüm Markalar'} open={openSections.includes('brand')} onToggle={() => setOpenSections(toggleSection(openSections, 'brand'))}><MultiOptionList options={brandsFor(listings, draft.category).map((brand) => ({ value: brand, label: brand, count: listings.filter((item) => categoryMatches(item, draft.category) && item.brand === brand).length }))} values={draft.brands} onToggle={(brand) => setDraft({ ...draft, brands: toggleValue(draft.brands, brand), models: draft.models.filter((model) => modelsForBrands(listings, toggleValue(draft.brands, brand), draft.category).includes(model)) })} /></AccordionSection>
-          <AccordionSection id="model" title="Model" summary={draft.models.length ? `${draft.models.length} model seçildi` : 'Tüm Modeller'} open={openSections.includes('model')} onToggle={() => setOpenSections(toggleSection(openSections, 'model'))}><MultiOptionList options={modelsForBrands(listings, draft.brands, draft.category).map((model) => ({ value: model, label: model, count: listings.filter((item) => categoryMatches(item, draft.category) && (!draft.brands.length || draft.brands.includes(item.brand)) && item.model === model).length }))} values={draft.models} onToggle={(model) => setDraft({ ...draft, models: toggleValue(draft.models, model) })} emptyText="Model görmek için en az bir marka seçin." /></AccordionSection>
+          <AccordionSection id="brand" title="Marka" summary={draft.brands.length ? `${draft.brands.length} marka seçildi` : 'Tüm Markalar'} open={openSections.includes('brand')} onToggle={() => setOpenSections(toggleSection(openSections, 'brand'))}><MultiOptionList options={brandsFor(marketAggregations).map((brand) => ({ value: brand, label: brand, count: marketAggregations.filter((a) => a.brand === brand).reduce((sum, a) => sum + a.count, 0) }))} values={draft.brands} onToggle={(brand) => setDraft({ ...draft, brands: toggleValue(draft.brands, brand), models: draft.models.filter((model) => modelsForBrands(marketAggregations, toggleValue(draft.brands, brand)).includes(model)) })} /></AccordionSection>
+          <AccordionSection id="model" title="Model" summary={draft.models.length ? `${draft.models.length} model seçildi` : 'Tüm Modeller'} open={openSections.includes('model')} onToggle={() => setOpenSections(toggleSection(openSections, 'model'))}><MultiOptionList options={modelsForBrands(marketAggregations, draft.brands).map((model) => ({ value: model, label: model, count: marketAggregations.filter((a) => (!draft.brands.length || draft.brands.includes(a.brand)) && a.model === model).reduce((sum, a) => sum + a.count, 0) }))} values={draft.models} onToggle={(model) => setDraft({ ...draft, models: toggleValue(draft.models, model) })} emptyText="Model görmek için en az bir marka seçin." /></AccordionSection>
           <AccordionSection id="price" title="Fiyat" summary={rangeSummary(draft.minPrice, draft.maxPrice, '₺')} open={openSections.includes('price')} onToggle={() => setOpenSections(toggleSection(openSections, 'price'))}><Text style={styles.marketRange}>{priceBounds ? `Seçiminizde: ${formatNumeric(priceBounds.min)} ₺ – ${formatNumeric(priceBounds.max)} ₺` : 'Bu seçimde ilan bulunmuyor.'}</Text><View style={styles.rangeRow}><DrawerInput label="En düşük fiyat" placeholder={priceBounds ? formatNumeric(priceBounds.min) : 'En düşük ₺'} value={draft.minPrice} onChangeText={(minPrice) => setDraft({ ...draft, minPrice })} numeric /><DrawerInput label="En yüksek fiyat" placeholder={priceBounds ? formatNumeric(priceBounds.max) : 'En yüksek ₺'} value={draft.maxPrice} onChangeText={(maxPrice) => setDraft({ ...draft, maxPrice })} numeric /></View></AccordionSection>
         </ScrollView>
         <View style={[styles.drawerFooter, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}><Pressable accessibilityLabel="Filtreleri temizle" onPress={clearFilters} style={styles.resetButton}><Text style={styles.resetText}>Temizle</Text></Pressable><Pressable accessibilityLabel="Filtreleri uygula ve ilanları göster" onPress={applyFilters} style={styles.showButton}><Text style={styles.showText}>{draftResults.length} İlanı Göster</Text></Pressable></View>
@@ -97,12 +114,12 @@ function filterListings(listings: Listing[], filters: Filters, query: string) {
     .filter((item) => !filters.brands.length || filters.brands.includes(item.brand))
     .filter((item) => !filters.models.length || filters.models.includes(item.model))
     .filter((item) => item.price >= minPrice && item.price <= maxPrice)
-    .filter((item) => !q || `${item.brand} ${item.model} ${item.trim} ${item.location} ${item.vehicleId}`.toLocaleLowerCase(runtimeLocaleTag()).includes(q));
+    .filter((item) => !q || `${item.title ?? ''} ${item.brand} ${item.model} ${item.trim} ${item.location} ${item.vehicleId}`.toLocaleLowerCase(runtimeLocaleTag()).includes(q));
 }
-function sortListings(items: Listing[], sort: SortMode) { return [...items].sort((a, b) => sort === 'priceLow' ? a.price - b.price : sort === 'newest' ? Date.parse(b.publishedAt ?? '') - Date.parse(a.publishedAt ?? '') : Number(Boolean(b.featured)) - Number(Boolean(a.featured))); }
+function sortListings(items: Listing[], sort: SortMode, now: number) { return [...items].sort((a, b) => sort === 'priceLow' ? a.price - b.price : sort === 'newest' ? Date.parse(b.publishedAt ?? '') - Date.parse(a.publishedAt ?? '') : Number(isListingPromoted(b, now)) - Number(isListingPromoted(a, now))); }
 function categoryMatches(item: Listing, category: Filters['category']) { return category === 'all' || (item.category ?? 'automobile') === category; }
-function brandsFor(listings: Listing[], category: Filters['category']) { return [...new Set(listings.filter((item) => categoryMatches(item, category)).map((item) => item.brand))].sort((a, b) => a.localeCompare(b, 'tr')); }
-function modelsForBrands(listings: Listing[], brands: string[], category: Filters['category']) { if (!brands.length) return []; return [...new Set(listings.filter((item) => categoryMatches(item, category) && brands.includes(item.brand)).map((item) => item.model))].sort((a, b) => a.localeCompare(b, 'tr')); }
+function brandsFor(aggs: any[]) { return [...new Set(aggs.map((a) => a.brand))].sort((a, b) => a.localeCompare(b, 'tr')); }
+function modelsForBrands(aggs: any[], brands: string[]) { if (!brands.length) return []; return [...new Set(aggs.filter((a) => brands.includes(a.brand)).map((a) => a.model))].sort((a, b) => a.localeCompare(b, 'tr')); }
 function countFilters(filters: Filters) { return filters.brands.length + filters.models.length + (filters.minPrice ? 1 : 0) + (filters.maxPrice ? 1 : 0); }
 function filterSummaries(filters: Filters) { const values: string[] = [...filters.brands, ...filters.models]; if (filters.minPrice) values.push(`Min ${filters.minPrice} ₺`); if (filters.maxPrice) values.push(`Max ${filters.maxPrice} ₺`); return values; }
 function formatNumeric(value: number) { return new Intl.NumberFormat(runtimeLocaleTag()).format(value); }

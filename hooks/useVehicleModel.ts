@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { ensureLocalModel } from '@/lib/vehicleModelCache';
+import { localAsset } from '@/lib/localAsset';
 
 // slug → Convex storage URL. useQuery aynı argümanla tekilleştirir; birçok canvas
 // çağırsa da tek abonelik olur.
@@ -9,7 +10,7 @@ export function useModelUrl(slug: string | undefined): string | undefined {
   const models = useQuery(api.vehicleModels.getAll);
   return useMemo(() => {
     if (!slug || !models) return undefined;
-    return models.find((m) => m.slug === slug)?.url ?? undefined;
+    return localAsset(models.find((m) => m.slug === slug)?.url ?? undefined);
   }, [models, slug]);
 }
 
@@ -37,7 +38,7 @@ export function useVehicleModelSource(slug: string | undefined): string | undefi
 export function useVehicleModelSources(slugs: (string | undefined)[]): (string | undefined)[] {
   const models = useQuery(api.vehicleModels.getAll);
   const urlMap = useMemo(
-    () => new Map((models ?? []).map((m) => [m.slug, m.url] as const)),
+    () => new Map((models ?? []).map((m) => [m.slug, localAsset(m.url)] as const)),
     [models],
   );
   const [sources, setSources] = useState<Record<string, string>>({});

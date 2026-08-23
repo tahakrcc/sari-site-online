@@ -11,7 +11,7 @@ export function PhotoWatermark() {
       style={styles.wrap}
     >
       <View style={styles.diagonal}>
-        <Text adjustsFontSizeToFit minimumFontScale={0.8} numberOfLines={1} style={styles.text}>SARI SİTE ONLINE</Text>
+        <Text adjustsFontSizeToFit minimumFontScale={0.8} numberOfLines={1} style={styles.text}>SARI ARABA</Text>
       </View>
     </View>
   );
@@ -35,7 +35,7 @@ const styles = StyleSheet.create({
     transform: [{ rotate: '34deg' }],
   },
   text: {
-    color: 'rgba(255,209,0,0.54)',
+    color: 'rgba(160,160,160,0.35)',
     width: '100%',
     fontSize: 26,
     fontWeight: '900',

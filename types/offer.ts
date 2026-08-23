@@ -23,6 +23,9 @@ export type VehicleOffer = {
   createdAt: string;
   updatedAt: string;
   events: OfferEvent[];
+  otherAvatar?: string;
+  otherFrame?: string;
+  otherBadge?: string;
 };
 
 export type OfferResponseAction = 'accept' | 'reject' | 'counter' | 'accept_counter';

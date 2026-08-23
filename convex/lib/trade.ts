@@ -1,6 +1,6 @@
+import { setListingStatus } from './aggregations';
 import { MutationCtx } from '../_generated/server';
 import { Doc, Id } from '../_generated/dataModel';
-import { applyXp } from './xp';
 import { xpRewards, levelUpBonus } from './leveling';
 import { checkAchievements } from './achievements';
 import { commissionAmount, inventorySlots } from './gallery';
@@ -9,6 +9,10 @@ import { assertAmount } from './validate';
 import { assertListingMatchesVehicle, expectedVehicleOwnerId, rejectActiveOffers } from './listingLifecycle';
 import { mergeAvatarUnlocks } from '../../lib/avatarProgression';
 import { assertPlayersCanInteract } from './blocks';
+import { notify } from './notify';
+import { updateSystemStats } from './systemStats';
+import { recordWeeklyActivity } from './weeklyLeaderboard';
+import { applyXpAndPatch } from './playerXp';
 
 const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
 
@@ -16,13 +20,12 @@ const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
 // çağıran patch'te yapılır; bu yalnızca bildirimi atar.
 export async function notifyLevelUp(ctx: MutationCtx, playerId: Id<'players'>, level: number, bonus: number, now = Date.now()) {
   if (bonus <= 0) return;
-  await ctx.db.insert('notifications', {
+  await notify(ctx, {
     playerId,
     type: 'level_up',
     title: `Seviye atladın! Seviye ${level}`,
     message: `Tebrikler, seviye ${level}'e ulaştın. +${fmt(bonus)} ₺ seviye ödülü hesabına eklendi.`,
-    read: false,
-    createdAt: now,
+    now,
   });
 }
 
@@ -30,8 +33,8 @@ export async function notifyLevelUp(ctx: MutationCtx, playerId: Id<'players'>, l
 // Galerisi olmayan oyuncularda sınır yoktur.
 export async function assertGalleryInventorySpace(ctx: MutationCtx, buyer: Doc<'players'>) {
   if (!buyer.gallery) return;
-  const owned = await ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', buyer._id)).collect();
   const limit = inventorySlots(buyer.level) + (buyer.gallery.extraInventorySlots ?? 0);
+  const owned = await ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', buyer._id)).take(limit);
   if (owned.length >= limit) {
     throw new Error(`Galeri envanterin dolu (${owned.length}/${limit}). Daha fazla araç almak için Galeri Kontrol Merkezi'nden envanter kapasiteni artır.`);
   }
@@ -51,9 +54,9 @@ async function transferVehicle(ctx: MutationCtx, vehicle: Doc<'vehicles'>, buyer
       ...history,
       {
         id: `own-${crypto.randomUUID()}`,
-        ownerType: 'player' as const,
+        ownerType: buyer.role !== 'player' ? 'system' : 'player',
         ownerId: buyer._id,
-        ownerName: buyer.displayName,
+        ownerName: buyer.role !== 'player' ? 'Sistem Pazarı' : buyer.displayName,
         acquiredAt: now,
         acquiredPrice: price,
       },
@@ -78,16 +81,21 @@ async function paySeller(ctx: MutationCtx, seller: Doc<'players'>, amount: numbe
   const awards = [{ reason: 'sale', label: 'Başarılı araç satışı', amount: xpRewards.sale }];
   if (seller.saleCount === 0) awards.push({ reason: 'first_sale', label: 'İlk satış bonusu', amount: xpRewards.first_sale });
   if (nextSaleCount % 10 === 0) awards.push({ reason: 'sales_milestone', label: `${nextSaleCount} satış kilometre taşı`, amount: xpRewards.sales_milestone });
-  const sellerXp = applyXp(seller, awards);
-  const bonus = levelUpBonus(seller.level, sellerXp.level);
-  await ctx.db.patch(seller._id, {
-    balance: seller.balance + net + bonus,
+  const sellerXp = await applyXpAndPatch(ctx, seller, awards, (xp) => ({
+    balance: seller.balance + net + levelUpBonus(seller.level, xp.level),
     saleCount: nextSaleCount,
     successfulSaleCount: seller.successfulSaleCount + 1,
     totalTradeVolume: seller.totalTradeVolume + price,
     totalProfit: seller.totalProfit + profit,
     showcaseVehicleIds: seller.showcaseVehicleIds.filter((id) => id !== vehicleGameId),
-    ...sellerXp,
+  }));
+  const bonus = levelUpBonus(seller.level, sellerXp.level);
+  await recordWeeklyActivity(ctx, seller, {
+    sales: 1,
+    profit,
+    volume: price,
+    xp: sellerXp.xp - seller.xp,
+    trades: 1,
   });
   if (fee > 0) {
     await ctx.db.insert('notifications', {
@@ -116,7 +124,7 @@ export async function settleSale(
     listing: Doc<'listings'>;
     vehicle: Doc<'vehicles'>;
     price: number;
-    source: 'listing' | 'offer' | 'auction';
+    source: 'listing' | 'offer';
   },
 ) {
   const { buyer, listing, vehicle, price } = params;
@@ -145,15 +153,19 @@ export async function settleSale(
   }
 
   // --- Alıcı: bakiye düş, istatistik + XP ---
-  const buyerXp = applyXp(buyer, [{ reason: 'purchase', label: 'Başarılı araç satın alma', amount: xpRewards.purchase }]);
+  const buyerXp = await applyXpAndPatch(
+    ctx,
+    buyer,
+    [{ reason: 'purchase', label: 'Başarılı araç satın alma', amount: xpRewards.purchase }],
+    (xp) => ({
+      balance: buyer.balance - price + levelUpBonus(buyer.level, xp.level),
+      purchaseCount: buyer.purchaseCount + 1,
+      totalTradeVolume: buyer.totalTradeVolume + price,
+      unlockedAvatarStyles: mergeAvatarUnlocks(xp.unlockedAvatarStyles, vehicle.rarity !== 'standard' ? ['collector', `vehicle:${vehicle.gameId}`] : []),
+    }),
+  );
   const buyerBonus = levelUpBonus(buyer.level, buyerXp.level);
-  await ctx.db.patch(buyer._id, {
-    balance: buyer.balance - price + buyerBonus,
-    purchaseCount: buyer.purchaseCount + 1,
-    totalTradeVolume: buyer.totalTradeVolume + price,
-    ...buyerXp,
-    unlockedAvatarStyles: mergeAvatarUnlocks(buyerXp.unlockedAvatarStyles, vehicle.rarity !== 'standard' ? ['collector', `vehicle:${vehicle.gameId}`] : []),
-  });
+  await recordWeeklyActivity(ctx, buyer, { volume: price, xp: buyerXp.xp - buyer.xp, trades: 1 });
   await notifyLevelUp(ctx, buyer._id, buyerXp.level, buyerBonus);
   await checkAchievements(ctx, buyer._id);
 
@@ -169,18 +181,22 @@ export async function settleSale(
     if (listing.sellerId !== gallery._id) throw new Error('Konsinye ilanı galeri hesabıyla eşleşmiyor.');
     await paySeller(ctx, owner, net, vehicle.lastSalePrice, price, vehicle.gameId);
     {
-      const galleryXp = applyXp(gallery, [{ reason: 'sale', label: 'Galeri komisyonu (konsinye satış)', amount: xpRewards.sale }]);
+      const galleryXp = await applyXpAndPatch(
+        ctx,
+        gallery,
+        [{ reason: 'sale', label: 'Galeri komisyonu (konsinye satış)', amount: xpRewards.sale }],
+        (xp) => ({
+          balance: gallery.balance + commission + levelUpBonus(gallery.level, xp.level),
+          totalProfit: gallery.totalProfit + commission,
+        }),
+      );
       const galleryBonus = levelUpBonus(gallery.level, galleryXp.level);
-      await ctx.db.patch(gallery._id, {
-        balance: gallery.balance + commission + galleryBonus,
-        totalProfit: gallery.totalProfit + commission,
-        ...galleryXp,
-      });
+      await recordWeeklyActivity(ctx, gallery, { profit: commission, xp: galleryXp.xp - gallery.xp, trades: 1 });
       await notifyLevelUp(ctx, gallery._id, galleryXp.level, galleryBonus);
       await checkAchievements(ctx, gallery._id);
     }
     await transferVehicle(ctx, vehicle, buyer, price, now);
-    await ctx.db.patch(listing._id, { status: 'closed' });
+    await setListingStatus(ctx, listing._id, 'closed');
     await rejectActiveOffers(ctx, listing.gameId, now);
     await ctx.db.insert('transactions', {
       listingGameId: listing.gameId,
@@ -198,29 +214,33 @@ export async function settleSale(
       completedAt: now,
     });
     if (owner) {
-      await ctx.db.insert('notifications', {
+      await notify(ctx, {
         playerId: owner._id, listingGameId: listing.gameId, vehicleGameId: vehicle.gameId, type: 'sold',
         title: 'Konsinye aracınız satıldı',
         message: `${vehicle.brand} ${vehicle.model} satıldı. Komisyon sonrası ${fmt(net)} ₺ hesabınıza geçti.`,
-        read: false, createdAt: now,
+        now,
       });
     }
     if (gallery) {
-      await ctx.db.insert('notifications', {
+      await notify(ctx, {
         playerId: gallery._id, listingGameId: listing.gameId, vehicleGameId: vehicle.gameId, type: 'commission',
         title: 'Komisyon kazandınız',
         message: `${vehicle.brand} ${vehicle.model} konsinye satışından ${fmt(commission)} ₺ komisyon kazandınız.`,
-        read: false, createdAt: now,
+        now,
       });
     }
     return;
   }
 
   // --- Standart satış: satıcı gerçek oyuncuysa öde ---
-  if (standardSeller) await paySeller(ctx, standardSeller, price, vehicle.lastSalePrice, price, vehicle.gameId);
+  if (standardSeller) {
+    await paySeller(ctx, standardSeller, price, vehicle.lastSalePrice, price, vehicle.gameId);
+  } else if (vehicle.ownerId === 'system-scrap') {
+    await updateSystemStats(ctx, { scrapIncome: price });
+  }
 
   await transferVehicle(ctx, vehicle, buyer, price, now);
-  await ctx.db.patch(listing._id, { status: 'closed' });
+  await setListingStatus(ctx, listing._id, 'closed');
   await rejectActiveOffers(ctx, listing.gameId, now);
 
   await ctx.db.insert('transactions', {
@@ -238,15 +258,14 @@ export async function settleSale(
   });
 
   if (vehicle.ownerType === 'player') {
-    await ctx.db.insert('notifications', {
+    await notify(ctx, {
       playerId: vehicle.ownerId as Id<'players'>,
       listingGameId: listing.gameId,
       vehicleGameId: vehicle.gameId,
       type: 'sold',
       title: 'Aracınız satıldı',
       message: `${vehicle.brand} ${vehicle.model} ${vehicle.trim} ${fmt(price)} ₺ karşılığında satıldı.`,
-      read: false,
-      createdAt: now,
+      now,
     });
   }
 }
@@ -274,15 +293,19 @@ export async function settleDirectSale(
   if (seller) await assertPlayersCanInteract(ctx, buyer._id, seller._id);
   await assertGalleryInventorySpace(ctx, buyer);
 
-  const buyerXp = applyXp(buyer, [{ reason: 'purchase', label: 'Araç alımı', amount: xpRewards.purchase }]);
+  const buyerXp = await applyXpAndPatch(
+    ctx,
+    buyer,
+    [{ reason: 'purchase', label: 'Araç alımı', amount: xpRewards.purchase }],
+    (xp) => ({
+      balance: buyer.balance - price + levelUpBonus(buyer.level, xp.level),
+      purchaseCount: buyer.purchaseCount + 1,
+      totalTradeVolume: buyer.totalTradeVolume + price,
+      unlockedAvatarStyles: mergeAvatarUnlocks(xp.unlockedAvatarStyles, vehicle.rarity !== 'standard' ? ['collector', `vehicle:${vehicle.gameId}`] : []),
+    }),
+  );
   const buyerBonus = levelUpBonus(buyer.level, buyerXp.level);
-  await ctx.db.patch(buyer._id, {
-    balance: buyer.balance - price + buyerBonus,
-    purchaseCount: buyer.purchaseCount + 1,
-    totalTradeVolume: buyer.totalTradeVolume + price,
-    ...buyerXp,
-    unlockedAvatarStyles: mergeAvatarUnlocks(buyerXp.unlockedAvatarStyles, vehicle.rarity !== 'standard' ? ['collector', `vehicle:${vehicle.gameId}`] : []),
-  });
+  await recordWeeklyActivity(ctx, buyer, { volume: price, xp: buyerXp.xp - buyer.xp, trades: 1 });
   await notifyLevelUp(ctx, buyer._id, buyerXp.level, buyerBonus);
   await checkAchievements(ctx, buyer._id);
 
@@ -305,11 +328,11 @@ export async function settleDirectSale(
   });
 
   if (seller) {
-    await ctx.db.insert('notifications', {
+    await notify(ctx, {
       playerId: seller._id, vehicleGameId: vehicle.gameId, type: 'sold',
       title: 'Aracınız satıldı',
       message: `${vehicle.brand} ${vehicle.model} ${fmt(price)} ₺ karşılığında ${buyer.displayName} tarafından alındı.`,
-      read: false, createdAt: now,
+      now,
     });
   }
 }

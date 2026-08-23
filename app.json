@@ -1,22 +1,37 @@
 {
   "expo": {
-    "name": "Sarı Site Online",
-    "slug": "sari-site-online",
-    "version": "1.0.0",
+    "name": "Sarı Araba",
+    "slug": "sari-araba",
+    "description": "Gerçek zamanlı araç alım-satım, koleksiyon ve galeri yönetimi oyunu.",
+    "version": "1.0.1",
+    "platforms": [
+      "ios",
+      "android"
+    ],
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "sarisiteonline",
+    "scheme": "sariaraba",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true,
-      "bundleIdentifier": "com.sarisite.online",
+      "supportsTablet": false,
+      "bundleIdentifier": "com.sariaraba.app",
       "buildNumber": "1",
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "CA92.1"
+            ]
+          }
+        ]
+      },
       "config": {
         "usesNonExemptEncryption": false
       }
     },
     "android": {
-      "package": "com.sarisite.online",
+      "package": "com.sariaraba.app",
       "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#000000",
@@ -37,20 +52,51 @@
         "expo-splash-screen",
         {
           "image": "./assets/images/splash-icon.png",
+          "imageWidth": 300,
           "resizeMode": "contain",
           "backgroundColor": "#000000"
         }
       ],
-      "expo-sharing",
       [
         "expo-secure-store",
         {
           "faceIDPermission": false
         }
+      ],
+      "expo-notifications",
+      "expo-asset",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false
+        }
+      ],
+      "expo-font",
+      "expo-sharing",
+      "expo-status-bar",
+      "expo-web-browser",
+      "expo-iap",
+      [
+        "react-native-google-mobile-ads",
+        {
+          "androidAppId": "ca-app-pub-3443283070030283~2500097836",
+          "iosAppId": "ca-app-pub-3443283070030283~7261469920",
+          "delayAppMeasurementInit": true,
+          "userTrackingUsageDescription": "Size daha uygun reklamlar gösterebilmek için izninizi kullanırız."
+        }
       ]
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "3e266c16-6d13-45f2-85b6-5a8bbc6018d5"
+      }
     }
   }
 }

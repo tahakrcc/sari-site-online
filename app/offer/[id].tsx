@@ -1,4 +1,6 @@
 import { runtimeLocaleTag } from "@/lib/runtimeLocale";
+import { haptics } from '@/lib/haptics';
+import { sfx } from '@/lib/sound';
 
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
@@ -91,7 +93,10 @@ export default function OfferScreen() {
         action,
         counterAmount: action === "counter" ? counter : undefined,
       });
+      if (action === "accept" || action === "accept_counter") { haptics.success(); sfx.success(); }
+      else haptics.tap();
     } catch (reason) {
+      haptics.error();
       setError(
         reason instanceof Error
           ? reason.message

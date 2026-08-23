@@ -18,7 +18,7 @@ const ACTION_LABEL: Record<string, string> = {
 
 export default function MyReportsScreen() {
   const router = useRouter();
-  const { items, isLoading } = useMyModerationReports();
+  const { items, isLoading, canLoadMore, loadMore } = useMyModerationReports();
 
   return (
     <View style={styles.screen}>
@@ -28,6 +28,8 @@ export default function MyReportsScreen() {
       ) : (
         <FlatList
           data={items}
+          onEndReached={() => { if (canLoadMore) loadMore(); }}
+          onEndReachedThreshold={0.5}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.content}
           renderItem={({ item }) => {

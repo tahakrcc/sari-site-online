@@ -6,17 +6,18 @@ import { AppIcon } from "@/components/ui/AppIcon";
 import { colors } from "@/constants/theme";
 import { usePublicProfile, useToggleFollowMutation } from "@/hooks/api";
 import { notifyActionError } from "@/lib/errors";
+import { confirmFollowToggle } from "@/lib/followConfirm";
 
 // İlan sahibinin yanında takip et / takip ediliyor rozeti. Sistem hesabı veya
 // kendi ilanında görünmez.
 export function FollowButton({ playerId }: { playerId?: string }) {
-  const valid = Boolean(playerId && playerId !== "system-market");
+  const valid = Boolean(playerId && !playerId.startsWith("system-"));
   const profile = usePublicProfile(valid ? playerId : undefined);
   const toggleFollow = useToggleFollowMutation();
   const [busy, setBusy] = useState(false);
   if (!valid || !profile || profile.isSelf) return null;
   const following = profile.isFollowing;
-  const toggle = async () => {
+  const run = async () => {
     if (busy) return;
     setBusy(true);
     try {
@@ -27,6 +28,8 @@ export function FollowButton({ playerId }: { playerId?: string }) {
       setBusy(false);
     }
   };
+  // Takip ederken doğrudan; takipten çıkarken onay ister.
+  const toggle = () => confirmFollowToggle(following, profile.displayName, () => void run());
   return (
     <Pressable
       accessibilityRole="button"

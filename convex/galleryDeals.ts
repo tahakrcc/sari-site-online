@@ -1,4 +1,5 @@
 import { v } from 'convex/values';
+import { paginationOptsValidator } from 'convex/server';
 import { mutation, query } from './_generated/server';
 import { Doc, Id } from './_generated/dataModel';
 import { MutationCtx } from './_generated/server';
@@ -13,6 +14,7 @@ import { buyRequestExpiry, vehicleMatchesRequest } from './buyRequests';
 import { assertVehicleAvailable } from './lib/vehicleAvailability';
 import { notifyGalleryFollowers } from './lib/galleryFollowers';
 import { assertPlayersCanInteract, blockedPlayerIds } from './lib/blocks';
+import { galleryListingFields } from './lib/galleryDenorm';
 
 const uuid = () => crypto.randomUUID();
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -43,26 +45,26 @@ function toClient(deal: Doc<'galleryDeals'>) {
 // --- Sorgular ---------------------------------------------------------------
 
 // Galerinin (bana) gelen anlaşma teklifleri.
-export const incoming = query({
-  args: {},
-  handler: async (ctx) => {
+export const incomingPaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
     const me = await currentPlayer(ctx);
-    if (!me) return [];
-    const deals = await ctx.db.query('galleryDeals').withIndex('by_gallery', (q) => q.eq('galleryOwnerId', me._id)).collect();
+    if (!me) return { page: [], isDone: true, continueCursor: '' };
+    const result = await ctx.db.query('galleryDeals').withIndex('by_gallery_updatedAt', (q) => q.eq('galleryOwnerId', me._id)).order('desc').paginate(args.paginationOpts);
     const blockedIds = await blockedPlayerIds(ctx, me._id);
-    return deals.filter((deal) => !blockedIds.has(deal.sellerId)).sort((a, b) => b.updatedAt - a.updatedAt).map(toClient);
+    return { ...result, page: result.page.filter((deal) => !blockedIds.has(deal.sellerId)).map(toClient) };
   },
 });
 
 // Benim (satıcı olarak) galerilere gönderdiğim anlaşmalar.
-export const mine = query({
-  args: {},
-  handler: async (ctx) => {
+export const minePaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
     const me = await currentPlayer(ctx);
-    if (!me) return [];
-    const deals = await ctx.db.query('galleryDeals').withIndex('by_seller', (q) => q.eq('sellerId', me._id)).collect();
+    if (!me) return { page: [], isDone: true, continueCursor: '' };
+    const result = await ctx.db.query('galleryDeals').withIndex('by_seller_updatedAt', (q) => q.eq('sellerId', me._id)).order('desc').paginate(args.paginationOpts);
     const blockedIds = await blockedPlayerIds(ctx, me._id);
-    return deals.filter((deal) => !blockedIds.has(deal.galleryOwnerId)).sort((a, b) => b.updatedAt - a.updatedAt).map(toClient);
+    return { ...result, page: result.page.filter((deal) => !blockedIds.has(deal.galleryOwnerId)).map(toClient) };
   },
 });
 
@@ -78,6 +80,7 @@ export const requestToGallery = mutation({
     commissionRate: v.optional(v.number()),
     buyRequestId: v.optional(v.id('buyRequests')),
   },
+  returns: v.id('galleryDeals'),
   handler: async (ctx, args) => {
     const seller = await requirePlayer(ctx);
     await checkRateLimit(ctx, seller._id, 'galleryDeal', 20, 60_000);
@@ -88,7 +91,7 @@ export const requestToGallery = mutation({
     const gallery = await ctx.db.get(args.galleryOwnerId);
     if (!gallery || !gallery.gallery) throw new Error('Hedef galeri bulunamadı.');
 
-    const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', args.vehicleGameId)).unique();
+    const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', args.vehicleGameId)).first();
     if (!vehicle) throw new Error('Araç bulunamadı.');
     if (vehicle.ownerId !== seller._id) throw new Error('Yalnızca sahibi olduğunuz aracı teklif edebilirsiniz.');
     await assertVehicleAvailable(ctx, args.vehicleGameId);
@@ -140,13 +143,14 @@ export const requestToGallery = mutation({
 // Galeri, alım talebine uyan dış envanter sahibine tek tıkla doğrudan alım teklifi gönderir.
 export const inviteVehicle = mutation({
   args: { vehicleGameId: v.string(), price: v.number(), buyRequestId: v.optional(v.id('buyRequests')) },
+  returns: v.id('galleryDeals'),
   handler: async (ctx, args) => {
     const gallery = await requirePlayer(ctx);
     if (!gallery.gallery) throw new Error('Bu işlem yalnızca galerilere açıktır.');
     await checkRateLimit(ctx, gallery._id, 'galleryInvite', 15, 60_000);
     assertAmount(args.price, 'Alım teklifi');
     if (availableBalance(gallery) < args.price) throw new Error('Galerinin kullanılabilir bakiyesi bu teklif için yetersiz.');
-    const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', args.vehicleGameId)).unique();
+    const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', args.vehicleGameId)).first();
     if (!vehicle || vehicle.ownerType !== 'player') throw new Error('Teklif verilebilir oyuncu aracı bulunamadı.');
     if (vehicle.ownerId === gallery._id) throw new Error('Kendi aracınıza alım teklifi gönderemezsiniz.');
     await assertVehicleAvailable(ctx, vehicle.gameId);
@@ -158,8 +162,6 @@ export const inviteVehicle = mutation({
       if (!request || request.galleryOwnerId !== gallery._id || request.status !== 'active' || buyRequestExpiry(request) <= Date.now()) throw new Error('Alım talebi aktif değil.');
       if (!vehicleMatchesRequest(vehicle, request) || args.price > request.maxPrice) throw new Error('Araç veya teklif tutarı alım talebiyle eşleşmiyor.');
     }
-    const existing = await ctx.db.query('galleryDeals').withIndex('by_vehicle', (q) => q.eq('vehicleGameId', vehicle.gameId)).collect();
-    if (existing.some((deal) => deal.status === 'pending' || deal.status === 'countered')) throw new Error('Bu araç için zaten aktif bir galeri anlaşması var.');
     const now = Date.now();
     const id = await ctx.db.insert('galleryDeals', {
       vehicleGameId: vehicle.gameId,
@@ -199,6 +201,7 @@ export const respond = mutation({
     counterPrice: v.optional(v.number()),
     counterCommissionRate: v.optional(v.number()),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const actor = await requirePlayer(ctx);
     const deal = await ctx.db.get(args.dealId);
@@ -218,7 +221,7 @@ export const respond = mutation({
       const isInitiator = deal.initiatedBy === 'seller' ? isSeller : isGallery;
       if (!isInitiator) throw new Error('Teklifi yalnızca gönderen iptal edebilir.');
       await ctx.db.patch(deal._id, { status: 'cancelled', updatedAt: now, events: addEvent('cancelled') });
-      return;
+      return null;
     }
 
     if (args.action === 'reject') {
@@ -226,7 +229,7 @@ export const respond = mutation({
       if (deal.status === 'pending' && !isGallery) throw new Error('Bekleyen teklifi yalnızca galeri reddedebilir.');
       if (deal.status === 'countered' && !isSeller) throw new Error('Karşı teklifi yalnızca satıcı reddedebilir.');
       await ctx.db.patch(deal._id, { status: 'rejected', updatedAt: now, events: addEvent('rejected') });
-      return;
+      return null;
     }
 
     if (args.action === 'counter') {
@@ -248,7 +251,7 @@ export const respond = mutation({
         message: `${deal.galleryName}, ${fmt(args.counterPrice ?? 0)} ₺ karşı teklif verdi.`,
         read: false, createdAt: now,
       });
-      return;
+      return null;
     }
 
     // accept
@@ -259,12 +262,13 @@ export const respond = mutation({
 
     await executeDeal(ctx, deal, finalPrice, finalCommissionRate, now);
     await ctx.db.patch(deal._id, { status: 'accepted', updatedAt: now, events: addEvent('accepted', finalPrice, finalCommissionRate) });
+    return null;
   },
 });
 
 // Anlaşmayı gerçekleştirir: outright → doğrudan satış; consignment → konsinye ilan.
 async function executeDeal(ctx: MutationCtx, deal: Doc<'galleryDeals'>, finalPrice: number, finalCommissionRate: number | undefined, now: number) {
-  const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', deal.vehicleGameId)).unique();
+  const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', deal.vehicleGameId)).first();
   if (!vehicle) throw new Error('Araç kaydı bulunamadı.');
   if (vehicle.ownerId !== deal.sellerId) throw new Error('Araç artık satıcıya ait değil; anlaşma geçersiz.');
   await assertVehicleAvailable(ctx, deal.vehicleGameId, { ignoreGalleryDealId: deal._id });
@@ -277,8 +281,9 @@ async function executeDeal(ctx: MutationCtx, deal: Doc<'galleryDeals'>, finalPri
   if (deal.mode === 'outright') {
     if (availableBalance(gallery) < finalPrice) throw new Error('Galerinin kullanılabilir bakiyesi bu alım için yetersiz.');
     // Faz 3: tier'a göre envanter slotu limiti.
-    const owned = await ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', gallery._id)).collect();
-    if (owned.length >= inventorySlots(gallery.level)) throw new Error(`Envanteriniz dolu (tier limiti ${inventorySlots(gallery.level)}). Önce araç satın.`);
+    const inventoryLimit = inventorySlots(gallery.level);
+    const owned = await ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', gallery._id)).take(inventoryLimit);
+    if (owned.length >= inventoryLimit) throw new Error(`Envanteriniz dolu (tier limiti ${inventoryLimit}). Önce araç satın.`);
     const seller = await ctx.db.get(deal.sellerId);
     await settleDirectSale(ctx, { buyer: gallery, seller, vehicle, price: finalPrice, source: 'direct' });
     return;
@@ -307,13 +312,16 @@ async function executeDeal(ctx: MutationCtx, deal: Doc<'galleryDeals'>, finalPri
     fuel: vehicle.fuel, transmission: vehicle.transmission, color: vehicle.color,
     category: vehicle.category, categoryLabel: vehicle.categoryLabel, bodyType: vehicle.bodyType, usageLabel: vehicle.usageLabel,
     description: vehicle.description, rarity: vehicle.rarity, specialName: vehicle.specialName, serialNumber: vehicle.serialNumber,
-    mediaCount: vehicle.mediaCount, exchange: vehicle.exchange, specifications: vehicle.specifications,
+    mediaCount: vehicle.mediaCount, specifications: vehicle.specifications,
     consignedById: deal.sellerId,
     listedByGalleryId: gallery._id,
+    // Konsinye ilan galerinin markasıyla listelenir; bilgi ilana denormalize edilir.
+    ...galleryListingFields(gallery),
     commissionRate: finalCommissionRate,
     inspectionShared: false,
     postedAtLabel: new Date().toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' }),
     publishedAt: now,
+    searchTokens: `${vehicle.brand} ${vehicle.model} ${vehicle.trim} ${vehicle.categoryLabel} ${gallery.city} ${gameId}`.toLowerCase(),
   });
   await ctx.db.insert('notifications', {
     playerId: deal.sellerId, vehicleGameId: vehicle.gameId, listingGameId: gameId, type: 'gallery_deal',

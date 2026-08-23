@@ -44,3 +44,8 @@ yarn-error.*
 models-dist/
 # Ham Meshy glb'leri (~1.3 GB). optimize-models.sh ile models-dist/ üretilir.
 assets/models/
+
+# Convex snapshotları gerçek kullanıcı/ekonomi verisidir; asla repoya girmez.
+backup-artifacts/
+*.convex-backup.zip
+*.convex-backup.manifest.json

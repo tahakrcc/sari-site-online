@@ -26,9 +26,12 @@ const statusLabel: Record<string, string> = {
 
 export default function GalleryDealsScreen() {
   const router = useRouter();
-  const incoming = useIncomingGalleryDeals();
-  const mine = useMyGalleryDeals();
-  const myRequests = useMyBuyRequests();
+  const incomingState = useIncomingGalleryDeals();
+  const mineState = useMyGalleryDeals();
+  const requestState = useMyBuyRequests();
+  const incoming = incomingState.items;
+  const mine = mineState.items;
+  const myRequests = requestState.items;
   const { respondToGalleryDeal: respond } = useGalleryDealMutations();
   const { closeBuyRequest: closeRequest } = useBuyRequestMutations();
 
@@ -249,6 +252,19 @@ export default function GalleryDealsScreen() {
             </View>
           ))
         )}
+        {incomingState.canLoadMore || mineState.canLoadMore || requestState.canLoadMore ? (
+          <Pressable
+            accessibilityLabel="Daha fazla galeri işlemi yükle"
+            onPress={() => {
+              if (incomingState.canLoadMore) incomingState.loadMore();
+              if (mineState.canLoadMore) mineState.loadMore();
+              if (requestState.canLoadMore) requestState.loadMore();
+            }}
+            style={[styles.btn, styles.counter, { alignSelf: 'center', marginTop: spacing.md }]}
+          >
+            <Text style={styles.counterText}>Daha Fazla Yükle</Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
 
       <AmountDialog

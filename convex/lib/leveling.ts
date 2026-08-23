@@ -1,7 +1,7 @@
 // data/levels.ts'in sunucu tarafı portu (alias'sız, saf fonksiyonlar).
 export type PlayerXpReason =
   | 'purchase' | 'sale' | 'first_sale' | 'inspection'
-  | 'auction_win' | 'sales_milestone' | 'achievement';
+  | 'sales_milestone' | 'achievement';
 
 export const MAX_PLAYER_LEVEL = 100;
 // Daha kolay ilerleme: erken seviye eşikleri düşürüldü. Seviye 10 (galeri açılışı)
@@ -9,13 +9,12 @@ export const MAX_PLAYER_LEVEL = 100;
 const earlyLevelThresholds = [0, 80, 200, 360, 560, 800, 1_080, 1_400, 1_760, 2_200];
 
 // Kolay ama emek-odaklı XP: sıradan işlemler makul, ZOR kazanımlar (ilk satış,
-// açık artırma galibiyeti, satış kilometre taşı, başarım) belirgin şekilde daha çok verir.
+  // satış kilometre taşı ve başarım) belirgin şekilde daha çok verir.
 export const xpRewards: Record<PlayerXpReason, number> = {
   purchase: 120,
-  sale: 220,
+  sale: 250,
   first_sale: 500,
   inspection: 40,
-  auction_win: 700,
   sales_milestone: 500,
   achievement: 200,
 };
@@ -25,7 +24,7 @@ export function xpRequiredForLevel(level: number) {
   if (safeLevel <= earlyLevelThresholds.length) return earlyLevelThresholds[safeLevel - 1];
   let total = earlyLevelThresholds[earlyLevelThresholds.length - 1] ?? 2_200;
   for (let currentLevel = 11; currentLevel <= safeLevel; currentLevel += 1) {
-    total += 800 + (currentLevel - 10) * 120;
+    total += 650 + (currentLevel - 10) * 90;
   }
   return total;
 }
@@ -51,10 +50,13 @@ const profileFrameUnlocks: { frame: string; level: number }[] = [
   { frame: 'gold', level: 15 },
   { frame: 'platinum', level: 25 },
   { frame: 'legend', level: 50 },
+  { frame: 'admin', level: 999 },
 ];
 
-export function unlockedFramesForLevel(level: number) {
-  return profileFrameUnlocks.filter((item) => level >= item.level).map((item) => item.frame);
+export function unlockedFramesForLevel(level: number, role: string = 'player') {
+  const frames = profileFrameUnlocks.filter((item) => level >= item.level).map((item) => item.frame);
+  if ((role === 'admin' || role === 'owner') && !frames.includes('admin')) frames.push('admin');
+  return frames;
 }
 
 export function nextLevelXpFor(level: number) {

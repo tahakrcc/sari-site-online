@@ -1,4 +1,4 @@
-import { useGLTF } from '@react-three/drei';
+import { useGLTF } from '@react-three/drei/native';
 
 // 3D model belleği (#4): useGLTF yüklenen glb'leri süresiz önbellekte tutar. Uzun bir
 // oturumda çok sayıda FARKLI araç gezilirse GPU belleği (geometri + doku) birikir ve
@@ -6,7 +6,7 @@ import { useGLTF } from '@react-three/drei';
 // en fazla MAX_CACHED farklı model tutulur; sınır aşılınca EKRANDA OLMAYAN (refCount=0)
 // en eski modeller useGLTF.clear ile bellekten düşürülür. Ekranda olan model asla silinmez.
 
-const MAX_CACHED = 12;
+const MAX_CACHED = 5;
 const order: string[] = []; // en eskiden yeniye kullanım sırası
 const refCount = new Map<string, number>();
 

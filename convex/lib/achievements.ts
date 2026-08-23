@@ -1,7 +1,8 @@
 import { MutationCtx } from '../_generated/server';
 import { Id } from '../_generated/dataModel';
-import { applyXp } from './xp';
 import { xpRewards, levelUpBonus } from './leveling';
+import { recordWeeklyActivity } from './weeklyLeaderboard';
+import { applyXpAndPatch } from './playerXp';
 
 const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
 
@@ -63,14 +64,12 @@ export async function checkAchievements(ctx: MutationCtx, playerId: Id<'players'
   const added = unlocked.map((a) => ({ id: a.id, title: a.title, description: a.description, unlockedAt }));
   const cash = unlocked.reduce((sum, a) => sum + a.reward, 0);
   const xpAwards = unlocked.map((a) => ({ reason: 'achievement', label: `Başarım: ${a.title}`, amount: xpRewards.achievement }));
-  const xpRes = applyXp(player, xpAwards);
-  const bonus = levelUpBonus(player.level, xpRes.level);
-
-  await ctx.db.patch(playerId, {
+  const xpRes = await applyXpAndPatch(ctx, player, xpAwards, (xp) => ({
     achievements: [...player.achievements, ...added],
-    balance: player.balance + cash + bonus,
-    ...xpRes,
-  });
+    balance: player.balance + cash + levelUpBonus(player.level, xp.level),
+  }));
+  const bonus = levelUpBonus(player.level, xpRes.level);
+  await recordWeeklyActivity(ctx, player, { xp: xpRes.xp - player.xp }, now);
 
   for (const a of unlocked) {
     await ctx.db.insert('notifications', {

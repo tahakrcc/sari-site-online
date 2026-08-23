@@ -1,13 +1,14 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useGo } from "@/lib/useGo";
+import { Platform, Pressable, ScrollView, FlatList, StyleSheet, View } from "react-native";
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 
 import { AppIcon } from "@/components/ui/AppIcon";
 import { VehiclePhoto } from "@/components/ui/VehiclePhoto";
 import { ListingCard } from "@/components/ui/ListingCard";
 import { MarketHeader } from "@/components/ui/MarketHeader";
-import { Canvas } from "@react-three/fiber";
-import { OrbitControls } from "@react-three/drei";
+import { Canvas } from "@react-three/fiber/native";
+import { OrbitControls } from "@react-three/drei/native";
 import { StudioEnvironment } from "@/components/3d/StudioEnvironment";
 import {
   GalleryBuilding,
@@ -17,27 +18,32 @@ import { GalleryTiersPreview } from "@/components/gallery/GalleryTiersPreview";
 import { VehicleModel } from "@/components/3d/VehicleModel";
 import { vehicleModelSlug, vehicleModelYaw, GALLERY_CAR_HEADING } from "@/data/catalog";
 import { useVehicleModelSources } from "@/hooks/useVehicleModel";
-import { useState, Suspense } from "react";
+import { useEffect, useState, Suspense } from "react";
+import { usePowerState } from "expo-battery";
 import { Modal, SafeAreaView } from "react-native";
 import { useIsFocused } from "@/hooks/useIsFocused";
-import { colors, spacing } from "@/constants/theme";
-import { usePublicProfile, useToggleFollowMutation } from "@/hooks/api";
-import { useAllListings, useAllVehicles } from "@/hooks/useMarketData";
+import { colors, spacing, radius } from "@/constants/theme";
+import { usePublicProfile, usePreviousGarageContestWinner, useToggleFollowMutation } from "@/hooks/api";
+import { useSellerListingsPaged, useSellerBrands, useVehiclesByIds } from "@/hooks/useMarketData";
 import { ContentReportButton } from "@/components/ui/ReportDialog";
 import { LocalizedAlert as Alert } from "@/lib/localizedAlert";
+import { confirmFollowToggle } from "@/lib/followConfirm";
+import { MAX_SHOWCASE_VEHICLES } from "@/shared/showcase";
 
 // Vitrin araçlarının sergileme açısı (galeri cephesine dönük, hafif çapraz) — ortak sabit.
 const SHOWCASE_HEADING = GALLERY_CAR_HEADING;
 
 export default function GalleryProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const champion = usePreviousGarageContestWinner();
+  const isWeeklyChampion = Boolean(champion && champion.winnerPlayerId === id);
   const router = useRouter();
+  const go = useGo();
   const profile = usePublicProfile(id);
   const toggleFollowPlayer = useToggleFollowMutation();
-  const listings = useAllListings().filter(
-    (listing) => listing.sellerId === id,
-  );
-  const vehicles = useAllVehicles();
+
+  const showcaseIds = (profile?.showcaseVehicleIds ?? []).slice(0, MAX_SHOWCASE_VEHICLES);
+  const vehicles = useVehiclesByIds(showcaseIds);
   const isOwn = profile?.isSelf ?? false;
   const gallery = profile?.gallery;
   const isFollowing = profile?.isFollowing ?? false;
@@ -45,18 +51,38 @@ export default function GalleryProfileScreen() {
   const [collection, setCollection] = useState<
     "all" | "new" | "rare" | "consignment"
   >("all");
+  const [filterBrand, setFilterBrand] = useState("Tümü");
+
+  const uniqueBrands = useSellerBrands(id as string);
+
+  const { items: displayListings, loadMore, canLoadMore, status } = useSellerListingsPaged(id, filterBrand, collection, 20);
+
   const isFocused = useIsFocused();
+  const powerState = usePowerState();
+  const lowPower3D = powerState.lowPowerMode || (powerState.batteryLevel >= 0 && powerState.batteryLevel < 0.2);
+  const [visibleModelCount, setVisibleModelCount] = useState(1);
 
   // Vitrin araçlarının 3D kaynakları (erken return'lerden önce — rules-of-hooks).
-  // Galeri cephesinde 3D sergilenen araçlar. Vitrindeki tüm araçlar (en fazla 6)
-  // gösterilir; 3D sahne çok kalabalıklaşmasın diye üst sınır 6'dır.
-  const showcaseForModels = (profile?.showcaseVehicleIds ?? [])
+  // Profil ve galeri vitrini sunucuyla aynı sabit üst sınıra sahiptir.
+  const showcaseForModels = showcaseIds
     .map((vehicleId) => vehicles.find((vehicle) => vehicle.id === vehicleId))
     .filter((vehicle) => vehicle?.currentOwner.id === id)
-    .slice(0, 6);
+    .slice(0, MAX_SHOWCASE_VEHICLES);
+  const stagedShowcase = showcaseForModels.slice(0, lowPower3D ? 1 : visibleModelCount);
   const showcaseSources = useVehicleModelSources(
-    showcaseForModels.map((vehicle) => vehicle?.model3d ?? vehicleModelSlug(vehicle?.brand, vehicle?.model)),
+    stagedShowcase.map((vehicle) => vehicle?.model3d ?? vehicleModelSlug(vehicle?.brand, vehicle?.model)),
   );
+
+  useEffect(() => {
+    if (!isFocused || lowPower3D) {
+      setVisibleModelCount(1);
+      return;
+    }
+    setVisibleModelCount(1);
+    const second = setTimeout(() => setVisibleModelCount(2), 600);
+    const third = setTimeout(() => setVisibleModelCount(3), 1_200);
+    return () => { clearTimeout(second); clearTimeout(third); };
+  }, [isFocused, lowPower3D, showcaseForModels.length]);
 
   if (
     profile &&
@@ -77,7 +103,7 @@ export default function GalleryProfileScreen() {
           </Text>
           {profile.isBlocked ? (
             <Pressable
-              onPress={() => router.push(`/player/${id}`)}
+              onPress={() => go(`/player/${id}`)}
               style={styles.secondaryAction}
             >
               <Text style={styles.secondaryActionText}>
@@ -102,62 +128,48 @@ export default function GalleryProfileScreen() {
         </View>
       </View>
     );
-  const owner = profile;
-  const showcase = owner.showcaseVehicleIds
+  const owner = displayListings.length > 0 ? displayListings[0].seller : profile;
+  const ownerProfile = typeof owner === 'string' ? profile : owner;
+  const showcase = showcaseIds
     .map((vehicleId) => vehicles.find((vehicle) => vehicle.id === vehicleId))
     .filter((vehicle) => vehicle?.currentOwner.id === id);
-  const rating = owner.rating;
-  const displayListings =
-    collection === "rare"
-      ? listings.filter(
-          (listing) => listing.rarity && listing.rarity !== "standard",
-        )
-      : collection === "consignment"
-        ? listings.filter((listing) => listing.isConsignment)
-        : collection === "new"
-          ? [...listings]
-              .sort(
-                (a, b) =>
-                  Date.parse(b.publishedAt ?? "") -
-                  Date.parse(a.publishedAt ?? ""),
-              )
-              .slice(0, 6)
-          : listings;
+  const rating = (ownerProfile as any)?.rating ?? 5.0;
 
   return (
     <View style={styles.screen}>
-      <MarketHeader title={gallery.name} compact onBack={() => router.back()} />
-      <ScrollView
+      <MarketHeader title={gallery?.name ?? "Galeri"} compact onBack={() => router.back()} />
+      <FlatList
+        data={displayListings}
+        keyExtractor={(item) => item.id}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
-      >
-        <View
-          style={[
-            styles.hero,
-            gallery.theme === "midnight" && styles.heroMidnight,
-            gallery.theme === "heritage" && styles.heroHeritage,
-          ]}
-        >
-          <View style={StyleSheet.absoluteFill}>
+        ListHeaderComponent={
+          <>
+            <View
+              style={[
+                styles.hero,
+                gallery?.theme === "midnight" && styles.heroMidnight,
+                gallery?.theme === "heritage" && styles.heroHeritage,
+              ]}
+            >
+              <View style={StyleSheet.absoluteFill}>
             <Canvas
-              frameloop={isFocused ? "always" : "never"}
+              frameloop={!isFocused ? "never" : lowPower3D ? "demand" : "always"}
               camera={{ position: [-8, 6, 14], fov: 45 }}
             >
               <ambientLight intensity={0.5} />
               <directionalLight position={[5, 10, 5]} intensity={1.5} />
               <Suspense fallback={null}>
                 <GalleryBuilding
-                  tier={getGalleryTier(owner.level)}
+                  tier={getGalleryTier((ownerProfile as any).level)}
                   name={gallery.name}
                   monogram={gallery.logoText}
                   customizationIds={gallery.equippedCustomizationIds ?? []}
                 />
 
-                {/* Vitrin Araçları — 3D modeller Convex'ten */}
-                {showcaseForModels.map((v, i) => {
+                {stagedShowcase.map((v, i) => {
                   const source = showcaseSources[i];
                   if (!v || !source) return null;
-                  // Araçları cephe boyunca ortala (adet ne olursa olsun simetrik dizilir).
                   const xPos = (i - (showcaseForModels.length - 1) / 2) * 4.5;
                   return (
                     <group
@@ -175,7 +187,7 @@ export default function GalleryProfileScreen() {
               <OrbitControls
                 enableZoom={false}
                 enablePan={false}
-                autoRotate
+                autoRotate={!lowPower3D}
                 autoRotateSpeed={1.5}
                 maxPolarAngle={Math.PI / 2 - 0.05}
               />
@@ -194,6 +206,7 @@ export default function GalleryProfileScreen() {
               <View
                 style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
               >
+                {isWeeklyChampion ? <Text style={styles.championCrown}>♛</Text> : null}
                 <Text style={styles.galleryNameBlack}>{gallery.name}</Text>
                 <Pressable
                   accessibilityLabel="Galeri Bilgisi"
@@ -202,16 +215,21 @@ export default function GalleryProfileScreen() {
                   <AppIcon name="info" size={16} color={colors.brandBlue} />
                 </Pressable>
               </View>
+              {isWeeklyChampion ? (
+                <View style={styles.championBadge}>
+                  <Text style={styles.championBadgeText}>♛ HAFTANIN GALERİSİ</Text>
+                </View>
+              ) : null}
               <Pressable
-                accessibilityLabel={`${owner.displayName} oyuncu profilini aç`}
-                onPress={() => router.push(`/player/${owner.id}`)}
+                accessibilityLabel={`${(ownerProfile as any).displayName} oyuncu profilini aç`}
+                onPress={() => go(`/player/${(ownerProfile as any).id}`)}
                 style={styles.ownerRowBlack}
               >
                 {gallery.verified ? (
                   <AppIcon name="verified" size={14} color={colors.success} />
                 ) : null}
                 <Text style={styles.ownerTextBlack}>
-                  {owner.displayName} · @{owner.username}
+                  {(ownerProfile as any).displayName} · @{(ownerProfile as any).username}
                   {gallery.trustScore !== undefined
                     ? ` · Güven ${gallery.trustScore}`
                     : ""}
@@ -256,14 +274,16 @@ export default function GalleryProfileScreen() {
               <View style={styles.buttonRow}>
                 <Pressable
                   accessibilityLabel={isFollowing ? "Galeriyi takipten çık" : "Galeriyi takip et"}
-                  onPress={() => {
-                    toggleFollowPlayer({ targetPlayerId: id as any }).catch((error) =>
-                      Alert.alert(
-                        "Takip işlemi başarısız",
-                        error instanceof Error ? error.message : "İşlem tamamlanamadı.",
+                  onPress={() =>
+                    confirmFollowToggle(isFollowing, gallery.name, () =>
+                      toggleFollowPlayer({ targetPlayerId: id as any }).catch((error) =>
+                        Alert.alert(
+                          "Takip işlemi başarısız",
+                          error instanceof Error ? error.message : "İşlem tamamlanamadı.",
+                        ),
                       ),
-                    );
-                  }}
+                    )
+                  }
                   style={[styles.rowButton, styles.followButton, isFollowing && styles.heroButtonFollowing]}
                 >
                   <Text style={[styles.heroButtonTextDark, isFollowing && styles.heroButtonTextFollowing]}>
@@ -291,17 +311,17 @@ export default function GalleryProfileScreen() {
 
         <View style={styles.stats}>
           <Stat value={rating.toFixed(1)} label="yıldız" />
-          <Stat value={`${owner.saleCount}`} label="toplam satış" />
+          <Stat value={`${(ownerProfile as any).saleCount ?? 0}`} label="toplam satış" />
           <Stat
-            value={`${owner.followerCount + (!isOwn && isFollowing ? 1 : 0)}`}
+            value={`${((ownerProfile as any).followerCount ?? 0) + (!isOwn && isFollowing ? 1 : 0)}`}
             label="takipçi"
           />
-          <Stat value={`${listings.length}`} label="aktif ilan" />
+          <Stat value={`${displayListings.length}`} label="aktif ilan" />
         </View>
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Vitrin Araçları</Text>
           <Text style={styles.sectionCount}>
-            {showcase.length}/{gallery.benefits?.showcaseSlots ?? 3}
+            {showcase.length}/{MAX_SHOWCASE_VEHICLES}
           </Text>
         </View>
         <ScrollView
@@ -314,11 +334,11 @@ export default function GalleryProfileScreen() {
               vehicle && (
                 <Pressable
                   key={vehicle.id}
-                  onPress={() => router.push(`/vehicle/${vehicle.id}`)}
+                  onPress={() => go(`/vehicle/${vehicle.id}`)}
                   style={styles.showcaseCard}
                 >
                   <View pointerEvents="none" style={styles.showcaseCanvas}>
-                    <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} />
+                    <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} style={{ height: "100%" }} />
                   </View>
                   <View style={styles.showcaseCopy}>
                     <Text style={styles.vehicleName}>
@@ -373,24 +393,74 @@ export default function GalleryProfileScreen() {
             </Pressable>
           ))}
         </ScrollView>
-        <View style={styles.listings}>
-          {displayListings.map((listing) => (
-            <ListingCard
-              key={listing.id}
-              listing={listing}
-              horizontal
-              onPress={() => router.push(`/listing/${listing.id}`)}
-            />
-          ))}
-          {displayListings.length === 0 && (
-            <View style={styles.emptyListings}>
-              <Text style={styles.emptyText}>
-                Bu koleksiyonda aktif ilan bulunmuyor.
+
+        {/* Brand Filters - Stylized as chips */}
+        <View style={styles.filterSection}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterScrollContent}
+          >
+            <Pressable
+              onPress={() => setFilterBrand("Tümü")}
+              style={[
+                styles.filterChip,
+                filterBrand === "Tümü" && styles.filterChipActive,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.filterChipText,
+                  filterBrand === "Tümü" && styles.filterChipTextActive,
+                ]}
+              >
+                Tümü
               </Text>
-            </View>
-          )}
+            </Pressable>
+
+            {uniqueBrands.map((brand) => (
+              <Pressable
+                key={brand}
+                onPress={() => setFilterBrand(brand)}
+                style={[
+                  styles.filterChip,
+                  filterBrand === brand && styles.filterChipActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    filterBrand === brand && styles.filterChipTextActive,
+                  ]}
+                >
+                  {brand}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
         </View>
-      </ScrollView>
+        </>
+        }
+        onEndReached={() => {
+          if (canLoadMore) loadMore(20);
+        }}
+        onEndReachedThreshold={0.5}
+        ListEmptyComponent={
+          <View style={styles.emptyListings}>
+            <Text style={styles.emptyText}>
+              Bu koleksiyonda/markada aktif ilan bulunmuyor.
+            </Text>
+          </View>
+        }
+        renderItem={({ item: listing }) => (
+          <ListingCard
+            key={listing.id}
+            listing={listing}
+            horizontal
+            onPress={() => go(`/listing/${listing.id}`)}
+          />
+        )}
+      />
 
       <Modal
         visible={showTiersModal}
@@ -404,7 +474,7 @@ export default function GalleryProfileScreen() {
             compact
             onBack={() => setShowTiersModal(false)}
           />
-          <GalleryTiersPreview currentTier={getGalleryTier(owner.level)} />
+          <GalleryTiersPreview currentTier={getGalleryTier((ownerProfile as any).level)} />
         </SafeAreaView>
       </Modal>
     </View>
@@ -473,6 +543,18 @@ const styles = StyleSheet.create({
   logoText: { color: colors.primary, fontSize: 13, fontWeight: "900" },
   profileTexts: { flex: 1 },
   galleryNameBlack: { color: colors.ink, fontSize: 18, fontWeight: "900" },
+  championCrown: { color: "#C69A2E", fontSize: 18, fontWeight: "900" },
+  championBadge: {
+    alignSelf: "flex-start",
+    marginTop: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 4,
+    backgroundColor: "#FFF4D6",
+    borderWidth: 1,
+    borderColor: "#E4C766",
+  },
+  championBadgeText: { color: "#9A6E00", fontSize: 9, fontWeight: "900", letterSpacing: 0.5 },
   ownerRowBlack: {
     flexDirection: "row",
     alignItems: "center",
@@ -627,8 +709,45 @@ const styles = StyleSheet.create({
     borderColor: colors.brandBlue,
     backgroundColor: "#EEF5F8",
   },
-  collectionText: { color: colors.muted, fontSize: 8, fontWeight: "800" },
+  collectionText: { color: colors.muted, fontSize: 10, fontWeight: "800" },
   collectionTextActive: { color: colors.brandBlue },
+
+  filterSection: {
+    paddingVertical: spacing.sm,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    marginBottom: spacing.sm,
+  },
+  filterScrollContent: {
+    paddingHorizontal: spacing.lg,
+    gap: spacing.sm,
+  },
+  filterChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: "#F4F8FA",
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+  filterChipActive: {
+    backgroundColor: colors.brandBlue,
+    borderColor: colors.brandBlue,
+  },
+  filterChipText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: colors.muted,
+  },
+  filterChipTextActive: {
+    color: "#fff",
+  },
+  pagination: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.md, marginVertical: spacing.lg, marginHorizontal: spacing.lg },
+  pageButton: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, backgroundColor: colors.surface, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border },
+  pageButtonDisabled: { opacity: 0.5 },
+  pageButtonText: { color: colors.brandBlue, fontSize: 14, fontWeight: '600' },
+  pageText: { color: colors.ink, fontSize: 13, fontWeight: '600' },
   listings: { gap: spacing.sm, padding: spacing.lg },
   emptyListings: {
     minHeight: 68,

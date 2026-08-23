@@ -1,5 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
+import { useAction } from 'convex/react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
@@ -11,6 +12,10 @@ import { useChangePasswordAction, useResetTutorialMutation, useUpdatePreferences
 import { usePlayerStore } from '@/store/player';
 import { AppLocale, useLocale } from '@/providers/LocaleProvider';
 import { GuideScrollView, GuideTarget } from '@/components/tutorial/GuideTargets';
+import { changePasswordPolicyError, MIN_PASSWORD_LENGTH } from '@/shared/passwordPolicy';
+import { RecoveryCodeCard } from '@/components/auth/RecoveryCode';
+import { api } from '@/convex/_generated/api';
+import { normalizeUsername, usernamePolicyError } from '@/shared/usernamePolicy';
 
 export default function EditProfileScreen() {
   const router = useRouter();
@@ -25,14 +30,14 @@ export default function EditProfileScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const canSave = displayName.trim().length >= 2 && /^[a-zA-Z0-9_]{3,20}$/.test(username) && city.trim().length >= 2;
+  const canSave = displayName.trim().length >= 2 && usernamePolicyError(username) === null && city.trim().length >= 2;
 
   const save = async () => {
     if (!canSave || busy) return;
     setBusy(true);
     setError('');
     try {
-      await updateProfile({ displayName: displayName.trim(), username: username.toLocaleLowerCase('en-US'), city: city.trim() });
+      await updateProfile({ displayName: displayName.trim(), username: normalizeUsername(username), city: city.trim() });
       await updatePreferences({ locale: selectedLocale });
       await selectLocale(selectedLocale);
       router.back();
@@ -71,6 +76,7 @@ export default function EditProfileScreen() {
         </Pressable></GuideTarget>
 
         <PasswordSection />
+      <RecoveryCodeSection />
         <TutorialSection onReset={() => router.replace('/')} />
       </GuideScrollView>
     </KeyboardAvoidingView>
@@ -115,12 +121,14 @@ function PasswordSection() {
   const submit = async () => {
     setError('');
     setDone(false);
-    if (next.length < 6) { setError('Yeni şifre en az 6 karakter olmalı.'); return; }
+    if (!current) { setError('Mevcut şifreni gir.'); return; }
+    const policyError = changePasswordPolicyError(current, next);
+    if (policyError) { setError(policyError); return; }
     if (next !== confirm) { setError('Yeni şifreler eşleşmiyor.'); return; }
-    if (next === current) { setError('Yeni şifre mevcut şifreyle aynı olamaz.'); return; }
     setBusy(true);
     try {
-      await changePassword({ currentPassword: current, newPassword: next });
+      const result = await changePassword({ currentPassword: current, newPassword: next });
+      if (!result.ok) { setError(result.error); return; }
       setCurrent(''); setNext(''); setConfirm(''); setDone(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Şifre değiştirilemedi.');
@@ -129,19 +137,66 @@ function PasswordSection() {
     }
   };
 
-  const canSubmit = current.length >= 6 && next.length >= 6 && confirm.length >= 6 && !busy;
+  const canSubmit = current.length > 0 && next.length > 0 && confirm.length > 0 && !busy;
 
   return (
     <View style={styles.passwordSection}>
       <Text style={styles.sectionTitle}>Şifre Değiştir</Text>
       <PasswordField label="MEVCUT ŞİFRE" value={current} onChangeText={(t) => { setCurrent(t); setDone(false); }} placeholder="Mevcut şifren" />
-      <PasswordField label="YENİ ŞİFRE" value={next} onChangeText={(t) => { setNext(t); setDone(false); }} placeholder="En az 6 karakter" />
+      <PasswordField label="YENİ ŞİFRE" value={next} onChangeText={(t) => { setNext(t); setDone(false); }} placeholder={`En az ${MIN_PASSWORD_LENGTH} karakter, harf ve rakam`} />
       <PasswordField label="YENİ ŞİFRE (TEKRAR)" value={confirm} onChangeText={(t) => { setConfirm(t); setDone(false); }} placeholder="Yeni şifreyi tekrar gir" />
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
       {done ? <Text style={styles.success}>Şifren güncellendi.</Text> : null}
       <Pressable accessibilityRole="button" disabled={!canSubmit} onPress={submit} style={[styles.passwordButton, !canSubmit && styles.saveDisabled]}>
         {busy ? <ActivityIndicator color={colors.brandBlue} /> : <Text style={styles.passwordButtonText}>Şifreyi Güncelle</Text>}
       </Pressable>
+    </View>
+  );
+}
+
+// Kurtarma kodunu yenileme. Kodunu kaybeden oyuncunun tek çıkışı budur; mevcut
+// şifre doğrulanmadan yeni kod verilmez.
+function RecoveryCodeSection() {
+  const regenerate = useAction(api.accountRecovery.regenerate);
+  const [current, setCurrent] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [code, setCode] = useState<string | null>(null);
+
+  const submit = async () => {
+    setError('');
+    if (!current) { setError('Mevcut şifreni gir.'); return; }
+    setBusy(true);
+    try {
+      const result = await regenerate({ currentPassword: current });
+      if (!result.ok) { setError(result.error); return; }
+      setCurrent('');
+      setCode(result.recoveryCode);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Kurtarma kodu yenilenemedi.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={styles.passwordSection}>
+      <Text style={styles.sectionTitle}>Kurtarma Kodu</Text>
+      <Text style={styles.recoveryHint}>
+        Şifreni unutursan hesabına yalnızca kurtarma kodunla dönebilirsin. Kodunu
+        kaybettiysen buradan yenisini alabilirsin; eski kod geçersiz olur.
+      </Text>
+      {code ? (
+        <RecoveryCodeCard code={code} />
+      ) : (
+        <>
+          <PasswordField label="MEVCUT ŞİFRE" value={current} onChangeText={setCurrent} placeholder="Mevcut şifren" />
+          {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+          <Pressable accessibilityRole="button" disabled={busy || !current} onPress={submit} style={[styles.passwordButton, (busy || !current) && styles.saveDisabled]}>
+            {busy ? <ActivityIndicator color={colors.brandBlue} /> : <Text style={styles.passwordButtonText}>Yeni Kod Oluştur</Text>}
+          </Pressable>
+        </>
+      )}
     </View>
   );
 }
@@ -183,6 +238,7 @@ const styles = StyleSheet.create({
   error: { color: colors.danger, fontSize: 10, lineHeight: 15, marginBottom: spacing.sm },
   success: { color: colors.success, fontSize: 10, lineHeight: 15, marginBottom: spacing.sm, fontWeight: '700' },
   languages: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.xl }, language: { flex: 1, height: 44, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, languageActive: { borderColor: colors.brandBlue, backgroundColor: '#EDF5F8' }, languageText: { color: colors.muted, fontSize: 10, fontWeight: '800' }, languageTextActive: { color: colors.brandBlue },
+  recoveryHint: { color: colors.muted, fontSize: 13, lineHeight: 19, marginBottom: spacing.md },
   passwordSection: { marginTop: spacing.xxl, paddingTop: spacing.lg, borderTopWidth: 1, borderTopColor: colors.border },
   sectionTitle: { color: colors.ink, fontSize: 13, fontWeight: '800', marginBottom: spacing.md },
   hint: { color: colors.muted, fontSize: 10, lineHeight: 15, marginBottom: spacing.md },

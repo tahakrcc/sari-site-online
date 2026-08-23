@@ -1,4 +1,6 @@
 import { useRouter } from 'expo-router';
+import { haptics } from '@/lib/haptics';
+import { sfx } from '@/lib/sound';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
@@ -32,8 +34,11 @@ export default function RewardsScreen() {
     setBusy(true);
     try {
       const result = await claim({});
+      haptics.success();
+      sfx.success();
       Alert.alert('Günlük ödül alındı', `${result.dayIndex}. gün: +${formatPrice(result.cash)} ve +${result.xp} XP hesabına eklendi.`);
     } catch (error) {
+      haptics.error();
       Alert.alert('Ödül alınamadı', error instanceof Error ? error.message : 'Beklenmeyen bir hata oluştu.');
     } finally {
       setBusy(false);
@@ -79,7 +84,7 @@ export default function RewardsScreen() {
           <Text style={styles.claimText}>{data.canClaim ? `${data.dayIndex}. Gün Ödülünü Al` : 'Bugünkü ödülü aldın · yarın tekrar gel'}</Text>
         </Pressable>
 
-        <Pressable accessibilityLabel={`Haftalık görevleri aç${claimableMissions > 0 ? `, ${claimableMissions} ödül hazır` : ''}`} onPress={() => router.push('/missions')} style={styles.missionsLink}><AppIcon name="document" size={16} color={colors.brandBlue} /><View style={{ flex: 1 }}><Text style={styles.missionsTitle}>Haftalık Görevler</Text><Text style={styles.missionsMeta}>Sat, al, ihale kazan → ekstra ödül</Text></View>{claimableMissions > 0 ? <View style={styles.notifBadge}><Text style={styles.notifBadgeText}>{claimableMissions}</Text></View> : null}<AppIcon name="right" size={14} color={colors.subtle} /></Pressable>
+        <Pressable accessibilityLabel={`Haftalık görevleri aç${claimableMissions > 0 ? `, ${claimableMissions} ödül hazır` : ''}`} onPress={() => router.push('/missions')} style={styles.missionsLink}><AppIcon name="document" size={16} color={colors.brandBlue} /><View style={{ flex: 1 }}><Text style={styles.missionsTitle}>Haftalık Görevler</Text><Text style={styles.missionsMeta}>Al, sat ve işlem hacmini büyüt → ekstra ödül</Text></View>{claimableMissions > 0 ? <View style={styles.notifBadge}><Text style={styles.notifBadgeText}>{claimableMissions}</Text></View> : null}<AppIcon name="right" size={14} color={colors.subtle} /></Pressable>
       </ScrollView>
     </View>
   );

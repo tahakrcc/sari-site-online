@@ -1,47 +1,59 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// Cihaz başına grafik/3D kalitesi (#3). Sunucuda değil, cihazda saklanır — zayıf bir
-// telefon 'low' veya 'off' seçerken güçlü bir tablet 'high' kalabilir. 'off' seçilirse
-// 3D görünümler yerine hafif bir yer tutucu gösterilir (pil/ısı/performans için).
+// Cihaz başına oyun hissi ayarları (titreşim, ses, kutlama animasyonları, yazı boyutu).
+// Sunucuda değil, cihazda saklanır — hesaba bağlı değildir.
 
-export type GraphicsQuality = 'high' | 'medium' | 'low' | 'off';
+const HAPTICS_KEY = 'settings.haptics';
+const SOUND_KEY = 'settings.sound';
+const FONT_SCALE_KEY = 'settings.fontScale';
 
-const KEY = 'settings.graphicsQuality';
-const isQuality = (v: unknown): v is GraphicsQuality =>
-  v === 'high' || v === 'medium' || v === 'low' || v === 'off';
+// Yazı boyutu çarpanları (Normal / Büyük / Daha Büyük).
+export const FONT_SCALES = [1, 1.15, 1.3] as const;
+const isFontScale = (v: number): boolean => FONT_SCALES.includes(v as (typeof FONT_SCALES)[number]);
 
 type SettingsState = {
-  graphicsQuality: GraphicsQuality;
+  // Dokunsal geri bildirim (titreşim).
+  haptics: boolean;
+  // Ses efektleri.
+  sound: boolean;
+  // Kutlama animasyonları (satış, seviye atlama vb.).
+  fontScale: number;
   ready: boolean;
-  setGraphicsQuality: (q: GraphicsQuality) => void;
+  setHaptics: (on: boolean) => void;
+  setSound: (on: boolean) => void;
+  setFontScale: (scale: number) => void;
   loadSettings: () => Promise<void>;
 };
 
+const persistBool = (key: string, value: boolean) => {
+  AsyncStorage.setItem(key, value ? '1' : '0').catch(() => {});
+};
+
 export const useSettings = create<SettingsState>((set) => ({
-  graphicsQuality: 'medium',
+  haptics: true,
+  sound: true,
+  fontScale: 1,
   ready: false,
-  setGraphicsQuality: (q) => {
-    set({ graphicsQuality: q });
-    AsyncStorage.setItem(KEY, q).catch(() => {});
-  },
+  setHaptics: (on) => { set({ haptics: on }); persistBool(HAPTICS_KEY, on); },
+  setSound: (on) => { set({ sound: on }); persistBool(SOUND_KEY, on); },
+  setFontScale: (scale) => { set({ fontScale: scale }); AsyncStorage.setItem(FONT_SCALE_KEY, String(scale)).catch(() => {}); },
   loadSettings: async () => {
     try {
-      const stored = await AsyncStorage.getItem(KEY);
-      set({ graphicsQuality: isQuality(stored) ? stored : 'medium', ready: true });
+      const [haptics, sound, fontScale] = await Promise.all([
+        AsyncStorage.getItem(HAPTICS_KEY),
+        AsyncStorage.getItem(SOUND_KEY),
+        AsyncStorage.getItem(FONT_SCALE_KEY),
+      ]);
+      const parsedScale = fontScale ? Number(fontScale) : 1;
+      set({
+        haptics: haptics === null ? true : haptics === '1',
+        sound: sound === null ? true : sound === '1',
+        fontScale: isFontScale(parsedScale) ? parsedScale : 1,
+        ready: true,
+      });
     } catch {
       set({ ready: true });
     }
   },
 }));
-
-// Kalite sıralaması: kullanıcı ayarı, çağrı bazlı istenen kaliteyi TAVANLAR.
-const rank: Record<Exclude<GraphicsQuality, 'off'>, number> = { low: 1, medium: 2, high: 3 };
-export function effectiveQuality(
-  requested: 'low' | 'medium' | 'high',
-  setting: GraphicsQuality,
-): 'low' | 'medium' | 'high' {
-  if (setting === 'off') return 'low'; // 'off' ayrıca 3D'yi tamamen kapatır (çağrı yerinde kontrol edilir)
-  const capped = Math.min(rank[requested], rank[setting]);
-  return capped === 3 ? 'high' : capped === 2 ? 'medium' : 'low';
-}

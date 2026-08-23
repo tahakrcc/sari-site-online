@@ -1,4 +1,4 @@
-export type MessageAudience = 'buyer' | 'seller';
+export type MessageAudience = 'buyer' | 'seller' | 'any';
 
 export type PresetMessageId =
   | 'hello' | 'still_available' | 'last_price' | 'negotiable' | 'inspection_request' | 'review_offer' | 'thanks'
@@ -20,19 +20,21 @@ export type ChatMessage = {
   senderName: string;
   sentAt: string;
   readByIds: string[];
+  listingGameId?: string;
+  listingTitle?: string;
 };
 
 export type MessageThread = {
   id: string;
-  listingId: string;
-  listingTitle?: string;
-  vehicleId?: string;
-  buyerId: string;
-  buyerName: string;
-  sellerId: string;
-  sellerName: string;
+  participant1Id: string;
+  participant2Id: string;
+  otherId: string;
+  otherName: string;
   createdAt: string;
   updatedAt: string;
   unreadCount?: number;
   messages: ChatMessage[];
+  otherAvatar?: string;
+  otherFrame?: string;
+  otherBadge?: string;
 };

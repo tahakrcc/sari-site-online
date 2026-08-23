@@ -9,6 +9,7 @@ import { AppIcon } from "./AppIcon";
 import { VehiclePhoto } from "./VehiclePhoto";
 import { useMyFavorites, useWatchlistMutations, usePreviousGarageContestWinner } from "@/hooks/api";
 import { notifyActionError } from "@/lib/errors";
+import { isListingPromoted, PROMOTION_BADGE_LABEL } from '@/lib/promotion';
 
 type Props = { listing: Listing; onPress: () => void; horizontal?: boolean };
 
@@ -38,7 +39,7 @@ export const ListingCard = memo(
         <View style={styles.horizontal}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${listing.brand} ${listing.model} ilanını aç`}
+            accessibilityLabel={`${listing.title ?? `${listing.brand} ${listing.model}`} ilanını aç`}
             onPress={onPress}
             style={({ pressed }) => [
               styles.horizontalMain,
@@ -55,16 +56,21 @@ export const ListingCard = memo(
               <View style={styles.titleRow}>
                 {isChampion ? <Text style={styles.champion}>♛</Text> : null}
                 <Text style={styles.title} numberOfLines={1}>
-                  {listing.brand} {listing.model}
-                  {listing.specialName ? ` ${listing.specialName}` : ""}
+                  {listing.title ?? `${listing.brand} ${listing.model}${listing.specialName ? ` ${listing.specialName}` : ""}`}
                 </Text>
               </View>
+
+              {listing.galleryTier === 2 && (
+                <View style={styles.proBadge}>
+                  <Text style={styles.proBadgeText}>PRO GALERİ</Text>
+                </View>
+              )}
               <Text style={styles.trim}>
                 {listing.categoryLabel ?? "Otomobil"} · {listing.year} ·{" "}
                 {listing.usageLabel ?? formatMileage(listing.mileage)}
               </Text>
-              {listing.promotionExpiresAt ? (
-                <Text style={styles.promoted}>ÖNE ÇIKAN · 6 SAAT</Text>
+              {isListingPromoted(listing) ? (
+                <Text style={styles.promoted}>{PROMOTION_BADGE_LABEL}</Text>
               ) : null}
               <Text style={styles.price}>{formatPrice(listing.price)}</Text>
               <Text style={styles.meta}>
@@ -95,7 +101,7 @@ export const ListingCard = memo(
       <View style={styles.card}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${listing.brand} ${listing.model} ilanını aç`}
+          accessibilityLabel={`${listing.title ?? `${listing.brand} ${listing.model}`} ilanını aç`}
           onPress={onPress}
           style={({ pressed }) => [styles.cardMain, pressed && styles.pressed]}
         >
@@ -122,10 +128,14 @@ export const ListingCard = memo(
           <View style={styles.content}>
             <Text style={styles.title}>
               {isChampion ? <Text style={styles.champion}>♛ </Text> : null}
-              {listing.brand} {listing.model}
-              {listing.specialName ? ` ${listing.specialName}` : ""}{" "}
-              {listing.trim}
+              {listing.title ?? `${listing.brand} ${listing.model}${listing.specialName ? ` ${listing.specialName}` : ""} ${listing.trim}`}
             </Text>
+
+            {listing.galleryTier === 2 && (
+              <View style={styles.proBadgeVertical}>
+                <Text style={styles.proBadgeTextVertical}>PRO GALERİ</Text>
+              </View>
+            )}
             <Text style={styles.price}>{formatPrice(listing.price)}</Text>
             <View style={styles.facts}>
               <Text style={styles.fact}>{listing.year}</Text>
@@ -278,6 +288,14 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
     marginTop: 4,
   },
+  vipBadge: { flexDirection: 'row', alignItems: 'center', gap: 2, alignSelf: 'flex-start', backgroundColor: '#FFF9E5', paddingHorizontal: 4, paddingVertical: 2, borderRadius: 4, marginTop: 2, marginBottom: 2, borderWidth: 1, borderColor: '#FFE4B5' },
+  vipBadgeText: { color: '#B8860B', fontSize: 7, fontWeight: '900' },
+  proBadge: { alignSelf: 'flex-start', backgroundColor: '#F0F8FF', paddingHorizontal: 4, paddingVertical: 2, borderRadius: 4, marginTop: 2, marginBottom: 2, borderWidth: 1, borderColor: '#B0E0E6' },
+  proBadgeText: { color: '#4682B4', fontSize: 7, fontWeight: '900' },
+  vipBadgeVertical: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', backgroundColor: '#FFF9E5', paddingHorizontal: 6, paddingVertical: 3, borderRadius: 4, marginTop: 4, marginBottom: 2, borderWidth: 1, borderColor: '#FFE4B5' },
+  vipBadgeTextVertical: { color: '#B8860B', fontSize: 8, fontWeight: '900' },
+  proBadgeVertical: { alignSelf: 'flex-start', backgroundColor: '#F0F8FF', paddingHorizontal: 6, paddingVertical: 3, borderRadius: 4, marginTop: 4, marginBottom: 2, borderWidth: 1, borderColor: '#B0E0E6' },
+  proBadgeTextVertical: { color: '#4682B4', fontSize: 8, fontWeight: '900' },
 });
 
 const rarityLabel = (rarity: NonNullable<Listing["rarity"]>) =>

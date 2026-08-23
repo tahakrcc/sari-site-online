@@ -11,7 +11,7 @@ import { MarketHeader } from "@/components/ui/MarketHeader";
 import { colors, spacing } from "@/constants/theme";
 import { formatPrice } from "@/data/mock";
 import { reviewTags } from "@/data/reputation";
-import { useMyTransactions, useReviewMutations } from "@/hooks/api";
+import { useMyTransaction, useReviewMutations } from "@/hooks/api";
 import { useVehicleById } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
 import { ReviewTagId, TradeRating } from "@/types/reputation";
@@ -24,8 +24,7 @@ export default function ReviewTransactionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
-  const transactions = useMyTransactions();
-  const raw = transactions.find((item) => item.id === id);
+  const raw = useMyTransaction(id);
   const transaction = raw
     ? {
         id: raw.id,

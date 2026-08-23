@@ -17,17 +17,14 @@ export const recent = query({
       const vehicle = await ctx.db
         .query('vehicles')
         .withIndex('by_gameId', (q) => q.eq('gameId', tx.vehicleGameId))
-        .unique();
+        .first();
       if (!vehicle) continue;
       const special = vehicle.specialName ? ` ${vehicle.specialName}` : '';
       sales.push({
         id: `activity-${tx._id}`,
-        type: tx.source === 'auction' ? ('auction' as const) : ('sale' as const),
-        accent: tx.source === 'auction' ? 'AÇIK ARTIRMA' : 'SATILDI',
-        text:
-          tx.source === 'auction'
-            ? `${vehicle.brand} ${vehicle.model}${special} açık artırmada ${tx.buyerName} oyuncusuna satıldı`
-            : `${tx.buyerName}, ${vehicle.brand} ${vehicle.model} satın aldı`,
+        type: 'sale' as const,
+        accent: 'SATILDI',
+        text: `${tx.buyerName}, ${vehicle.brand} ${vehicle.model}${special} satın aldı`,
         price: tx.price,
         occurredAt: iso(tx.completedAt),
         vehicleId: vehicle.gameId,
@@ -42,7 +39,7 @@ export const recent = query({
         id: `activity-${l._id}`,
         type: 'listing' as const,
         accent: 'YENİ İLAN',
-        text: `${l.sellerName}, ${l.brand} ${l.model} ilanını yayınladı`,
+        text: `${l.sellerName}, ${l.title ?? `${l.brand} ${l.model}`} ilanını yayınladı`,
         price: l.price,
         occurredAt: iso(l.publishedAt),
         vehicleId: l.vehicleGameId,

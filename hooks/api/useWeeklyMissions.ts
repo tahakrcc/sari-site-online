@@ -1,9 +1,11 @@
 import { useMutation, useQuery } from 'convex/react';
 
 import { api } from '@/convex/_generated/api';
+import { useUtcWeekRefreshKey } from '@/hooks/useClockRefresh';
 
 export function useWeeklyMissions() {
-  return useQuery(api.weeklyMissions.status);
+  const refreshKey = useUtcWeekRefreshKey();
+  return useQuery(api.weeklyMissions.status, { refreshKey });
 }
 
 export function useClaimWeeklyMission() {

@@ -1,52 +1,36 @@
-import { useState } from 'react';
-import { useMutation, useQuery } from 'convex/react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState, useRef } from 'react';
+import { useAction, useMutation, useQuery } from 'convex/react';
 
 import { api } from '../../../convex/_generated/api';
+import type { Id } from '../../../convex/_generated/dataModel';
+import { uploadBlobWithTimeout } from '../lib/upload';
 
 const FUELS = ['Benzin', 'Dizel', 'Hibrit', 'Elektrik'];
 const TRANSMISSIONS = ['Otomatik', 'Manuel'];
-const BODY_TYPES = ['Sedan', 'Hatchback', 'SUV', 'Pickup', 'Coupe', 'Station'];
-const CATEGORIES = ['automobile', 'suv', 'electric', 'motorcycle', 'marine', 'atv', 'utv', 'caravan'];
+const BODY_TYPES = [
+  'Sedan', 'Hatchback', 'SUV', 'Pickup', 'Coupe', 'Station', 'Station Wagon',
+  'Elektrikli Sedan', 'Elektrikli SUV', 'Naked', 'Sport', 'Touring', 'Day Cruiser',
+  'Motoryat', 'RIB', 'Arazi ATV', 'Sport UTV', 'İş UTV', 'Motokaravan', 'Çekme Karavan',
+  'Motosiklet', 'Tekne', 'ATV', 'UTV', 'Karavan', 'Klasik', 'Ticari',
+];
+const CATEGORIES = ['automobile', 'suv', 'electric', 'motorcycle', 'marine', 'atv', 'utv', 'caravan', 'classic', 'commercial'];
+const RAW_LIMIT = 80 * 1024 * 1024;
 
-// Adım 1: Katalog kaydı — marka + model + 3D + temel özellikler. Sonra bu modelden
-// (İlan Oluştur sayfasında) araç/ilan üretilir.
+const formatBytes = (bytes?: number) => bytes == null ? '—' : `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+const cleanSlug = (value: string) => value.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+
 export function AddModel() {
   const genUploadUrl = useMutation(api.vehicleModels.adminGenerateUploadUrl);
-  const registerModel = useMutation(api.vehicleModels.adminRegister);
+  const optimizeModel = useAction(api.vehicleModelProcessing.optimizeAndRegister);
+  const verifyAdminImage = useAction(api.imageProcessing.verifyAdminImage);
   const addModel = useMutation(api.catalog.addModel);
+  const removeModel = useMutation(api.catalog.removeModel);
   const importDefaults = useMutation(api.catalog.importDefaults);
   const addPhoto = useMutation(api.catalog.addPhoto);
   const removePhoto = useMutation(api.catalog.removePhoto);
   const catalog = useQuery(api.catalog.list);
-  const [importMsg, setImportMsg] = useState('');
-  const [photoModelId, setPhotoModelId] = useState('');
-  const [photoBusy, setPhotoBusy] = useState('');
-  const photoModel = catalog?.find((c) => c.id === photoModelId);
 
-  const uploadPhotos = async (files: FileList | null) => {
-    if (!files || !photoModelId) return;
-    setPhotoBusy(`0/${files.length}`);
-    let done = 0;
-    for (const file of Array.from(files)) {
-      try {
-        const url = await genUploadUrl({});
-        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': file.type || 'image/jpeg' }, body: file });
-        const { storageId } = await res.json();
-        await addPhoto({ id: photoModelId as never, storageId });
-        done += 1;
-        setPhotoBusy(`${done}/${files.length}`);
-      } catch { /* tek foto hatası diğerlerini durdurmasın */ }
-    }
-    setPhotoBusy('');
-  };
-
-  const doImport = async () => {
-    setImportMsg('İçe aktarılıyor…');
-    try { const r = await importDefaults({}); setImportMsg(`${r.added} model eklendi (toplam katalog: ${r.total}).`); }
-    catch (e) { setImportMsg(e instanceof Error ? e.message : 'İçe aktarma başarısız.'); }
-  };
-
+  const [editingId, setEditingId] = useState<Id<'vehicleCatalog'> | null>(null);
   const [brand, setBrand] = useState('');
   const [model, setModel] = useState('');
   const [slug, setSlug] = useState('');
@@ -54,109 +38,223 @@ export function AddModel() {
   const [bodyType, setBodyType] = useState('Sedan');
   const [defaultFuel, setDefaultFuel] = useState('Benzin');
   const [defaultTransmission, setDefaultTransmission] = useState('Otomatik');
-  const [baseMarketValue, setBaseMarketValue] = useState(1500000);
+  const [baseMarketValue, setBaseMarketValue] = useState(1_500_000);
+  const [previewUrl, setPreviewUrl] = useState('');
   const [uploadState, setUploadState] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [importMsg, setImportMsg] = useState('');
+  const [photoModelId, setPhotoModelId] = useState<Id<'vehicleCatalog'> | ''>('');
+  const [photoBusy, setPhotoBusy] = useState('');
+  const [autoPhotoStatus, setAutoPhotoStatus] = useState('');
+  const viewerRef = useRef<any>(null);
+  const photoModel = catalog?.find((item) => item.id === photoModelId);
+
+  useEffect(() => () => {
+    if (previewUrl.startsWith('blob:')) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
+
+  useEffect(() => {
+    if (previewUrl) void import('@google/model-viewer');
+  }, [previewUrl]);
+
+  const resetForm = () => {
+    setEditingId(null); setBrand(''); setModel(''); setSlug('');
+    setCategory('automobile'); setBodyType('Sedan'); setDefaultFuel('Benzin');
+    setDefaultTransmission('Otomatik'); setBaseMarketValue(1_500_000);
+    setPreviewUrl(''); setUploadState(''); setErr(''); setMsg('');
+  };
 
   const upload3d = async (file: File | null) => {
     if (!file) return;
-    setErr(''); setUploadState('Yükleniyor…');
+    setErr(''); setMsg(''); setPreviewUrl(URL.createObjectURL(file));
     try {
-      const url = await genUploadUrl({});
-      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': file.type || 'model/gltf-binary' }, body: file });
-      const { storageId } = await res.json();
-      const s = (slug.trim() || `${brand}-${model}`).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
-      const saved = await registerModel({ slug: s, storageId });
-      setSlug(saved);
-      setUploadState(`Yüklendi ✓ slug: ${saved}`);
+      if (!file.name.toLowerCase().endsWith('.glb')) throw new Error('Yalnızca .glb dosyası yüklenebilir.');
+      if (file.size > RAW_LIMIT) throw new Error('Ham GLB dosyası en fazla 80 MB olabilir.');
+      const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+      const validHeader = header.length === 12
+        && header[0] === 0x67 && header[1] === 0x6c && header[2] === 0x54 && header[3] === 0x46
+        && new DataView(header.buffer).getUint32(4, true) === 2;
+      if (!validHeader) throw new Error('Dosya geçerli bir GLB 2.0 modeli değil.');
+      const targetSlug = cleanSlug(slug.trim() || `${brand}-${model}`);
+      if (targetSlug.length < 2) throw new Error('Önce marka/model veya geçerli bir slug gir.');
+
+      setUploadState(`Ham model yükleniyor (${formatBytes(file.size)})…`);
+      const { uploadUrl, token } = await genUploadUrl({ purpose: 'vehicle_model', targetKey: targetSlug });
+      const storageId = await uploadBlobWithTimeout(uploadUrl, file, 'model/gltf-binary', 60_000);
+
+      setUploadState('Sunucuda doğrulanıyor ve WebP 1024 standardına sıkıştırılıyor…');
+      const result = await optimizeModel({ slug: targetSlug, rawStorageId: storageId, uploadToken: token, originalFileName: file.name });
+      setSlug(result.slug); setPreviewUrl(result.url);
+      const savedPercent = result.originalSize > 0 ? Math.max(0, Math.round((1 - result.optimizedSize / result.originalSize) * 100)) : 0;
+      setUploadState(`Hazır ✓ ${formatBytes(result.originalSize)} → ${formatBytes(result.optimizedSize)} (%${savedPercent} küçüldü) · ${result.meshCount} mesh · WebP 1024`);
+    } catch (error) {
+      setUploadState(''); setErr(error instanceof Error ? error.message : '3D yükleme başarısız.');
+    }
+  };
+
+  const setPhotos = useMutation(api.catalog.setPhotos);
+
+  const autoCapturePhotos = async (modelId: Id<'vehicleCatalog'>) => {
+    if (!viewerRef.current) return;
+    setAutoPhotoStatus('Otomatik fotoğraflar çekiliyor (0/4)...');
+    try {
+      const angles = [
+        '45deg 75deg 115%',    // Ön çapraz
+        '-45deg 75deg 115%',   // Diğer ön çapraz
+        '135deg 75deg 115%',   // Arka çapraz
+        '-135deg 75deg 115%',  // Diğer arka çapraz
+      ];
+      let done = 0;
+      const storageIds: Id<'_storage'>[] = [];
+      for (const angle of angles) {
+        viewerRef.current.cameraOrbit = angle;
+        await new Promise((r) => setTimeout(r, 600)); // Render beklemesi
+        const blob = await viewerRef.current.toBlob({ idealAspect: true });
+        if (!blob) throw new Error('Fotoğraf alınamadı.');
+        
+        const img = await createImageBitmap(blob);
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0);
+        }
+        const finalBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
+        if (!finalBlob) throw new Error('WebP oluşturulamadı.');
+        
+        const { uploadUrl, token } = await genUploadUrl({ purpose: 'catalog_photo', targetKey: String(modelId) });
+        const storageId = await uploadBlobWithTimeout(uploadUrl, finalBlob, 'image/webp');
+        await verifyAdminImage({ token, storageId, purpose: 'catalog_photo', targetKey: String(modelId) });
+        storageIds.push(storageId);
+        done++;
+        setAutoPhotoStatus(`Otomatik fotoğraflar çekiliyor (${done}/4)...`);
+      }
+      await setPhotos({ id: modelId, storageIds });
+      setAutoPhotoStatus('Otomatik fotoğraflar başarıyla kaydedildi ✓');
+      setTimeout(() => setAutoPhotoStatus(''), 3000);
     } catch (e) {
-      setUploadState('');
-      setErr(e instanceof Error ? e.message : '3D yükleme başarısız.');
+      console.error(e);
+      setAutoPhotoStatus('Otomatik fotoğraf çekimi başarısız oldu.');
     }
   };
 
   const save = async () => {
-    setErr(''); setMsg(''); setBusy(true);
+    setErr(''); setMsg(''); setBusy(true); setAutoPhotoStatus('');
     try {
-      await addModel({ brand, model, model3d: slug, category, bodyType, defaultFuel, defaultTransmission, baseMarketValue: Number(baseMarketValue) });
-      setMsg(`${brand} ${model} katalog kaydı eklendi ✓ Artık "İlan Oluştur"dan araç üretebilirsin.`);
-      setBrand(''); setModel(''); setSlug(''); setUploadState('');
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Kaydedilemedi.');
-    } finally { setBusy(false); }
+      const savedModelId = await addModel({ id: editingId ?? undefined, brand, model, model3d: slug, category, bodyType, defaultFuel, defaultTransmission, baseMarketValue: Number(baseMarketValue) });
+      setMsg(`${brand} ${model} ${editingId ? 'güncellendi' : 'kataloğa eklendi'} ✓`);
+      
+      if (previewUrl && savedModelId) {
+        await autoCapturePhotos(savedModelId);
+      }
+
+      if (!editingId) { setBrand(''); setModel(''); setSlug(''); setPreviewUrl(''); setUploadState(''); }
+    } catch (error) { setErr(error instanceof Error ? error.message : 'Kaydedilemedi.'); }
+    finally { setBusy(false); }
   };
 
-  return (
-    <>
-        <section className="card form">
-          <h2>Yeni Katalog Modeli</h2>
-          <div className="row2">
-            <div className="field"><label>Marka</label><input value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="Renoo" /></div>
-            <div className="field"><label>Model</label><input value={model} onChange={(e) => setModel(e.target.value)} placeholder="Klio" /></div>
-          </div>
-          <div className="row3">
-            <div className="field"><label>Kategori</label><select value={category} onChange={(e) => setCategory(e.target.value)}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></div>
-            <div className="field"><label>Kasa</label><select value={bodyType} onChange={(e) => setBodyType(e.target.value)}>{BODY_TYPES.map((c) => <option key={c}>{c}</option>)}</select></div>
-            <div className="field"><label>Baz piyasa değeri (₺)</label><input type="number" value={baseMarketValue} onChange={(e) => setBaseMarketValue(Number(e.target.value))} /></div>
-          </div>
-          <div className="row2">
-            <div className="field"><label>Varsayılan yakıt</label><select value={defaultFuel} onChange={(e) => setDefaultFuel(e.target.value)}>{FUELS.map((c) => <option key={c}>{c}</option>)}</select></div>
-            <div className="field"><label>Varsayılan vites</label><select value={defaultTransmission} onChange={(e) => setDefaultTransmission(e.target.value)}>{TRANSMISSIONS.map((c) => <option key={c}>{c}</option>)}</select></div>
-          </div>
+  const beginEdit = (item: NonNullable<typeof catalog>[number]) => {
+    setEditingId(item.id); setBrand(item.brand); setModel(item.model); setSlug(item.model3d);
+    setCategory(item.category); setBodyType(item.bodyType); setDefaultFuel(item.defaultFuel);
+    setDefaultTransmission(item.defaultTransmission); setBaseMarketValue(item.baseMarketValue);
+    setPreviewUrl(item.modelUrl ?? '');
+    setUploadState(item.optimizedSize ? `Kayıtlı model: ${formatBytes(item.optimizedSize)} · ${item.optimization ?? 'optimize'}` : 'Kayıtlı model seçildi.');
+    setMsg(''); setErr(''); window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
-          <h2 style={{ marginTop: 18 }}>3D Model (.glb)</h2>
-          <div className="row2">
-            <div className="field"><label>Slug (boşsa marka-model)</label><input value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="renoo-klio" /></div>
-            <div className="field"><label>Dosya</label><input type="file" accept=".glb,model/gltf-binary" onChange={(e) => upload3d(e.target.files?.[0] ?? null)} /></div>
-          </div>
-          {uploadState ? <p className="muted">{uploadState}</p> : null}
+  const deleteCatalogModel = async (id: Id<'vehicleCatalog'>, title: string) => {
+    if (!window.confirm(`${title} katalogdan silinsin mi? Kullanımdaki araçların 3D dosyası korunur.`)) return;
+    setErr('');
+    try {
+      const result = await removeModel({ id });
+      if (editingId === id) resetForm();
+      setMsg(result.modelFileRemoved ? `${title} ve kullanılmayan 3D dosyası silindi.` : `${title} silindi; kullanımda olan 3D dosyası korundu.`);
+    } catch (error) { setErr(error instanceof Error ? error.message : 'Model silinemedi.'); }
+  };
 
-          {err ? <p className="error">{err}</p> : null}
-          {msg ? <p className="ok">{msg}</p> : null}
-          <button className="btn primary big" disabled={busy || !brand || !model || !slug} onClick={save}>{busy ? 'Kaydediliyor…' : 'Katalog Modelini Kaydet'}</button>
-        </section>
+  const uploadPhotos = async (files: FileList | null) => {
+    if (!files || !photoModelId) return;
+    setPhotoBusy(`0/${files.length}`); setErr('');
+    let done = 0;
+    for (const file of Array.from(files)) {
+      try {
+        const { uploadUrl, token } = await genUploadUrl({ purpose: 'catalog_photo', targetKey: String(photoModelId) });
+        const storageId = await uploadBlobWithTimeout(uploadUrl, file, file.type || 'image/jpeg');
+        await verifyAdminImage({ token, storageId, purpose: 'catalog_photo', targetKey: String(photoModelId) });
+        await addPhoto({ id: photoModelId, storageId });
+        done += 1; setPhotoBusy(`${done}/${files.length}`);
+      } catch (error) { setErr(error instanceof Error ? error.message : 'Bir fotoğraf yüklenemedi.'); }
+    }
+    setPhotoBusy('');
+  };
 
-        <section className="card">
-          <div className="dmg-head">
-            <h2>Kayıtlı Modeller ({catalog?.length ?? 0})</h2>
-            <button className="btn" onClick={doImport}>Mevcut katalogu içe aktar (48)</button>
-          </div>
-          {importMsg ? <p className="muted">{importMsg}</p> : null}
-          {catalog === undefined ? <p className="muted">Yükleniyor…</p> : catalog.length === 0 ? <p className="muted">Henüz model yok.</p> : (
-            <table className="tbl"><thead><tr><th>Marka</th><th>Model</th><th>3D slug</th><th>Kategori</th></tr></thead>
-              <tbody>{catalog.map((c) => <tr key={c.id}><td>{c.brand}</td><td>{c.model}</td><td className="muted">{c.model3d}</td><td>{c.photos.length} 📷</td></tr>)}</tbody>
-            </table>
-          )}
-        </section>
+  const doImport = async () => {
+    setImportMsg('İçe aktarılıyor…');
+    try { const result = await importDefaults({}); setImportMsg(`${result.added} model eklendi (toplam varsayılan: ${result.total}).`); }
+    catch (error) { setImportMsg(error instanceof Error ? error.message : 'İçe aktarma başarısız.'); }
+  };
 
-        <section className="card form">
-          <h2>Model Fotoğrafları</h2>
-          <p className="hint">Modele fotoğraf yükle; ilan oluştururken bu fotoğraflar otomatik ilana eklenir.</p>
-          <div className="field"><label>Model</label>
-            <select value={photoModelId} onChange={(e) => setPhotoModelId(e.target.value)}>
-              <option value="">— model seç —</option>
-              {catalog?.map((c) => <option key={c.id} value={c.id}>{c.brand} {c.model} ({c.photos.length} foto)</option>)}
-            </select>
-          </div>
-          {photoModel && (
-            <>
-              <div className="field"><label>Fotoğraf ekle (birden çok seçebilirsin)</label>
-                <input type="file" accept="image/*" multiple onChange={(e) => uploadPhotos(e.target.files)} />
-              </div>
-              {photoBusy ? <p className="muted">Yükleniyor {photoBusy}…</p> : null}
-              <div className="photo-grid">
-                {photoModel.photos.length === 0 ? <p className="muted">Bu modelde henüz foto yok.</p> : photoModel.photos.map((p) => (
-                  <div key={p.id} className="photo-thumb">
-                    {p.url ? <img src={p.url} alt="" /> : null}
-                    <button className="photo-del" onClick={() => removePhoto({ id: photoModel.id as never, storageId: p.id })}>✕</button>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </section>
-      </>
-  );
+  return <>
+    <section className="card form">
+      <div className="dmg-head"><h2>{editingId ? 'Katalog Modelini Düzenle' : 'Yeni Katalog Modeli'}</h2>{editingId ? <button className="btn" onClick={resetForm}>Yeni modele geç</button> : null}</div>
+      <div className="row2">
+        <div className="field"><label>Marka</label><input value={brand} onChange={(event) => setBrand(event.target.value)} placeholder="Renoo" /></div>
+        <div className="field"><label>Model</label><input value={model} onChange={(event) => setModel(event.target.value)} placeholder="Klio" /></div>
+      </div>
+      <div className="row3">
+        <div className="field"><label>Kategori</label><select value={category} onChange={(event) => setCategory(event.target.value)}>{CATEGORIES.map((value) => <option key={value}>{value}</option>)}</select></div>
+        <div className="field"><label>Kasa</label><select value={bodyType} onChange={(event) => setBodyType(event.target.value)}>{BODY_TYPES.map((value) => <option key={value}>{value}</option>)}</select></div>
+        <div className="field"><label>Baz piyasa değeri (₺)</label><input type="number" value={baseMarketValue} onChange={(event) => setBaseMarketValue(Number(event.target.value))} /></div>
+      </div>
+      <div className="row2">
+        <div className="field"><label>Varsayılan yakıt</label><select value={defaultFuel} onChange={(event) => setDefaultFuel(event.target.value)}>{FUELS.map((value) => <option key={value}>{value}</option>)}</select></div>
+        <div className="field"><label>Varsayılan vites</label><select value={defaultTransmission} onChange={(event) => setDefaultTransmission(event.target.value)}>{TRANSMISSIONS.map((value) => <option key={value}>{value}</option>)}</select></div>
+      </div>
+
+      <h2 style={{ marginTop: 18 }}>3D Model (.glb)</h2>
+      <p className="hint">Yeni yüklemeler GLB 2.0 doğrulamasından geçer; dokular WebP 1024'e çevrilir ve çıktı 12 MB'ı aşamaz. Draco kullanılmadığı için mobil uyumluluk korunur.</p>
+      <div className="row2">
+        <div className="field"><label>Slug (boşsa marka-model)</label><input value={slug} onChange={(event) => setSlug(cleanSlug(event.target.value))} placeholder="renoo-klio" /></div>
+        <div className="field"><label>Ham GLB (en fazla 80 MB)</label><input type="file" accept=".glb,model/gltf-binary" onChange={(event) => void upload3d(event.target.files?.[0] ?? null)} /></div>
+      </div>
+      {previewUrl ? <div style={{ height: 360, border: '1px solid var(--line)', borderRadius: 12, overflow: 'hidden', background: '#FFFFFF', marginBottom: 16 }}>
+        <model-viewer ref={viewerRef} src={previewUrl} alt={`${brand} ${model} 3D önizleme`} camera-controls auto-rotate shadow-intensity="1" exposure="1" style={{ width: '100%', height: '100%', backgroundColor: '#FFFFFF' }} />
+      </div> : null}
+      {uploadState ? <p className="ok">{uploadState}</p> : null}
+      {autoPhotoStatus ? <p className="ok">{autoPhotoStatus}</p> : null}
+      {err ? <p className="error">{err}</p> : null}{msg ? <p className="ok">{msg}</p> : null}
+      <button className="btn primary big" disabled={busy || !brand || !model || !slug || uploadState.includes('…')} onClick={() => void save()}>{busy ? 'Kaydediliyor…' : editingId ? 'Değişiklikleri Kaydet' : 'Katalog Modelini Kaydet'}</button>
+    </section>
+
+    <section className="card">
+      <div className="dmg-head"><h2>Kayıtlı Modeller ({catalog?.length ?? 0})</h2><button className="btn" onClick={() => void doImport()}>Mevcut katalogu içe aktar (48)</button></div>
+      {importMsg ? <p className="muted">{importMsg}</p> : null}
+      {catalog === undefined ? <p className="muted">Yükleniyor…</p> : catalog.length === 0 ? <p className="muted">Henüz model yok.</p> : <table className="tbl">
+        <thead><tr><th>Marka / Model</th><th>3D</th><th>Kategori</th><th>Foto</th><th>İşlem</th></tr></thead>
+        <tbody>{catalog.map((item) => <tr key={item.id}>
+          <td>{item.brand} {item.model}</td><td><span className="muted">{item.model3d}</span><br /><small>{formatBytes(item.optimizedSize)} · {item.optimization ?? 'eski kayıt'}</small></td>
+          <td>{item.category}</td><td>{item.photos.length} 📷</td><td><button className="btn" onClick={() => beginEdit(item)}>Düzenle</button>{' '}<button className="btn" onClick={() => void deleteCatalogModel(item.id, `${item.brand} ${item.model}`)}>Sil</button></td>
+        </tr>)}</tbody>
+      </table>}
+    </section>
+
+    <section className="card form">
+      <h2>Model Fotoğrafları</h2><p className="hint">Modele fotoğraf yükle; araç/ilan üretirken otomatik eklenir.</p>
+      <div className="field"><label>Model</label><select value={photoModelId} onChange={(event) => setPhotoModelId(event.target.value as Id<'vehicleCatalog'> | '')}>
+        <option value="">— model seç —</option>{catalog?.map((item) => <option key={item.id} value={item.id}>{item.brand} {item.model} ({item.photos.length} foto)</option>)}
+      </select></div>
+      {photoModel ? <>
+        <div className="field"><label>Fotoğraf ekle</label><input type="file" accept="image/*" multiple onChange={(event) => void uploadPhotos(event.target.files)} /></div>
+        {photoBusy ? <p className="muted">Yükleniyor {photoBusy}…</p> : null}
+        <div className="photo-grid">{photoModel.photos.length === 0 ? <p className="muted">Bu modelde henüz foto yok.</p> : photoModel.photos.map((photo) => <div key={photo.id} className="photo-thumb">
+          {photo.url ? <img src={photo.url} alt="" /> : null}<button className="photo-del" onClick={() => void removePhoto({ id: photoModel.id, storageId: photo.id })}>✕</button>
+        </div>)}</div>
+      </> : null}
+    </section>
+  </>;
 }

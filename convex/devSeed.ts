@@ -2,6 +2,7 @@ import { v } from 'convex/values';
 import { internalMutation } from './_generated/server';
 import { synthesizeCondition, BODY_PARTS } from './lib/inspection';
 
+
 // Katalogdaki 48 model (glb'si olanlar). brand/model istemcideki vehicleModelSlug ile
 // eşleşir; detay ekranı 3D'yi buradan çözer. Convex `@/data` alias'ını import edemediği
 // için katalog burada özet biçimde yinelenir.
@@ -97,8 +98,8 @@ export const normalizeToCatalog = internalMutation({
   },
 });
 
-// 3D modeli OLMAYAN (katalog dışı) tüm araç + ilanları siler. Bağlı açık artırma,
-// ekspertiz ve favori/izleme kayıtları da temizlenir ki kırık referans kalmasın.
+// 3D modeli OLMAYAN (katalog dışı) tüm araç + ilanları siler. Bağlı ekspertiz
+// ve favori/izleme kayıtları da temizlenir ki kırık referans kalmasın.
 // Çalıştır: `npx convex run devSeed:deleteNon3D`
 export const deleteNon3D = internalMutation({
   args: {},
@@ -128,15 +129,11 @@ export const deleteNon3D = internalMutation({
     for (const c of await ctx.db.query('vehicleConditions').collect()) {
       if (removedVehicleIds.has(c.vehicleGameId)) await ctx.db.delete(c._id);
     }
-    let auctionsDeleted = 0;
-    for (const a of await ctx.db.query('auctions').collect()) {
-      if (removedVehicleIds.has(a.vehicleGameId)) { await ctx.db.delete(a._id); auctionsDeleted += 1; }
-    }
     for (const f of await ctx.db.query('favorites').collect()) {
       if (removedVehicleIds.has(f.vehicleGameId)) await ctx.db.delete(f._id);
     }
 
-    return { vehiclesDeleted, listingsDeleted, auctionsDeleted };
+    return { vehiclesDeleted, listingsDeleted };
   },
 });
 
@@ -151,8 +148,8 @@ export const reseedFull = internalMutation({
   handler: async (ctx, { perModel }) => {
     const N = Math.max(1, Math.min(10, perModel ?? 5));
 
-    // 1) Temiz sayfa — tüm araç/ilan/durum/açık artırma/favori sil.
-    for (const t of ['listings', 'vehicles', 'vehicleConditions', 'auctions', 'favorites'] as const) {
+    // 1) Temiz sayfa — tüm araç/ilan/durum/favori kayıtlarını sil.
+    for (const t of ['listings', 'vehicles', 'vehicleConditions', 'favorites'] as const) {
       for (const row of await ctx.db.query(t).collect()) await ctx.db.delete(row._id);
     }
 
@@ -224,15 +221,19 @@ export const reseedFull = internalMutation({
           createdAt: now,
         });
         await ctx.db.insert('vehicleConditions', { vehicleGameId: gameId, ...cond });
+        const location = CITIES[Math.floor(rnd() * CITIES.length)];
+        const lGameId = `system-${gameId.toLowerCase()}`;
+        const searchTokens = `${row.brand} ${row.model} Standart ${categoryLabel} ${location} ${lGameId}`.toLowerCase();
         await ctx.db.insert('listings', {
-          gameId: `system-${gameId.toLowerCase()}`, vehicleGameId: gameId, brand: row.brand, model: row.model,
-          trim: 'Standart', year, mileage, price, location: CITIES[Math.floor(rnd() * CITIES.length)],
+          gameId: lGameId, vehicleGameId: gameId, brand: row.brand, model: row.model,
+          trim: 'Standart', year, mileage, price, location,
           sellerType: 'system', sellerId: 'system-market', sellerName: 'Sistem Pazarı', sellerRating: 5,
           status: 'active', featured: rnd() < 0.12, fuel: row.fuel, transmission: 'Otomatik',
           color: COLORS[Math.floor(rnd() * COLORS.length)].v, category: row.category, categoryLabel,
           bodyType: row.bodyType, usageLabel, description, rarity: 'standard',
-          sellerDeclaration: declaration, exchange: rnd() < 0.3,
+          sellerDeclaration: declaration,
           postedAtLabel: 'Şimdi', publishedAt: now - created * 30_000,
+          searchTokens,
         });
         created += 1;
       }
@@ -293,16 +294,46 @@ export const reseedShowroom = internalMutation({
         vehicleGameId: gameId,
         ...synthesizeCondition({ gameId, rarity: 'standard', mileage }),
       });
+      const location = CITIES[i % CITIES.length];
+      const lGameId = `system-${gameId.toLowerCase()}`;
+      const searchTokens = `${row.brand} ${row.model} Standart ${categoryLabel} ${location} ${lGameId}`.toLowerCase();
       await ctx.db.insert('listings', {
-        gameId: `system-${gameId.toLowerCase()}`, vehicleGameId: gameId, brand: row.brand, model: row.model,
-        trim: 'Standart', year, mileage, price: row.price, location: CITIES[i % CITIES.length],
+        gameId: lGameId, vehicleGameId: gameId, brand: row.brand, model: row.model,
+        trim: 'Standart', year, mileage, price: row.price, location,
         sellerType: 'system', sellerId: 'system-market', sellerName: 'Sistem Pazarı', sellerRating: 5,
         status: 'active', featured: i % 7 === 0, fuel: row.fuel, transmission: 'Otomatik', color: color.v,
         category: row.category, categoryLabel, bodyType: row.bodyType, usageLabel,
         postedAtLabel: 'Şimdi', publishedAt: now - i * 60_000,
+        searchTokens,
       });
       created += 1;
     }
     return { created };
   },
+});
+
+import { CATALOG_SEED } from "./lib/catalogSeed";
+export const importCatalog = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    let added = 0;
+    for (const s of CATALOG_SEED) {
+      const existing = await ctx.db.query('vehicleCatalog').withIndex('by_model3d', q => q.eq('model3d', s.model3d)).first();
+      if (existing) continue;
+      await ctx.db.insert('vehicleCatalog', {
+        brand: s.brand,
+        model: s.model,
+        normalizedKey: s.brand.toLowerCase() + '_' + s.model.toLowerCase(),
+        model3d: s.model3d,
+        category: s.category,
+        bodyType: s.bodyType,
+        defaultFuel: s.defaultFuel,
+        defaultTransmission: s.defaultTransmission,
+        baseMarketValue: s.baseMarketValue,
+        createdAt: Date.now(),
+      });
+      added++;
+    }
+    return added;
+  }
 });

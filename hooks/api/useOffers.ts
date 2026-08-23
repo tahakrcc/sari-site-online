@@ -13,6 +13,9 @@ const toVehicleOffer = (offer: any): VehicleOffer => ({
     ...event,
     createdAt: new Date(event.createdAt).toISOString(),
   })),
+  otherAvatar: offer.otherAvatar,
+  otherFrame: offer.otherFrame,
+  otherBadge: offer.otherBadge,
 });
 
 export function useOffersForListing(listingId?: string): VehicleOffer[] {

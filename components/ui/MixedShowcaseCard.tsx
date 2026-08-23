@@ -12,7 +12,7 @@ export type MixedShowcaseItem = { kind: 'vehicle'; id: string; listing: Listing 
 
 export function MixedShowcaseCard({ item, onPress }: { item: MixedShowcaseItem; onPress: () => void }) {
   const listing = item.listing;
-  const title = `${listing.brand} ${listing.model} ${listing.trim}`;
+  const title = listing.title ?? `${listing.brand} ${listing.model} ${listing.trim}`;
   const category = listing.categoryLabel ?? 'Vasıta';
   const facts = `${listing.year} · ${formatMileage(listing.mileage)} · ${listing.transmission}`;
   const visual = <VehiclePhoto photoUrls={listing.photoUrls} label={listing.categoryLabel} compact style={styles.coverImage} />;

@@ -1,10 +1,18 @@
 import { Id } from '../_generated/dataModel';
-import { MutationCtx } from '../_generated/server';
+import { internalMutation, MutationCtx } from '../_generated/server';
+import { internal } from '../_generated/api';
+import { v } from 'convex/values';
 
-const FOLLOWER_SCAN_LIMIT = 500;
-const NOTIFICATION_LIMIT = 100;
+const FOLLOWER_PAGE_SIZE = 100;
 
-export async function notifyGalleryFollowers(
+const followerPayload = v.object({
+  title: v.string(),
+  message: v.string(),
+  listingGameId: v.optional(v.string()),
+  vehicleGameId: v.optional(v.string()),
+});
+
+async function notifyFollowerPage(
   ctx: MutationCtx,
   galleryOwnerId: Id<'players'>,
   payload: {
@@ -13,11 +21,13 @@ export async function notifyGalleryFollowers(
     listingGameId?: string;
     vehicleGameId?: string;
   },
+  cursor: string | null,
 ) {
-  const players = await ctx.db.query('players').take(FOLLOWER_SCAN_LIMIT);
-  const followers = players
-    .filter((player) => player.followingPlayerIds.includes(galleryOwnerId))
-    .slice(0, NOTIFICATION_LIMIT);
+  const page = await ctx.db.query('playerFollows')
+    .withIndex('by_followed', (q) => q.eq('followedId', galleryOwnerId))
+    .paginate({ cursor, numItems: FOLLOWER_PAGE_SIZE });
+  const followers = (await Promise.all(page.page.map((follow) => ctx.db.get(follow.followerId))))
+    .filter((player): player is NonNullable<typeof player> => player !== null);
   const now = Date.now();
   let notified = 0;
   for (const follower of followers) {
@@ -39,5 +49,50 @@ export async function notifyGalleryFollowers(
     });
     notified += 1;
   }
+  return { page, notified };
+}
+
+export async function notifyGalleryFollowers(
+  ctx: MutationCtx,
+  galleryOwnerId: Id<'players'>,
+  payload: {
+    title: string;
+    message: string;
+    listingGameId?: string;
+    vehicleGameId?: string;
+  },
+) {
+  const { page, notified } = await notifyFollowerPage(ctx, galleryOwnerId, payload, null);
+  if (!page.isDone) {
+    await ctx.scheduler.runAfter(0, internal.lib.galleryFollowers.notifyGalleryFollowersBatch, {
+      galleryOwnerId,
+      payload,
+      cursor: page.continueCursor,
+    });
+  }
   return notified;
 }
+
+export const notifyGalleryFollowersBatch = internalMutation({
+  args: {
+    galleryOwnerId: v.id('players'),
+    payload: followerPayload,
+    cursor: v.string(),
+  },
+  returns: v.object({ processed: v.number(), notified: v.number(), isDone: v.boolean() }),
+  handler: async (ctx, args) => {
+    const { page, notified } = await notifyFollowerPage(
+      ctx,
+      args.galleryOwnerId,
+      args.payload,
+      args.cursor,
+    );
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.lib.galleryFollowers.notifyGalleryFollowersBatch, {
+        ...args,
+        cursor: page.continueCursor,
+      });
+    }
+    return { processed: page.page.length, notified, isDone: page.isDone };
+  },
+});

@@ -4,6 +4,7 @@ import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 
 import { AppIcon } from '@/components/ui/AppIcon';
+import { RewardedPromotionButton } from '@/components/ads/RewardedPromotionButton';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
 import { colors, spacing } from '@/constants/theme';
@@ -21,24 +22,8 @@ function confirmAction(title: string, message: string, onConfirm: () => void) {
 export default function MyListingsScreen() {
   const router = useRouter();
   const listings = useMyListings();
-  const { promoteListing: promote, removeListing: remove } = useListingMutations();
+  const { removeListing: remove } = useListingMutations();
   const now = Date.now();
-
-  const onPromote = (gameId: string, paid = false) => {
-    promote({ gameId, paid })
-      .then(() => Alert.alert('Öne çıkarıldı', paid ? 'Ücretli öne çıkarma uygulandı. İlanın 6 saat üstte görünecek.' : 'İlanın 6 saat boyunca vitrinin üstünde görünecek.'))
-      .catch((error) => {
-        const msg = error instanceof Error ? error.message : 'Hata oluştu.';
-        if (!paid && msg.includes('Ücretli')) {
-          Alert.alert('Ücretli öne çıkar', `Bu ilanı bugün ücretsiz öne çıkardın. ${formatPrice(150_000)} karşılığında tekrar öne çıkarmak ister misin?`, [
-            { text: 'Vazgeç', style: 'cancel' },
-            { text: 'Öne Çıkar', onPress: () => onPromote(gameId, true) },
-          ]);
-        } else {
-          Alert.alert('Öne çıkarılamadı', msg);
-        }
-      });
-  };
 
   const onRemove = (gameId: string) =>
     confirmAction('İlanı kaldır', 'İlan piyasadan kaldırılacak.', () => {
@@ -55,12 +40,12 @@ export default function MyListingsScreen() {
             const promoted = listing.promotionExpiresAt && Date.parse(listing.promotionExpiresAt) > now;
             return (
               <View key={listing.id} style={styles.card}>
-                <Pressable accessibilityLabel={`${listing.brand} ${listing.model} ilanını aç`} onPress={() => router.push(`/listing/${listing.id}`)} style={styles.cardTop}>
+                <Pressable accessibilityLabel={`${listing.title ?? `${listing.brand} ${listing.model}`} ilanını aç`} onPress={() => router.push(`/listing/${listing.id}`)} style={styles.cardTop}>
                   <View style={styles.thumb}>
                     <VehiclePhoto photoUrls={listing.photoUrls} label={listing.categoryLabel} style={styles.thumbImage} />
                   </View>
                   <View style={styles.copy}>
-                    <View style={styles.titleRow}><Text style={styles.title} numberOfLines={1}>{listing.brand} {listing.model} {listing.trim}</Text>{promoted ? <View style={styles.badge}><Text style={styles.badgeText}>ÖNE ÇIKAN</Text></View> : null}</View>
+                    <View style={styles.titleRow}><Text style={styles.title} numberOfLines={1}>{listing.title ?? `${listing.brand} ${listing.model} ${listing.trim}`}</Text>{promoted ? <View style={styles.badge}><Text style={styles.badgeText}>ÖNE ÇIKAN</Text></View> : null}</View>
                     <Text style={styles.meta}>{listing.year} · {listing.vehicleId}</Text>
                     <Text style={styles.price}>{formatPrice(listing.price)}</Text>
                   </View>
@@ -68,7 +53,19 @@ export default function MyListingsScreen() {
                 </Pressable>
                 <View style={styles.actions}>
                   <Pressable accessibilityLabel="Fiyatı yönet veya ilanı kaldır" onPress={() => router.push(`/price-alert/${listing.id}`)} style={styles.action}><AppIcon name="document" size={15} color={colors.brandBlue} /><Text style={styles.actionText}>Fiyatı Yönet</Text></Pressable>
-                  <Pressable accessibilityLabel="İlanı öne çıkar" disabled={Boolean(promoted)} onPress={() => onPromote(listing.id)} style={[styles.action, styles.actionMid, promoted && styles.actionDisabled]}><AppIcon name="rare" size={15} color={promoted ? colors.subtle : colors.primaryDark} /><Text style={[styles.actionText, promoted && styles.actionTextDisabled]}>{promoted ? 'Öne Çıkanda' : 'Öne Çıkar'}</Text></Pressable>
+                  <RewardedPromotionButton 
+                    listingGameId={listing.id} 
+                    disabled={Boolean(promoted)} 
+                    onMessage={(msg, success) => { if (success) Alert.alert('Başarılı', msg); else if (msg && msg !== 'Reklam doğrulanıyor…' && msg !== 'Reklam hazırlanıyor…') Alert.alert('Öne Çıkarma', msg); }}
+                    style={[styles.action, styles.actionMid, promoted && styles.actionDisabled]}
+                  >
+                    {(busy) => (
+                      <>
+                        <AppIcon name="rare" size={15} color={promoted ? colors.subtle : colors.primaryDark} />
+                        <Text style={[styles.actionText, promoted && styles.actionTextDisabled]}>{busy ? 'Bekleniyor...' : promoted ? 'Öne Çıkanda' : 'Öne Çıkar'}</Text>
+                      </>
+                    )}
+                  </RewardedPromotionButton>
                   <Pressable accessibilityLabel="İlanı kaldır" onPress={() => onRemove(listing.id)} style={styles.action}><AppIcon name="warning" size={15} color={colors.danger} /><Text style={[styles.actionText, { color: colors.danger }]}>Kaldır</Text></Pressable>
                 </View>
               </View>

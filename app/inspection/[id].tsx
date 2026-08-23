@@ -46,9 +46,10 @@ export default function InspectionScreen() {
   const startTimer = useInspectionTimers((s) => s.start);
   const active = timers[id];
   const inspectionStarted = Boolean(active);
-  const report = reports.find((item) => item.listingId === id);
+  const report = reports.find((item) => item.listingId === id && !item.isExpired);
   const fee = calculateInspectionFee(listing?.price ?? 0);
-  const roadVehicle = ['automobile', 'suv', 'electric', 'classic', 'commercial'].includes(listing?.category ?? 'automobile');
+  const conditionCategory = listing?.conditionCategory ?? listing?.category ?? 'automobile';
+  const roadVehicle = ['automobile', 'suv', 'electric', 'classic', 'commercial'].includes(conditionCategory);
   const inspectionSteps = useMemo(() => roadVehicle ? [
     { icon: 'car' as const, title: 'Dış gövde kontrolü', description: 'Kaporta parçaları, boya ve değişen kayıtları taranır.' },
     { icon: 'settings' as const, title: 'Motor ve şanzıman', description: 'Mekanik kondisyon ve aktarma sistemi ölçülür.' },
@@ -60,13 +61,14 @@ export default function InspectionScreen() {
     { icon: 'document' as const, title: 'Bakım geçmişi', description: 'Bakım ve kullanım kayıtları doğrulanır.' },
   ], [roadVehicle]);
   const bodyParts = useMemo(() => {
-    const map = createOriginalBodyCondition();
+    const map = createOriginalBodyCondition(listing?.conditionCategory ?? listing?.category);
     if (!report) return map;
     const mutable = map as Record<string, string>;
+    report.condition.localPaintedParts?.forEach((partId) => { mutable[partId] = 'local_paint'; });
     report.condition.paintedParts.forEach((partId) => { mutable[partId] = 'painted'; });
     report.condition.replacedParts.forEach((partId) => { mutable[partId] = 'replaced'; });
     return map;
-  }, [report]);
+  }, [listing?.category, listing?.conditionCategory, report]);
 
   // Ekspertiz sürerken saniye akışını göster. Süre store'da tutulur; ekrandan çıkıp
   // geri dönülse bile kalan süre store'dan okunur. Tamamlanma + rapor üretimi (ücret düşme)
@@ -170,9 +172,15 @@ export default function InspectionScreen() {
               <InfoRow label="Airbag durumu" value={airbagLabel(report.condition.airbagStatus as 'original' | 'deployed' | 'repaired')} alert={report.condition.airbagStatus !== 'original'} />
               <InfoRow label="Kilometre" value={report.condition.mileageVerified ? 'Doğrulandı' : 'Doğrulanamadı'} alert={!report.condition.mileageVerified} />
             </View>
+            {report.condition.scrapNote && (
+              <View style={[styles.securityNote, { borderColor: '#E8BABA', backgroundColor: '#FFF5F5' }]}>
+                <AppIcon name="warning" size={18} color={colors.danger} />
+                <Text style={[styles.securityText, { color: colors.danger, fontWeight: '700' }]}>{report.condition.scrapNote}</Text>
+              </View>
+            )}
             <Text style={styles.sectionTitle}>İlan beyanı ile karşılaştırma</Text>
-            <InspectionComparison declaration={listing.sellerDeclaration} condition={report.condition} listingMileage={listing.mileage} />
-            {roadVehicle ? <><Text style={styles.sectionTitle}>Kaporta ekspertizi</Text><BodyConditionSelector value={bodyParts} readonly /></> : null}
+            <InspectionComparison declaration={listing.sellerDeclaration} condition={report.condition} listingMileage={listing.mileage} category={listing.conditionCategory ?? listing.category} />
+            <><Text style={styles.sectionTitle}>{roadVehicle ? 'Kaporta ekspertizi' : 'Hasarlı parçalar'}</Text><BodyConditionSelector value={bodyParts} category={listing.conditionCategory ?? listing.category} readonly /></>
             <View style={styles.securityNote}><AppIcon name="lock" size={18} color={colors.brandBlue} /><Text style={styles.securityText}>Bu rapor sistemdeki gerçek kondisyon kaydından oluşturuldu. Satıcının beyanından bağımsızdır.</Text></View>
           </>
         )}

@@ -1,5 +1,20 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
-import { Dimensions, LayoutRectangle, NativeScrollEvent, NativeSyntheticEvent, ScrollView, ScrollViewProps, View, ViewProps } from 'react-native';
+import { Dimensions, LayoutRectangle, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, ScrollViewProps, View, ViewProps } from 'react-native';
+
+// Bir View'ın viewport'a göre gerçek konumunu ölçer. Web'de measureInWindow
+// (React Native Web) bazı flex/scroll kaplarında hatalı (0,0'a yakın) sonuç
+// döndürebildiği için doğrudan DOM getBoundingClientRect kullanılır.
+function measureRect(node: View | null): Promise<GuideTargetRect | null> {
+  return new Promise((resolve) => {
+    if (!node) return resolve(null);
+    if (Platform.OS === 'web') {
+      const dom = node as unknown as { getBoundingClientRect?: () => DOMRect };
+      const rect = dom.getBoundingClientRect?.();
+      return resolve(rect && rect.width > 0 && rect.height > 0 ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null);
+    }
+    node.measureInWindow((x, y, width, height) => resolve(width > 0 && height > 0 ? { x, y, width, height } : null));
+  });
+}
 
 export type GuideTargetRect = LayoutRectangle;
 type MeasureTarget = () => Promise<GuideTargetRect | null>;
@@ -37,10 +52,7 @@ export function GuideTarget({ id, children, ...props }: ViewProps & { id: string
   const ref = useRef<View>(null);
   useEffect(() => registry?.register(id, {
     measure: () => new Promise((resolve) => {
-      requestAnimationFrame(() => {
-        if (!ref.current) return resolve(null);
-        ref.current.measureInWindow((x, y, width, height) => resolve(width > 0 && height > 0 ? { x, y, width, height } : null));
-      });
+      requestAnimationFrame(() => { void measureRect(ref.current).then(resolve); });
     }),
     reveal: revealInScroll && ref.current ? () => revealInScroll(ref.current!) : undefined,
   }), [id, registry, revealInScroll]);
@@ -56,13 +68,8 @@ export function GuideScrollView({ children, onScroll, scrollEventThrottle = 16, 
     onScroll?.(event);
   }, [onScroll]);
   const reveal = useCallback(async (target: View) => {
-    const targetRect = await new Promise<GuideTargetRect | null>((resolve) => {
-      target.measureInWindow((x, y, width, height) => resolve(width > 0 && height > 0 ? { x, y, width, height } : null));
-    });
-    const scrollRect = await new Promise<GuideTargetRect | null>((resolve) => {
-      if (!containerRef.current) return resolve(null);
-      containerRef.current.measureInWindow((x, y, width, height) => resolve(width > 0 && height > 0 ? { x, y, width, height } : null));
-    });
+    const targetRect = await measureRect(target);
+    const scrollRect = await measureRect(containerRef.current);
     if (!targetRect || !scrollRect) return;
     const windowHeight = Dimensions.get('window').height;
     const visibleTop = Math.max(scrollRect.y + 24, 72);

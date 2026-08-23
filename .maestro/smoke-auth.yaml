@@ -1,0 +1,9 @@
+appId: com.sarisite.online
+---
+- clearState
+- launchApp
+- tapOn: "TÜRKÇE"
+- assertVisible: "Sarı Site Online"
+- assertVisible: "ornek@eposta.com"
+- assertVisible: "GİRİŞ YAP"
+

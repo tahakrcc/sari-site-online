@@ -1,11 +1,26 @@
 import { describe, expect, it } from 'vitest';
 
 import { BODY_PARTS, synthesizeCondition } from './inspection';
+import { vehiclePartIds } from '../../shared/vehicleParts';
 
 describe('vehicle condition synthesis', () => {
   it('returns the same hidden condition for the same vehicle', () => {
     const vehicle = { gameId: 'SSO-TEST-0001', rarity: 'standard', mileage: 124_000 };
     expect(synthesizeCondition(vehicle)).toEqual(synthesizeCondition(vehicle));
+  });
+
+  it('uses the category-specific catalog for non-car vehicles', () => {
+    const motorcycleParts = vehiclePartIds('motorcycle');
+    for (let index = 0; index < 80; index += 1) {
+      const condition = synthesizeCondition({
+        gameId: `SSO-MOTO-${index}`,
+        rarity: 'standard',
+        mileage: 90_000,
+        category: 'motorcycle',
+      });
+      const allParts = [...condition.paintedParts, ...condition.replacedParts];
+      expect(allParts.every((part) => motorcycleParts.includes(part))).toBe(true);
+    }
   });
 
   it('produces damaged vehicles in a generated fleet', () => {

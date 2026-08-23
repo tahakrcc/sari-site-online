@@ -13,7 +13,7 @@ import { notifyActionError } from '@/lib/errors';
 
 export default function BlockedPlayersScreen() {
   const router = useRouter();
-  const { items, isLoading } = useMyBlockedPlayers();
+  const { items, isLoading, canLoadMore, loadMore } = useMyBlockedPlayers();
   const toggleBlock = useToggleBlockMutation();
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -37,6 +37,8 @@ export default function BlockedPlayersScreen() {
       ) : (
         <FlatList
           data={items}
+          onEndReached={() => { if (canLoadMore) loadMore(); }}
+          onEndReachedThreshold={0.5}
           keyExtractor={(player) => player.id}
           contentContainerStyle={styles.content}
           renderItem={({ item: player }) => (

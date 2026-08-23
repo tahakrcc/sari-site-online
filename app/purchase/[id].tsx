@@ -1,19 +1,23 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View, Modal } from "react-native";
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
+import { InspectionComparison } from "@/components/vehicle/InspectionComparison";
 
 import { AppIcon } from "@/components/ui/AppIcon";
 import { ActionButton } from "@/components/ui/ActionButton";
 import { MarketHeader } from "@/components/ui/MarketHeader";
 import { VehiclePhoto } from "@/components/ui/VehiclePhoto";
+import { haptics } from '@/lib/haptics';
+import { sfx } from '@/lib/sound';
 import { colors, spacing } from "@/constants/theme";
 import { formatMileage, formatPrice } from "@/data/mock";
 import { formatDateTime } from "@/lib/dateTime";
 import {
   useMyReports,
-  useMyTransactions,
+  useMyPurchaseForListing,
   usePurchaseMutations,
+  useAdminMutations,
 } from "@/hooks/api";
 import { useListingById, useVehicleById } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
@@ -22,12 +26,10 @@ export default function PurchaseScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const listing = useListingById(id);
-  const myTransactions = useMyTransactions();
+  const raw = useMyPurchaseForListing(id);
   const { purchaseListing } = usePurchaseMutations();
+  const { forceRemoveListing } = useAdminMutations();
   const player = usePlayerStore((state) => state.player);
-  const raw = myTransactions.find(
-    (item) => item.listingGameId === id && item.buyerId === player.id,
-  );
   const transaction = raw
     ? {
         id: raw.id,
@@ -43,6 +45,7 @@ export default function PurchaseScreen() {
   const inspectionDone = myReports.some((report) => report.listingId === id);
   const [error, setError] = useState("");
   const [purchasing, setPurchasing] = useState(false);
+  const [reportModalVisible, setReportModalVisible] = useState(false);
 
   if ((!listing && !transaction) || !vehicle) {
     return (
@@ -70,7 +73,10 @@ export default function PurchaseScreen() {
     setPurchasing(true);
     try {
       await purchaseListing({ listingGameId: listing.id });
+      haptics.success();
+      sfx.success();
     } catch (reason) {
+      haptics.error();
       setError(
         reason instanceof Error ? reason.message : "Satın alma tamamlanamadı.",
       );
@@ -233,23 +239,79 @@ export default function PurchaseScreen() {
             <Text style={styles.errorText}>{error}</Text>
           </View>
         ) : null}
-        <ActionButton
-          accessibilityLabel="Satın almayı onayla"
-          label={
-            ownListing
-              ? "Kendi İlanını Satın Alamazsın"
-              : insufficient
-                ? "Bakiye Yetersiz"
-                : `${formatPrice(price)} · Satın Al`
-          }
-          icon="lock"
-          disabled={insufficient || ownListing}
-          busy={purchasing}
-          onPress={confirmPurchase}
-          style={styles.purchaseButton}
-        />
+        <View style={styles.actionRow}>
+          {inspectionDone && (
+            <ActionButton
+              accessibilityLabel="Ekspertiz raporunu gör"
+              label="Raporu Gör"
+              icon="document"
+              tone="secondary"
+              onPress={() => setReportModalVisible(true)}
+              style={styles.actionButtonHalf}
+            />
+          )}
+          <ActionButton
+            accessibilityLabel="Satın almayı onayla"
+            label={
+              ownListing
+                ? "Kendinden Alamazsın"
+                : insufficient
+                  ? "Bakiye Yetersiz"
+                  : `${formatPrice(price)} · Satın Al`
+            }
+            icon="lock"
+            disabled={insufficient || ownListing}
+            busy={purchasing}
+            onPress={confirmPurchase}
+            style={inspectionDone ? styles.actionButtonHalf : styles.actionButtonFull}
+          />
+        </View>
+
+        {player.role !== 'player' && (
+          <View style={{ marginTop: spacing.lg }}>
+            <ActionButton
+              accessibilityLabel="İlanı Sil (Admin)"
+              label="İlanı Sil (Admin)"
+              icon="close"
+              tone="danger"
+              onPress={async () => {
+                if (listing) {
+                  await forceRemoveListing({ gameId: listing.id });
+                  router.back();
+                }
+              }}
+            />
+          </View>
+        )}
+
         <Text style={styles.rewardText}>Başarılı satın alma: +100 XP</Text>
       </ScrollView>
+
+      {/* Rapor Modalı */}
+      {inspectionDone && listing && (
+        <Modal
+          visible={reportModalVisible}
+          animationType="slide"
+          presentationStyle="pageSheet"
+          onRequestClose={() => setReportModalVisible(false)}
+        >
+          <View style={styles.modalContainer}>
+            <MarketHeader
+              title="Ekspertiz Raporu"
+              compact
+              onBack={() => setReportModalVisible(false)}
+            />
+            <ScrollView contentContainerStyle={styles.modalContent}>
+              <InspectionComparison
+                declaration={listing.sellerDeclaration}
+                condition={myReports.find((r) => r.listingId === id)!.condition}
+                listingMileage={listing.mileage}
+                category={listing.conditionCategory ?? listing.category}
+              />
+            </ScrollView>
+          </View>
+        </Modal>
+      )}
     </View>
   );
 }
@@ -376,7 +438,9 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFF5F5",
   },
   errorText: { color: colors.danger, fontSize: 9 },
-  purchaseButton: { marginTop: spacing.lg },
+  actionRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.lg },
+  actionButtonHalf: { flex: 1 },
+  actionButtonFull: { width: "100%", marginTop: spacing.lg },
   rewardText: {
     color: colors.success,
     fontSize: 8,
@@ -462,4 +526,6 @@ const styles = StyleSheet.create({
   },
   missing: { flex: 1, alignItems: "center", justifyContent: "center" },
   missingTitle: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+  modalContainer: { flex: 1, backgroundColor: colors.background },
+  modalContent: { padding: spacing.lg, paddingBottom: spacing.xxxl },
 });

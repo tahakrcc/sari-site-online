@@ -1,13 +1,14 @@
 import {
-  BODY_PART_IDS,
   BodyPartId,
   BodyPartStatus,
   SellerVehicleDeclaration,
 } from '../types/market';
+import { vehiclePartIds, vehiclePartLabel } from '@/shared/vehicleParts';
 
 // Ekspertiz sonucu Convex'ten gevşek tiplerle (string[] / string) gelir; bu yüzden
 // karşılaştırma dar VehiclePrivateCondition yerine yapısal, gevşek bir girdi kabul eder.
 export type InspectionConditionInput = {
+  localPaintedParts?: string[];
   paintedParts: string[];
   replacedParts: string[];
   damageRecord: number;
@@ -47,6 +48,7 @@ const bodyStatusRank: Record<BodyPartStatus, number> = {
   local_paint: 1,
   painted: 2,
   replaced: 3,
+  damaged: 4,
 };
 
 const bodyStatusLabel: Record<BodyPartStatus, string> = {
@@ -54,20 +56,7 @@ const bodyStatusLabel: Record<BodyPartStatus, string> = {
   local_paint: 'Lokal boyalı',
   painted: 'Boyalı',
   replaced: 'Değişen',
-};
-
-const bodyPartLabel: Record<BodyPartId, string> = {
-  front_bumper: 'Ön tampon',
-  hood: 'Kaput',
-  roof: 'Tavan',
-  trunk: 'Bagaj',
-  rear_bumper: 'Arka tampon',
-  left_front_fender: 'Sol ön çamurluk',
-  right_front_fender: 'Sağ ön çamurluk',
-  left_front_door: 'Sol ön kapı',
-  right_front_door: 'Sağ ön kapı',
-  left_rear_door: 'Sol arka kapı',
-  right_rear_door: 'Sağ arka kapı',
+  damaged: 'Hasarlı',
 };
 
 const airbagRank: Record<'original' | 'repaired' | 'deployed', number> = {
@@ -88,6 +77,7 @@ const formatTry = (n: number) => `${new Intl.NumberFormat('tr-TR').format(n)} �
 function inspectionBodyStatus(condition: InspectionConditionInput, part: BodyPartId): BodyPartStatus {
   if (condition.replacedParts.includes(part)) return 'replaced';
   if (condition.paintedParts.includes(part)) return 'painted';
+  if (condition.localPaintedParts?.includes(part)) return 'local_paint';
   return 'original';
 }
 
@@ -100,6 +90,7 @@ export function compareInspection(
   declaration: SellerVehicleDeclaration | undefined,
   condition: InspectionConditionInput,
   listingMileage?: number,
+  category?: string,
 ): InspectionComparison {
   if (!declaration) {
     return { hasDeclaration: false, items: [], differences: [], worseCount: 0, betterCount: 0, matchCount: 0 };
@@ -107,8 +98,8 @@ export function compareInspection(
 
   const items: ComparisonItem[] = [];
 
-  // 1) Kaporta parçaları
-  for (const part of BODY_PART_IDS) {
+  // 1) Kaporta/gövde parçaları — araç kategorisine göre (araba, motosiklet, atv, tekne...).
+  for (const part of vehiclePartIds(category)) {
     const declared = declaration.bodyParts[part] ?? 'original';
     const actual = inspectionBodyStatus(condition, part);
     const declaredRank = bodyStatusRank[declared];
@@ -117,7 +108,7 @@ export function compareInspection(
     items.push({
       key: `body:${part}`,
       group: 'body',
-      label: bodyPartLabel[part],
+      label: vehiclePartLabel(part, category),
       declared: bodyStatusLabel[declared],
       actual: bodyStatusLabel[actual],
       status,

@@ -20,7 +20,10 @@ export default function ModelPhotosScreen() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
-  if (role !== 'admin') {
+  const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+
+  if (role === 'player') {
     return <View style={styles.screen}><MarketHeader title="Model Fotoğrafları" compact onBack={() => router.back()} /><View style={styles.denied}><Text style={styles.deniedText}>Bu ekran yalnızca admin hesapları içindir.</Text></View></View>;
   }
 
@@ -37,6 +40,19 @@ export default function ModelPhotosScreen() {
     } finally { setBusy(false); }
   };
 
+  const runForModel = async (id: string) => {
+    if (busy) return;
+    setBusy(true); setMessage(null);
+    try {
+      const res = await generatorRef.current?.generateForModel(id);
+      setMessage(res ? `${res.modelCount} modele ${res.photoCount} fotoğraf çekildi ✓` : 'Fotoğrafçı hazır değil.');
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Fotoğraf üretilemedi.');
+    } finally { setBusy(false); }
+  };
+
+  const selectedModel = models?.find((m) => m.id === selectedModelId);
+
   return (
     <View style={styles.screen}>
       <MarketHeader title="Model Fotoğrafları" compact onBack={() => router.back()} />
@@ -47,6 +63,26 @@ export default function ModelPhotosScreen() {
           <Text style={styles.statLabel}>KATALOG</Text>
           <Text style={styles.statValue}>{models === undefined ? '…' : `${models.length} model`}</Text>
           <Text style={styles.statSub}>{models === undefined ? '' : `${missing} modelde foto eksik`}</Text>
+        </View>
+
+        <View style={{ marginBottom: spacing.xl }}>
+          <Pressable onPress={() => setDropdownOpen(!dropdownOpen)} style={styles.dropdownToggle}>
+            <Text style={styles.dropdownToggleText}>
+              {selectedModel ? `${selectedModel.brand} ${selectedModel.model}` : 'Marka/Model Seç...'}
+            </Text>
+          </Pressable>
+          {dropdownOpen && (
+            <ScrollView style={styles.dropdownList} nestedScrollEnabled>
+              {models?.map((m) => (
+                <Pressable key={m.id} onPress={() => { setSelectedModelId(m.id); setDropdownOpen(false); }} style={styles.dropdownItem}>
+                  <Text style={styles.dropdownItemText}>{m.brand} {m.model}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          )}
+          <Pressable disabled={busy || !selectedModelId} onPress={() => { if (selectedModelId) runForModel(selectedModelId); }} style={[styles.button, (busy || !selectedModelId) && styles.disabled, { marginTop: spacing.sm }]}>
+            {busy ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.buttonText}>Sadece Seçili Modeli Çek</Text>}
+          </Pressable>
         </View>
 
         <Pressable accessibilityLabel="Eksik modellerin fotoğraflarını çek" disabled={busy || missing === 0} onPress={() => run(false)} style={[styles.button, (busy || missing === 0) && styles.disabled]}>
@@ -82,4 +118,9 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.45 },
   message: { color: colors.ink, fontSize: 11, fontWeight: '700', marginTop: spacing.lg },
   note: { color: colors.subtle, fontSize: 8, marginTop: spacing.sm, lineHeight: 13 },
+  dropdownToggle: { padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: 4 },
+  dropdownToggleText: { color: colors.ink, fontSize: 12, fontWeight: '700' },
+  dropdownList: { maxHeight: 200, borderWidth: 1, borderTopWidth: 0, borderColor: colors.border, backgroundColor: colors.surface, borderBottomLeftRadius: 4, borderBottomRightRadius: 4 },
+  dropdownItem: { padding: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },
+  dropdownItemText: { color: colors.ink, fontSize: 12 },
 });

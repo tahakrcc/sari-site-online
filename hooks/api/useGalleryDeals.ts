@@ -1,13 +1,15 @@
-import { useMutation, useQuery } from 'convex/react';
+import { useMutation, usePaginatedQuery } from 'convex/react';
 
 import { api } from '@/convex/_generated/api';
 
 export function useIncomingGalleryDeals() {
-  return useQuery(api.galleryDeals.incoming) ?? [];
+  const result = usePaginatedQuery(api.galleryDeals.incomingPaged, {}, { initialNumItems: 30 });
+  return { items: result.results, canLoadMore: result.status === 'CanLoadMore', loadMore: () => result.loadMore(30) };
 }
 
 export function useMyGalleryDeals() {
-  return useQuery(api.galleryDeals.mine) ?? [];
+  const result = usePaginatedQuery(api.galleryDeals.minePaged, {}, { initialNumItems: 30 });
+  return { items: result.results, canLoadMore: result.status === 'CanLoadMore', loadMore: () => result.loadMore(30) };
 }
 
 export function useGalleryDealMutations() {

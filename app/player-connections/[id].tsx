@@ -8,7 +8,7 @@ import { MarketHeader } from '@/components/ui/MarketHeader';
 import { PlayerAvatar } from '@/components/ui/PlayerAvatar';
 import { ScreenState } from '@/components/ui/ScreenState';
 import { colors, radius, spacing } from '@/constants/theme';
-import { usePlayerConnections } from '@/hooks/api';
+import { usePlayerConnections, usePlayerConnectionsPage } from '@/hooks/api';
 
 export default function PlayerConnectionsScreen() {
   const router = useRouter();
@@ -17,6 +17,7 @@ export default function PlayerConnectionsScreen() {
     params.tab === 'following' ? 'following' : 'followers',
   );
   const connections = usePlayerConnections(params.id);
+  const connectionPage = usePlayerConnectionsPage(params.id, tab);
 
   if (connections === undefined) {
     return (
@@ -30,25 +31,30 @@ export default function PlayerConnectionsScreen() {
     return (
       <View style={styles.screen}>
         <MarketHeader title="Takip Bağlantıları" compact onBack={() => router.back()} />
-        <ScreenState kind="empty" icon="profile" title="Profil bulunamadı" />
+        <ScreenState
+          kind="empty"
+          icon="lock"
+          title="Bu liste görüntülenemez"
+          description="Takipçi ve takip listeleri yalnızca kişinin kendi profilinde görünür."
+        />
       </View>
     );
   }
 
-  const people = tab === 'followers' ? connections.followers : connections.following;
+  const people = connectionPage.items;
   return (
     <View style={styles.screen}>
       <MarketHeader title={connections.displayName} compact onBack={() => router.back()} />
       <View style={styles.tabs}>
         <ConnectionTab
           label="Takipçiler"
-          count={connections.followers.length}
+          count={connections.followerCount}
           active={tab === 'followers'}
           onPress={() => setTab('followers')}
         />
         <ConnectionTab
           label="Takip Edilenler"
-          count={connections.following.length}
+          count={connections.followingCount}
           active={tab === 'following'}
           onPress={() => setTab('following')}
         />
@@ -57,6 +63,8 @@ export default function PlayerConnectionsScreen() {
         data={people}
         keyExtractor={(player) => player.id}
         contentContainerStyle={styles.content}
+        onEndReached={() => { if (connectionPage.canLoadMore && !connectionPage.isLoadingMore) connectionPage.loadMore(); }}
+        onEndReachedThreshold={0.35}
         renderItem={({ item: player }) => (
           <Pressable
             accessibilityRole="button"
@@ -78,12 +86,13 @@ export default function PlayerConnectionsScreen() {
         )}
         ListEmptyComponent={
           <ScreenState
-            kind="empty"
+            kind={connectionPage.isLoading ? 'loading' : 'empty'}
             compact
             icon="profile"
-            title={tab === 'followers' ? 'Henüz takipçisi yok' : 'Henüz kimseyi takip etmiyor'}
+            title={connectionPage.isLoading ? 'Oyuncular yükleniyor' : tab === 'followers' ? 'Henüz takipçisi yok' : 'Henüz kimseyi takip etmiyor'}
           />
         }
+        ListFooterComponent={connectionPage.isLoadingMore ? <ScreenState kind="loading" compact title="Daha fazla oyuncu yükleniyor" /> : null}
       />
     </View>
   );

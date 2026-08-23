@@ -46,7 +46,8 @@ export default function MissionsScreen() {
         <View style={styles.hero}>
           <Text style={styles.heroEyebrow}>HER HAFTA YENİLENİR</Text>
           <Text style={styles.heroTitle}>Görevleri tamamla, ödülleri topla</Text>
-          <Text style={styles.heroHint}>Görevler her Pazartesi gerçek takvime göre sıfırlanır. İlerleme işlemlerinden otomatik hesaplanır.</Text>
+          <View style={styles.difficultyBadge}><Text style={styles.difficultyText}>GÖREV SEVİYESİ · {data.difficultyLabel.toLocaleUpperCase('tr-TR')}</Text></View>
+          <Text style={styles.heroHint}>Görevler her Pazartesi gerçek takvime göre sıfırlanır. Yeni oyuncular daha kolay hedeflerle başlar; piyasa deneyimin arttıkça görevler kademeli zorlaşır.</Text>
           <Text style={styles.heroCount}>{done}/{data.missions.length} görev tamamlandı</Text>
         </View>
 
@@ -89,6 +90,8 @@ const styles = StyleSheet.create({
   hero: { padding: spacing.xl, borderRadius: radius.md, backgroundColor: colors.ink, marginBottom: spacing.sm },
   heroEyebrow: { color: colors.primary, fontSize: 8, fontWeight: '900', letterSpacing: 1 },
   heroTitle: { color: colors.surface, fontSize: 16, fontWeight: '900', marginTop: 6 },
+  difficultyBadge: { alignSelf: 'flex-start', marginTop: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: 5, borderWidth: 1, borderColor: colors.primary },
+  difficultyText: { color: colors.primary, fontSize: 8, fontWeight: '900', letterSpacing: 0.5 },
   heroHint: { color: '#BFC6CA', fontSize: 9, lineHeight: 14, marginTop: spacing.sm },
   heroCount: { color: colors.primary, fontSize: 10, fontWeight: '900', marginTop: spacing.md },
   card: { padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },

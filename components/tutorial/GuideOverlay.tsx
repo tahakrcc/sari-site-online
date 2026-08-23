@@ -34,7 +34,13 @@ export function GuideOverlay() {
     const reveal = async () => {
       for (let attempt = 0; active && attempt < 8; attempt += 1) {
         const rect = await targets.revealAndMeasure(step.targetId).catch(() => null);
-        if (rect) { if (active) setTargetRect(rect); return; }
+        // Yalnızca makul ölçümleri kabul et: durum çubuğu/başlık bölgesine (y<60)
+        // düşen veya dejenere (çok küçük) ölçümler boş bir vurgu halkası çizdirmesin;
+        // bu durumda tam karartma + kart gösterilir (halka yok).
+        if (rect && rect.height >= 18 && rect.width >= 24 && rect.y >= 60) {
+          if (active) setTargetRect(rect);
+          return;
+        }
         await new Promise((resolve) => setTimeout(resolve, 160));
       }
     };
@@ -70,7 +76,7 @@ export function GuideOverlay() {
         <View style={[styles.scrim, { left: 0, top: padded.y, width: padded.x, height: padded.height }]} />
         <View style={[styles.scrim, { left: padded.x + padded.width, right: 0, top: padded.y, height: padded.height }]} />
         <View style={[styles.scrim, { left: 0, right: 0, top: padded.y + padded.height, bottom: 0 }]} />
-        <View pointerEvents="none" style={[styles.focusRing, padded]} />
+        <View pointerEvents="none" style={[styles.focusRing, { left: padded.x, top: padded.y, width: padded.width, height: padded.height }]} />
       </> : <View style={[styles.scrim, StyleSheet.absoluteFill]} />}
       <View style={[styles.card, cardAtTop ? styles.cardTop : styles.cardBottom]}>
         <View style={styles.progressRow}><Text style={styles.eyebrow}>SARI SITE GUIDE</Text><Text style={styles.progress}>{index + 1}/{steps.length}</Text></View>
@@ -91,12 +97,13 @@ export function GuideOverlay() {
 function buildSteps(locale: 'tr' | 'en', me: ReturnType<typeof useMe>, pathname: string): GuideStep[] {
   const tr = locale === 'tr';
   const global: GuideStep[] = [
-    { id: 'intro.welcome', title: tr ? 'Sarı Site Online’a hoş geldin' : 'Welcome to Sarı Site Online', body: tr ? 'Araç alıp satacak, ekspertiz yaptıracak, koleksiyon kuracak ve ileride kendi galerini yöneteceksin.' : 'Buy and sell vehicles, order inspections, build a collection, and eventually manage your own gallery.', targetLabel: tr ? 'OYUNUN AMACI' : 'GAME OBJECTIVE' },
-    { id: 'intro.tabs', title: tr ? 'Alt menü ana kontrol alanın' : 'The bottom menu is your main control', body: tr ? 'Ana Sayfa, İlanlar, İlan Ver, Mesajlar ve Profil bölümlerine buradan geçersin.' : 'Use it to open Home, Listings, Sell, Messages, and Profile.', targetLabel: tr ? 'ALT MENÜ' : 'BOTTOM MENU', targetId: 'nav.tabs' },
-    { id: 'intro.market', title: tr ? 'İlk aracını piyasadan bul' : 'Find your first vehicle', body: tr ? 'İlanlar düğmesine dokunarak araçları incelemeye başla.' : 'Use the Listings button to start browsing vehicles.', targetLabel: tr ? 'İLANLAR DÜĞMESİ' : 'LISTINGS BUTTON', targetId: 'tab.listings', route: '/listings' },
+    { id: 'intro.welcome', title: tr ? 'Sarı Araba’a hoş geldin' : 'Welcome to Sarı Araba', body: tr ? 'Araç alıp satacak, ekspertiz yaptıracak, koleksiyon kuracak ve ileride kendi galerini yöneteceksin.' : 'Buy and sell vehicles, order inspections, build a collection, and eventually manage your own gallery.', targetLabel: tr ? 'OYUNUN AMACI' : 'GAME OBJECTIVE' },
+    { id: 'intro.tabs', title: tr ? 'Alt menü ana kontrol alanın' : 'The bottom menu is your main control', body: tr ? 'Alttaki menüden Ana Sayfa, İlanlar, İlan Ver, Mesajlar ve Profil bölümlerine geçersin.' : 'Use the bottom menu to open Home, Listings, Sell, Messages, and Profile.', targetLabel: tr ? 'ALT MENÜ' : 'BOTTOM MENU', targetId: 'nav.tabs' },
+    { id: 'intro.market', title: tr ? 'İlk aracını piyasadan bul' : 'Find your first vehicle', body: tr ? 'İlanlar sekmesine geçerek araçları incelemeye başlayalım.' : 'Let’s open the Listings tab and start browsing vehicles.', targetLabel: tr ? 'İLANLAR' : 'LISTINGS', targetId: 'tab.listings', route: '/listings' },
   ];
   const page = pageSteps(pathname, tr);
   const milestones: GuideStep[] = [];
+  if ((me?.achievements?.length ?? 0) >= 1) milestones.push({ id: 'milestone.first_achievement', title: tr ? 'İlk başarımını kazandın' : 'You earned your first achievement', body: tr ? 'Başarımlar XP kazandırır. Seviye ve XP ekranında hangi işlemin ne kadar XP verdiğini ve son kazançlarını görebilirsin.' : 'Achievements grant XP. The Level & XP screen shows how much each action earns and your latest gains.', targetLabel: tr ? 'XP KAZANMA YOLLARI' : 'WAYS TO EARN XP', route: '/profile/level' });
   if ((me?.stats.purchaseCount ?? 0) >= 1) milestones.push({ id: 'milestone.first_vehicle', title: tr ? 'İlk aracın artık senin' : 'Your first vehicle is yours', body: tr ? 'Aracın envanterine taşındı. Buradan inceleyebilir, fotoğraf çekebilir veya ilan verebilirsin.' : 'It is now in your inventory. Inspect it, take photos, or list it for sale.', targetLabel: tr ? 'ENVANTER' : 'INVENTORY', targetId: pathname === '/profile' ? 'profile.inventory' : undefined, route: '/inventory' });
   if ((me?.level ?? 0) >= 10 && !me?.gallery) milestones.push({ id: 'milestone.gallery_unlock', title: tr ? 'Galeri kurma hakkın açıldı' : 'Gallery access unlocked', body: tr ? 'Seviye 10’a ulaştın. Kuruluş ücretini ödeyerek galerini oluşturabilirsin.' : 'You reached Level 10 and can now create your gallery.', targetLabel: tr ? 'GALERİ KUR' : 'CREATE GALLERY', route: '/gallery/manage' });
   if (me?.gallery) milestones.push({ id: 'milestone.gallery_vote', title: tr ? 'Haftanın Galerisi' : 'Gallery of the Week', body: tr ? 'Vitrininde araç varsa haftalık oylamaya katılabilirsin.' : 'Enter the weekly vote when your gallery has a showcase vehicle.', targetLabel: tr ? 'HAFTALIK OYLAMA' : 'WEEKLY VOTE', route: '/garage-contest' });
@@ -120,6 +127,9 @@ function pageSteps(pathname: string, tr: boolean): GuideStep[] {
   if (pathname === '/profile') return [
     step('page.profile.level', 'profile.level', 'Seviye ve XP ilerlemen', 'Your level and XP progress', 'Başarımlar ve işlemler XP kazandırır; yeni galeri özellikleri seviyelerle açılır.', 'Achievements and transactions grant XP; gallery features unlock with levels.', 'SEVİYE KARTI', 'LEVEL CARD'),
     step('page.profile.inventory', 'profile.inventory', 'Araçların burada', 'Your vehicles are here', 'Envanterden araç detayına, fotoğraf stüdyosuna ve ilan verme akışına geçebilirsin.', 'Open vehicle details, photo studio, and listing flow from inventory.', 'VARLIKLARIM', 'MY ASSETS'),
+  ];
+  if (pathname === '/profile/level') return [
+    step('page.profile.level.xp', 'profile.level.xpSources', 'XP kaynaklarını öğren', 'Learn XP sources', 'Başarım, alım, satış ve ekspertiz işlemlerinin XP karşılıklarını burada görebilirsin.', 'See the XP earned from achievements, purchases, sales, and inspections here.', 'XP KAZANMA YOLLARI', 'WAYS TO EARN XP'),
   ];
   if (pathname === '/inventory') return [step('page.inventory.vehicles', 'inventory.vehicles', 'Garajını yönet', 'Manage your garage', 'Aracın detayını aç veya aktif ilanda değilse doğrudan ilan verme akışına geç.', 'Open a vehicle or start a listing when it is not already active.', 'ARAÇ KARTLARI', 'VEHICLE CARDS')];
   if (pathname === '/profile/edit') return [
@@ -148,7 +158,6 @@ function pageSteps(pathname: string, tr: boolean): GuideStep[] {
     .replace(/^\/conversation\/[^/]+$/, '/conversation/:id')
     .replace(/^\/offer\/[^/]+$/, '/offer/:id')
     .replace(/^\/price-alert\/[^/]+$/, '/price-alert/:id')
-    .replace(/^\/auction\/[^/]+$/, '/auction/:id')
     .replace(/^\/gallery\/[^/]+$/, '/gallery/:id')
     .replace(/^\/player\/[^/]+$/, '/player/:id')
     .replace(/^\/review\/[^/]+$/, '/review/:id');
@@ -168,8 +177,6 @@ function pageSteps(pathname: string, tr: boolean): GuideStep[] {
     '/price-alert/:id': ['Fiyat alarmı', 'Price alert', 'İlan fiyatı belirlediğin hedefe indiğinde bildirim almak için alarm kurarsın.', 'Set a target and receive a notification when the listing price reaches it.'],
     '/my-listings': ['İlan yönetimi', 'Listing management', 'Aktif ilanlarının fiyatını, görünürlüğünü ve yayından kaldırma işlemini buradan yönetirsin.', 'Manage price, visibility, and removal for your active listings.'],
     '/promote-listing': ['İlanı öne çıkar', 'Promote listing', 'Günlük hakkını kullanarak seçtiğin ilanı sınırlı süre üst sıralara taşırsın.', 'Use your daily allowance to move a listing higher for a limited time.'],
-    '/auctions': ['Açık artırmalar', 'Auctions', 'Aktif ve planlanan özel araç açık artırmalarını, süre ve teklif durumuyla izlersin.', 'Track active and scheduled special-vehicle auctions with timing and bid status.'],
-    '/auction/:id': ['Canlı açık artırma', 'Live auction', 'Bloke bakiye, minimum artış ve kalan süreyi kontrol ederek teklif verirsin.', 'Bid after reviewing reserved balance, minimum increment, and remaining time.'],
     '/galleries': ['Galeri keşfi', 'Gallery discovery', 'Oyuncu galerilerini güven, vitrin ve satış geçmişine göre keşfedebilirsin.', 'Discover player galleries by trust, showcase, and sales history.'],
     '/gallery/:id': ['Galeri profili', 'Gallery profile', 'Vitrin araçları, güven puanı, aktif ilanlar ve galeri kimliği burada görünür.', 'View showcase vehicles, trust score, active listings, and gallery identity.'],
     '/gallery/manage': ['Galeri yönetimi', 'Gallery management', 'Galeri kimliğini, temasını, vitrini ve ilerleme avantajlarını buradan düzenlersin.', 'Manage gallery identity, theme, showcase, and progression benefits.'],

@@ -15,7 +15,7 @@ import { logBackgroundError } from '@/lib/errors';
 // Yazma işlemleri Convex mutation'ları üzerinden yapılır (store action'ları değil).
 export function PlayerSync({ children }: { children: ReactNode }) {
   const me = useMe();
-  const mine = useQuery(api.vehicles.mine);
+  const ownedVehicleIds = useQuery(api.vehicles.myVehicleIds);
   const syncAchievements = useSyncAchievementsMutation();
   const { syncAccountLocale } = useLocale();
   const [syncedPlayerId, setSyncedPlayerId] = useState<string | null>(null);
@@ -29,7 +29,7 @@ export function PlayerSync({ children }: { children: ReactNode }) {
   }, [me?.id, syncAchievements]);
 
   useEffect(() => {
-    if (!me || mine === undefined) return;
+    if (!me || ownedVehicleIds === undefined) return;
     const player: Player = {
       id: me.id,
       role: me.role as Player['role'],
@@ -51,10 +51,13 @@ export function PlayerSync({ children }: { children: ReactNode }) {
       achievements: me.achievements,
       profileFrame: me.profileFrame as ProfileFrame,
       unlockedProfileFrames: me.unlockedProfileFrames as ProfileFrame[],
+      equippedBadgeId: me.equippedBadgeId,
+      temporaryBadgeId: me.temporaryBadgeId,
+      temporaryBadgeExpiresAt: me.temporaryBadgeExpiresAt,
       xpEvents: (me.xpEvents ?? []) as Player['xpEvents'],
       gallery: me.gallery as Player['gallery'],
       garageContestAwards: (me.garageContestAwards ?? []) as Player['garageContestAwards'],
-      ownedVehicleIds: (mine ?? []).map((vehicle) => vehicle.id),
+      ownedVehicleIds,
       showcaseVehicleIds: me.showcaseVehicleIds,
       locale: me.locale,
       tutorialVersion: me.tutorialVersion,
@@ -62,9 +65,9 @@ export function PlayerSync({ children }: { children: ReactNode }) {
     };
     usePlayerStore.setState({ player });
     setSyncedPlayerId(me.id);
-  }, [me, mine]);
+  }, [me, ownedVehicleIds]);
 
-  if (!me || mine === undefined || syncedPlayerId !== me.id) {
+  if (!me || ownedVehicleIds === undefined || syncedPlayerId !== me.id) {
     return <View style={styles.loading}><ActivityIndicator color={colors.brandBlue} /></View>;
   }
   return <>{children}</>;

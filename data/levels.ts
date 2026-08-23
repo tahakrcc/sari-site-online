@@ -7,10 +7,9 @@ const earlyLevelThresholds = [0, 80, 200, 360, 560, 800, 1_080, 1_400, 1_760, 2_
 
 export const xpRewards: Record<PlayerXpReason, number> = {
   purchase: 120,
-  sale: 220,
+  sale: 250,
   first_sale: 500,
   inspection: 40,
-  auction_win: 700,
   sales_milestone: 500,
   achievement: 200,
 };
@@ -20,7 +19,7 @@ export function xpRequiredForLevel(level: number) {
   if (safeLevel <= earlyLevelThresholds.length) return earlyLevelThresholds[safeLevel - 1];
   let total = earlyLevelThresholds.at(-1) ?? 2_200;
   for (let currentLevel = 11; currentLevel <= safeLevel; currentLevel += 1) {
-    total += 800 + (currentLevel - 10) * 120;
+    total += 650 + (currentLevel - 10) * 90;
   }
   return total;
 }
@@ -46,10 +45,13 @@ export const profileFrameUnlocks: { frame: ProfileFrame; label: string; level: n
   { frame: 'gold', label: 'Altın Çerçeve', level: 15 },
   { frame: 'platinum', label: 'Platin Çerçeve', level: 25 },
   { frame: 'legend', label: 'Efsane Çerçeve', level: 50 },
+  { frame: 'admin', label: 'Yönetici Çerçevesi', level: 999 },
 ];
 
-export function unlockedFramesForLevel(level: number) {
-  return profileFrameUnlocks.filter((item) => level >= item.level).map((item) => item.frame);
+export function unlockedFramesForLevel(level: number, role: 'player' | 'admin' = 'player') {
+  const frames = profileFrameUnlocks.filter((item) => level >= item.level).map((item) => item.frame);
+  if (role === 'admin' && !frames.includes('admin')) frames.push('admin');
+  return frames;
 }
 
 export function nextLevelXpFor(level: number) {

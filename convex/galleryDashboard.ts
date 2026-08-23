@@ -17,6 +17,17 @@ import { notifyGalleryFollowers } from './lib/galleryFollowers';
 
 const DAY = 24 * 60 * 60 * 1000;
 const fmt = (value: number) => new Intl.NumberFormat('tr-TR').format(value);
+const DASHBOARD_LIMITS = {
+  activeListings: 120,
+  ownedVehicles: 200,
+  deals: 250,
+  requests: 100,
+  offers: 250,
+  transactions: 200,
+  saleDetails: 40,
+  favoritesPerListing: 500,
+  marketVehicles: 250,
+} as const;
 
 export const overview = query({
   args: {},
@@ -24,19 +35,18 @@ export const overview = query({
     const gallery = await currentPlayer(ctx);
     if (!gallery?.gallery) return null;
     const now = Date.now();
-    const [listings, ownedVehicles, deals, requests, offers, sellerTransactions, consignmentTransactions] = await Promise.all([
-      ctx.db.query('listings').withIndex('by_seller', (q) => q.eq('sellerId', gallery._id)).collect(),
-      ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', gallery._id)).collect(),
-      ctx.db.query('galleryDeals').withIndex('by_gallery', (q) => q.eq('galleryOwnerId', gallery._id)).collect(),
-      ctx.db.query('buyRequests').withIndex('by_gallery', (q) => q.eq('galleryOwnerId', gallery._id)).collect(),
-      ctx.db.query('offers').withIndex('by_seller', (q) => q.eq('sellerId', gallery._id)).collect(),
-      ctx.db.query('transactions').withIndex('by_seller', (q) => q.eq('sellerId', gallery._id)).collect(),
-      ctx.db.query('transactions').withIndex('by_gallery', (q) => q.eq('galleryId', gallery._id)).collect(),
+    const [activeListings, ownedVehicles, deals, requests, offers, sellerTransactions, consignmentTransactions] = await Promise.all([
+      ctx.db.query('listings').withIndex('by_seller_status', (q) => q.eq('sellerId', gallery._id).eq('status', 'active')).take(DASHBOARD_LIMITS.activeListings),
+      ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', gallery._id)).take(DASHBOARD_LIMITS.ownedVehicles),
+      ctx.db.query('galleryDeals').withIndex('by_gallery_updatedAt', (q) => q.eq('galleryOwnerId', gallery._id)).order('desc').take(DASHBOARD_LIMITS.deals),
+      ctx.db.query('buyRequests').withIndex('by_gallery_createdAt', (q) => q.eq('galleryOwnerId', gallery._id)).order('desc').take(DASHBOARD_LIMITS.requests),
+      ctx.db.query('offers').withIndex('by_seller_updatedAt', (q) => q.eq('sellerId', gallery._id)).order('desc').take(DASHBOARD_LIMITS.offers),
+      ctx.db.query('transactions').withIndex('by_seller_completedAt', (q) => q.eq('sellerId', gallery._id)).order('desc').take(DASHBOARD_LIMITS.transactions),
+      ctx.db.query('transactions').withIndex('by_gallery_completedAt', (q) => q.eq('galleryId', gallery._id)).order('desc').take(DASHBOARD_LIMITS.transactions),
     ]);
     const transactions = [...new Map(
       [...sellerTransactions, ...consignmentTransactions].map((transaction) => [transaction._id, transaction]),
     ).values()].sort((a, b) => b.completedAt - a.completedAt);
-    const activeListings = listings.filter((listing) => listing.status === 'active');
     const activeConsignments = activeListings.filter((listing) => listing.consignedById);
     const acceptedDeals = deals.filter((deal) => deal.status === 'accepted').length;
     const cancelledDeals = deals.filter((deal) => deal.status === 'rejected' || deal.status === 'cancelled').length;
@@ -52,7 +62,7 @@ export const overview = query({
       cancelledDeals,
     });
 
-    const saleDetails = await Promise.all(transactions.slice(0, 100).map(async (transaction) => {
+    const saleDetails = await Promise.all(transactions.slice(0, DASHBOARD_LIMITS.saleDetails).map(async (transaction) => {
       const [vehicle, listing] = await Promise.all([
         ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', transaction.vehicleGameId)).unique(),
         ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', transaction.listingGameId)).unique(),
@@ -91,14 +101,14 @@ export const overview = query({
     const engagement = await Promise.all(activeListings.map(async (listing) => {
       const [stats, favorites] = await Promise.all([
         ctx.db.query('listingStats').withIndex('by_listing', (q) => q.eq('listingGameId', listing.gameId)).unique(),
-        ctx.db.query('favorites').withIndex('by_listing', (q) => q.eq('listingGameId', listing.gameId)).collect(),
+        ctx.db.query('favorites').withIndex('by_listing', (q) => q.eq('listingGameId', listing.gameId)).take(DASHBOARD_LIMITS.favoritesPerListing),
       ]);
       return [listing.gameId, { views: stats?.viewCount ?? 0, favorites: favorites.length }] as const;
     }));
     const engagementByListing = new Map(engagement);
 
     const activeRequests = requests.filter((request) => request.status === 'active' && request.expiresAt > now);
-    const marketVehicles = await ctx.db.query('vehicles').take(250);
+    const marketVehicles = await ctx.db.query('vehicles').take(DASHBOARD_LIMITS.marketVehicles);
     const matches = activeRequests.map((request) => {
       const candidates = marketVehicles
         .filter((vehicle) => vehicle.ownerId !== gallery._id && vehicleMatchesRequest(vehicle, request))
@@ -140,8 +150,8 @@ export const overview = query({
           limit: activeConsignmentLimit(gallery.level) + (gallery.gallery.extraConsignmentSlots ?? 0),
         },
         showcase: {
-          used: gallery.showcaseVehicleIds.length,
-          limit: showcaseSlots(gallery.level) + (gallery.extraShowcaseSlots ?? 0),
+          used: Math.min(gallery.showcaseVehicleIds.length, showcaseSlots(gallery.level)),
+          limit: showcaseSlots(gallery.level),
         },
         maxCommissionRate: maxCommissionRate(gallery.level),
       },
@@ -156,13 +166,15 @@ export const overview = query({
         inspectionShareRate,
         sevenDayRevenue: revenue(sevenDays),
         thirtyDayRevenue: revenue(thirtyDays),
-        totalCommission: consignmentTransactions.reduce((sum, transaction) => sum + (transaction.commission ?? 0), 0),
+        recentCommission: consignmentTransactions.reduce((sum, transaction) => sum + (transaction.commission ?? 0), 0),
         totalViews: engagement.reduce((sum, [, value]) => sum + value.views, 0),
         totalFavorites: engagement.reduce((sum, [, value]) => sum + value.favorites, 0),
       },
       listings: activeListings.map((listing) => ({
         id: listing.gameId,
-        title: `${listing.brand} ${listing.model} ${listing.trim}`,
+        brand: listing.brand,
+        model: listing.model,
+        title: listing.title ?? `${listing.brand} ${listing.model} ${listing.trim}`,
         price: listing.price,
         consignment: Boolean(listing.consignedById),
         inspectionShared: Boolean(listing.inspectionShared),
@@ -266,4 +278,3 @@ export const publishAnnouncement = mutation({
     return { notified };
   },
 });
-

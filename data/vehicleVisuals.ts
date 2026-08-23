@@ -82,6 +82,18 @@ for (const brand of vehicleCatalog) {
     }
   }
 }
+configs.scrap = {
+  previewScale: 1.0,
+  previewOffset: { x: 0, y: -0.2, z: 0 },
+  garageScale: 1.0,
+  garageOffset: { x: 0, y: -0.2, z: 0 },
+  materials: {
+    body: { metalness: 0.2, roughness: 0.9, clearcoat: 0 },
+    glass: { transmission: 0.8, opacity: 0.9, roughness: 0.3, metalness: 0.1 },
+    rims: { metalness: 0.6, roughness: 0.6, color: '#404040' },
+    tires: { metalness: 0.1, roughness: 0.9, color: '#1A1A1A' }
+  }
+} as any;
 
 const categoryFallbacks: Record<VehicleCategory, VehicleVisualConfig> = {
   automobile: silhouettePresets.sedan,
@@ -94,6 +106,7 @@ const categoryFallbacks: Record<VehicleCategory, VehicleVisualConfig> = {
   atv: silhouettePresets.atv,
   utv: silhouettePresets.utv,
   caravan: silhouettePresets.caravan,
+  scrap: silhouettePresets.sedan,
 };
 
 export function getVehicleVisualConfig(brand?: string, model?: string, category: VehicleCategory = 'automobile') {

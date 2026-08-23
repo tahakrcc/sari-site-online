@@ -9,5 +9,7 @@ export default defineConfig({
   test: {
     environment: 'edge-runtime',
     include: ['convex/**/*.test.ts'],
+    // Convex Auth'un jeton imzalama anahtarını test süreci için üretir.
+    setupFiles: ['./convex/vitest.setup.ts'],
   },
 });

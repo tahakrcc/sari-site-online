@@ -10,10 +10,14 @@ import { AdminSection, AdminShell, AdminStat } from '@/components/admin/AdminShe
 import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
+import { roleLabel } from '@/shared/roles';
+import { usePlayerStore } from '@/store/player';
 import {
   useAdminPanelMutations,
+  useAdminCatalogOptions,
+  useAdminPlayerGarage,
   useAdminPlayerDetail,
-  useGrantableVehicles,
+  useAdminPlayerTransactions,
 } from '@/hooks/api';
 
 const QUICK_CASH = [100_000, 500_000, 1_000_000, 5_000_000];
@@ -25,16 +29,20 @@ export default function AdminPlayerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const detail = useAdminPlayerDetail(id);
-  const { grantCash, grantXp, setLevel, grantVehicle, setRole } = useAdminPanelMutations();
+  const myRole = usePlayerStore((state) => state.player.role);
+  const { grantCash, grantXp, setLevel, addVehicleToGarage, archiveGarageVehicle, setRole, banPlayer } = useAdminPanelMutations();
 
   const [cash, setCash] = useState('');
   const [xp, setXp] = useState('');
   const [level, setLevelInput] = useState('');
   const [note, setNote] = useState('');
-  const [vehicleSearch, setVehicleSearch] = useState('');
+  const [banReason, setBanReason] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const grantable = useGrantableVehicles(vehicleSearch);
+  const garage = useAdminPlayerGarage(id);
+  const purchases = useAdminPlayerTransactions(id, 'buyer');
+  const sales = useAdminPlayerTransactions(id, 'seller');
+  const catalog = useAdminCatalogOptions();
 
   if (detail === undefined) return <AdminShell title="Oyuncu" loading />;
   if (detail === null) return <AdminShell title="Oyuncu" denied />;
@@ -99,6 +107,8 @@ export default function AdminPlayerScreen() {
   };
 
   const applyRole = () => {
+    if (myRole !== 'owner') return Alert.alert('Yetki gerekli', 'Rol yönetimi yalnızca owner hesabına açıktır.');
+    if (note.trim().length < 3) return Alert.alert('İşlem nedeni gerekli', 'Rol değişikliği için en az 3 karakterlik bir neden yazın.');
     const nextRole = detail.account.role === 'admin' ? 'player' : 'admin';
     Alert.alert(
       'Rol değiştir',
@@ -107,22 +117,51 @@ export default function AdminPlayerScreen() {
         { text: 'Vazgeç', style: 'cancel' },
         {
           text: 'Onayla',
-          onPress: () => void run('Rol değişikliği', () => setRole({ playerId: detail.account.id, role: nextRole, note: note || undefined })),
+          onPress: () => void run('Rol değişikliği', () => setRole({ playerId: detail.account.id, role: nextRole, reason: note.trim() })),
         },
       ],
     );
   };
 
-  const applyVehicle = (vehicleGameId: string, label: string) => {
-    Alert.alert('Araç hediye et', `${label} aracı ${detail.account.displayName} garajına eklenecek. Onaylıyor musun?`, [
+  const applyBan = (hours: number, label: string) => {
+    if (!banReason) return Alert.alert('Hata', 'Uzaklaştırma sebebi girmelisiniz.');
+    Alert.alert(
+      'Oyuncuyu Uzaklaştır',
+      `${detail.account.displayName} oyuncusu ${label} uzaklaştırılacak. Aktif ilanları kapatılacak. Onaylıyor musun?`,
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Onayla',
+          style: 'destructive',
+          onPress: () => void run('Ban', async () => {
+            await banPlayer({ playerId: detail.account.id, durationHours: hours, reason: banReason });
+            setBanReason('');
+          }),
+        },
+      ],
+    );
+  };
+
+  const applyVehicle = (catalogId: string, label: string, defaultYear?: number) => {
+    if (note.trim().length < 3) return Alert.alert('İşlem nedeni gerekli', 'Araç eklemek için en az 3 karakterlik neden yazın.');
+    const year = defaultYear ?? new Date().getFullYear();
+    Alert.alert('Yeni araç üret', `${label} modelinden ${year} araç üretilip ${detail.account.displayName} garajına eklenecek. Onaylıyor musun?`, [
       { text: 'Vazgeç', style: 'cancel' },
       {
         text: 'Onayla',
         onPress: () => void run('Araç hediyesi', async () => {
-          await grantVehicle({ playerId: detail.account.id, vehicleGameId, note: note || undefined });
+          await addVehicleToGarage({ playerId: detail.account.id, catalogId: catalogId as never, year, mileage: 0, trim: 'Standart', color: 'black', colorName: 'Siyah', reason: note.trim(), idempotencyKey: crypto.randomUUID() });
           setPickerOpen(false);
         }),
       },
+    ]);
+  };
+
+  const archiveVehicle = (vehicleGameId: string, label: string) => {
+    if (note.trim().length < 3) return Alert.alert('İşlem nedeni gerekli', 'Aracı kaldırmak için en az 3 karakterlik neden yazın.');
+    Alert.alert('Aracı arşivle', `${label} oyuncunun garajından kaldırılıp admin arşivine taşınacak.`, [
+      { text: 'Vazgeç', style: 'cancel' },
+      { text: 'Arşivle', style: 'destructive', onPress: () => void run('Araç kaldırma', () => archiveGarageVehicle({ playerId: detail.account.id, vehicleGameId, reason: note.trim(), idempotencyKey: crypto.randomUUID() })) },
     ]);
   };
 
@@ -132,10 +171,10 @@ export default function AdminPlayerScreen() {
         <View style={styles.statRow}>
           <AdminStat label="BAKİYE" value={formatPrice(detail.wallet.balance)} accent />
           <AdminStat label="KULLANILABİLİR" value={formatPrice(detail.wallet.available)} />
-          <AdminStat label="BLOKE" value={formatPrice(detail.wallet.reservedBalance)} />
           <AdminStat label="SEVİYE" value={`${detail.progress.level} · ${detail.progress.levelTitle}`} />
           <AdminStat label="XP" value={`${detail.progress.xp}`} />
-          <AdminStat label="ROL" value={detail.account.role === 'admin' ? 'ADMIN' : 'OYUNCU'} />
+          <AdminStat label="ROL" value={roleLabel(detail.account.role)} />
+          <AdminStat label="DURUM" value={detail.account.status} />
         </View>
         <View style={styles.statRow}>
           <AdminStat label="SATIŞ" value={`${detail.stats.saleCount}`} />
@@ -221,26 +260,24 @@ export default function AdminPlayerScreen() {
         </View>
       </AdminSection>
 
-      <AdminSection title={`Garaj · ${detail.inventory.length} araç`} hint="Oyuncunun sahip olduğu araçlar. 3D görünüm için araca dokun.">
-        {detail.inventory.map((vehicle) => (
+      <AdminSection title={`Garaj · ${garage.results.length} araç`} hint="Aktif araçlar sayfalıdır; kaldırma işlemi hard delete değil admin arşividir.">
+        {garage.results.map((vehicle) => (
           <Pressable
             key={vehicle.id}
             accessibilityLabel={`${vehicle.brand} ${vehicle.model} aracını aç`}
             onPress={() => router.push(`/vehicle/${vehicle.id}`)}
             style={styles.vehicleRow}
           >
-            <View style={styles.vehicleCanvas}>
-              <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} />
-            </View>
             <View style={styles.vehicleCopy}>
               <Text style={styles.vehicleTitle} numberOfLines={1}>{vehicle.brand} {vehicle.model} {vehicle.trim}</Text>
               <Text style={styles.vehicleMeta}>{vehicle.year} · {vehicle.id}</Text>
               <Text style={styles.vehicleValue}>{formatPrice(vehicle.marketValue)}</Text>
             </View>
-            <AppIcon name="right" size={14} color={colors.subtle} />
+            <Pressable onPress={() => archiveVehicle(vehicle.id, `${vehicle.brand} ${vehicle.model}`)}><Text style={{ color: colors.danger, fontSize: 8, fontWeight: '900' }}>KALDIR</Text></Pressable>
           </Pressable>
         ))}
-        {detail.inventory.length === 0 ? <Text style={styles.empty}>Garaj boş.</Text> : null}
+        {garage.results.length === 0 ? <Text style={styles.empty}>Garaj boş.</Text> : null}
+        {garage.status === 'CanLoadMore' ? <Pressable onPress={() => garage.loadMore(30)} style={styles.secondaryButton}><Text style={styles.secondaryText}>DAHA FAZLA</Text></Pressable> : null}
 
         <Pressable accessibilityLabel="Araç hediye et" onPress={() => setPickerOpen((open) => !open)} style={styles.secondaryButton}>
           <AppIcon name="add" size={15} color={colors.brandBlue} />
@@ -250,44 +287,43 @@ export default function AdminPlayerScreen() {
         {pickerOpen ? (
           <View style={styles.picker}>
             <TextInput
-              accessibilityLabel="Hediye edilecek aracı ara"
-              value={vehicleSearch}
-              onChangeText={setVehicleSearch}
-              placeholder="Marka, model veya araç no ara"
+              accessibilityLabel="Araç ekleme nedeni"
+              value={note}
+              onChangeText={setNote}
+              placeholder="Zorunlu işlem nedeni"
               placeholderTextColor={colors.subtle}
               style={styles.input}
             />
-            {(grantable ?? []).map((vehicle) => (
+            {(catalog ?? []).map((vehicle) => (
               <Pressable
                 key={vehicle.id}
                 accessibilityLabel={`${vehicle.brand} ${vehicle.model} aracını hediye et`}
                 disabled={busy}
-                onPress={() => applyVehicle(vehicle.id, `${vehicle.brand} ${vehicle.model} ${vehicle.trim}`)}
+                onPress={() => applyVehicle(vehicle.id, `${vehicle.brand} ${vehicle.model}`, vehicle.years[0])}
                 style={[styles.pickerRow, busy && styles.disabled]}
               >
                 <View style={styles.pickerCopy}>
-                  <Text style={styles.vehicleTitle} numberOfLines={1}>{vehicle.brand} {vehicle.model} {vehicle.trim}</Text>
-                  <Text style={styles.vehicleMeta}>{vehicle.year} · {vehicle.rarity} · {vehicle.id}</Text>
+                  <Text style={styles.vehicleTitle} numberOfLines={1}>{vehicle.brand} {vehicle.model}</Text>
+                  <Text style={styles.vehicleMeta}>{vehicle.category} · {vehicle.years.join(', ') || 'Güncel yıl'}</Text>
                 </View>
-                <Text style={styles.pickerPrice}>{formatPrice(vehicle.marketValue)}</Text>
               </Pressable>
             ))}
-            {grantable && grantable.length === 0 ? <Text style={styles.empty}>Sistem havuzunda eşleşen araç yok.</Text> : null}
+            {catalog && catalog.length === 0 ? <Text style={styles.empty}>Katalog modeli bulunamadı.</Text> : null}
           </View>
         ) : null}
       </AdminSection>
 
       <AdminSection title="Son işlemler">
-        {detail.recentTransactions.map((tx) => (
+        {[...purchases.results, ...sales.results].sort((a, b) => b.completedAt - a.completedAt).map((tx) => (
           <View key={tx.id} style={styles.txRow}>
-            <Text style={[styles.txRole, tx.role === 'buyer' ? styles.txBuy : styles.txSell]}>
-              {tx.role === 'buyer' ? 'ALDI' : 'SATTI'}
+            <Text style={[styles.txRole, tx.buyer.id === detail.account.id ? styles.txBuy : styles.txSell]}>
+              {tx.buyer.id === detail.account.id ? 'ALDI' : 'SATTI'}
             </Text>
-            <Text style={styles.txBody} numberOfLines={1}>{tx.vehicleGameId} · {tx.counterparty}</Text>
+            <Text style={styles.txBody} numberOfLines={1}>{tx.vehicleGameId} · {tx.seller.name} → {tx.buyer.name}</Text>
             <Text style={styles.txPrice}>{formatPrice(tx.price)}</Text>
           </View>
         ))}
-        {detail.recentTransactions.length === 0 ? <Text style={styles.empty}>Henüz işlem yok.</Text> : null}
+        {purchases.results.length + sales.results.length === 0 ? <Text style={styles.empty}>Henüz işlem yok.</Text> : null}
       </AdminSection>
 
       <AdminSection title="Bu oyuncuya yapılan yönetici işlemleri">
@@ -306,14 +342,54 @@ export default function AdminPlayerScreen() {
         {detail.adminHistory.length === 0 ? <Text style={styles.empty}>Bu oyuncuya henüz müdahale yapılmadı.</Text> : null}
       </AdminSection>
 
-      <AdminSection title="Rol" hint="Son admin hesabının yetkisi kaldırılamaz.">
-        <Pressable accessibilityLabel="Rolü değiştir" disabled={busy} onPress={applyRole} style={[styles.roleButton, busy && styles.disabled]}>
-          <AppIcon name="shield" size={15} color={colors.surface} />
-          <Text style={styles.roleText}>
-            {detail.account.role === 'admin' ? 'Admin yetkisini kaldır' : 'Admin yetkisi ver'}
-          </Text>
-        </Pressable>
+      <AdminSection title="Uzaklaştırma (Ban) & Ceza" hint="Banlanan oyuncu oyuna girebilir ancak mesaj atamaz, alım satım yapamaz.">
+        {detail.account.bannedUntil && detail.account.bannedUntil > Date.now() ? (
+          <View style={[styles.txRow, { backgroundColor: '#FFF5F5', padding: spacing.sm, borderWidth: 1, borderColor: '#E8BABA', marginBottom: spacing.md }]}>
+            <AppIcon name="warning" size={16} color={colors.danger} />
+            <Text style={{ fontSize: 11, color: colors.danger, fontWeight: '700', marginLeft: spacing.xs }}>
+              Bu hesap {detail.account.bannedUntil > Date.now() + 10 * 365 * 24 * 60 * 60 * 1000 ? 'SÜRESİZ' : new Date(detail.account.bannedUntil).toLocaleString('tr-TR') + ' tarihine kadar'} uzaklaştırılmış. Neden: {detail.account.banReason}
+            </Text>
+          </View>
+        ) : null}
+
+        <TextInput
+          accessibilityLabel="Ban Nedeni"
+          value={banReason}
+          onChangeText={setBanReason}
+          placeholder="Uzaklaştırma nedenini yazın..."
+          placeholderTextColor={colors.subtle}
+          style={[styles.input, { marginBottom: spacing.sm }]}
+        />
+        <View style={styles.chipRow}>
+          <Pressable accessibilityLabel="1 Gün" disabled={busy} onPress={() => applyBan(24, '1 Gün')} style={[styles.chip, { borderColor: colors.danger, backgroundColor: '#FFF5F5' }, busy && styles.disabled]}>
+            <Text style={[styles.chipText, { color: colors.danger }]}>1 GÜN</Text>
+          </Pressable>
+          <Pressable accessibilityLabel="3 Gün" disabled={busy} onPress={() => applyBan(72, '3 Gün')} style={[styles.chip, { borderColor: colors.danger, backgroundColor: '#FFF5F5' }, busy && styles.disabled]}>
+            <Text style={[styles.chipText, { color: colors.danger }]}>3 GÜN</Text>
+          </Pressable>
+          <Pressable accessibilityLabel="1 Hafta" disabled={busy} onPress={() => applyBan(168, '1 Hafta')} style={[styles.chip, { borderColor: colors.danger, backgroundColor: '#FFF5F5' }, busy && styles.disabled]}>
+            <Text style={[styles.chipText, { color: colors.danger }]}>1 HAFTA</Text>
+          </Pressable>
+          <Pressable accessibilityLabel="Sınırsız" disabled={busy} onPress={() => applyBan(0, 'Sınırsız')} style={[styles.chip, { borderColor: colors.danger, backgroundColor: '#FFF5F5' }, busy && styles.disabled]}>
+            <Text style={[styles.chipText, { color: colors.danger }]}>SINIRSIZ</Text>
+          </Pressable>
+        </View>
       </AdminSection>
+
+      {myRole === 'owner' ? (
+        <AdminSection title="Rol" hint="Yalnızca owner rol değiştirebilir. İşlem nedeni zorunludur; hedefin tüm oturumları kapatılır.">
+          {detail.account.role === 'owner' ? (
+            <Text style={styles.empty}>Owner hesabı bu ekrandan değiştirilemez.</Text>
+          ) : (
+            <Pressable accessibilityLabel="Rolü değiştir" disabled={busy || note.trim().length < 3} onPress={applyRole} style={[styles.roleButton, (busy || note.trim().length < 3) && styles.disabled]}>
+              <AppIcon name="shield" size={15} color={colors.surface} />
+              <Text style={styles.roleText}>
+                {detail.account.role === 'admin' ? 'Admin yetkisini kaldır' : 'Admin yetkisi ver'}
+              </Text>
+            </Pressable>
+          )}
+        </AdminSection>
+      ) : null}
     </AdminShell>
   );
 }

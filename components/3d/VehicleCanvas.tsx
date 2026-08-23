@@ -1,9 +1,12 @@
-import { Suspense, forwardRef, useEffect } from 'react';
-import { View, StyleSheet } from 'react-native';
-import { Canvas, useThree } from '@react-three/fiber';
+import { Component, ReactNode, Suspense, forwardRef, useEffect } from 'react';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { Platform, View, StyleSheet } from 'react-native';
+import { Canvas as R3FCanvas, useThree } from '@react-three/fiber/native';
+// Native ve web fiber'ın CanvasProps tipleri farklı; runtime native doğru, tipi gevşetiyoruz.
+const Canvas: any = R3FCanvas;
 import { useIsFocused } from '@/hooks/useIsFocused';
-import { OrbitControls, ContactShadows } from '@react-three/drei';
-import { StudioEnvironment } from './StudioEnvironment';
+import { OrbitControls, ContactShadows } from '@react-three/drei/native';
+import { StudioEnvironment, StudioScene } from './StudioEnvironment';
 import { VehicleModel } from './VehicleModel';
 import { GalleryBuilding } from './GalleryBuilding';
 import { vehicleModelSlug, vehicleModelYaw, GALLERY_CAR_HEADING } from '@/data/catalog';
@@ -36,6 +39,8 @@ type Props = {
   quality?: 'low' | 'medium' | 'high';
   doorsOpen?: boolean; // artık kullanılmıyor (glb modelde ayrık kapı yok)
   viewMode?: 'exterior' | 'interior'; // artık kullanılmıyor (glb'de iç mekân yok)
+  condition?: number; // Araç hasar/kondisyon yüzdesi (0-100)
+  studioScene?: StudioScene;
 };
 
 // OrbitControls yerine kamerayı sabit bir poza yerleştirir (paylaşım pozları için).
@@ -49,7 +54,59 @@ function CameraRig({ position, target = [0, 0, 0] }: { position: [number, number
   return null;
 }
 
-export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, model3dSlug, autoRotate = true, style, galleryName, galleryMonogram, galleryTier = 1, galleryCustomizationIds = [], backgroundColor, transparent = false, cameraPosition, controls = true, environmentPreset = 'city', preserveDrawingBuffer = false, onInteractionStart, onInteractionEnd, quality = 'medium' }, ref) => {
+// Web'de WebGL buffer'ı kaybolmadan tam anında sahneyi çizip fotoğrafını çıkarmak için helper
+function CanvasCaptureHelper() {
+  const { gl, scene, camera } = useThree();
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+
+    // @react-three/fiber/native, web'de renderer'a gerçek DOM canvas'ı yerine
+    // expo-gl tarafından oluşturulan sanal bir domElement verir. Fotoğrafı bu
+    // sanal nesneden almaya çalışmak boş/siyah kare üretir. Gerçek canvas,
+    // WebGL context'inin `canvas` alanındadır.
+    const context = gl.getContext() as WebGLRenderingContext;
+    const canvas = context.canvas as HTMLCanvasElement & {
+      __captureFrame?: () => string;
+    };
+
+    if (!canvas || typeof canvas.toDataURL !== 'function') return;
+
+    const captureFrame = () => {
+      // Tam yakalama anında sahneyi yeniden çiz; WebGL çizim tamponu tarayıcı
+      // tarafından temizlenmeden gerçek DOM canvas'ından görüntüyü al.
+      gl.render(scene, camera);
+      return canvas.toDataURL('image/jpeg', 0.95);
+    };
+
+    canvas.__captureFrame = captureFrame;
+
+    return () => {
+      if (canvas.__captureFrame === captureFrame) {
+        delete canvas.__captureFrame;
+      }
+    };
+  }, [gl, scene, camera]);
+  return null;
+}
+
+// 3D model/texture yüklemesi native'de başarısız olursa (ör. Expo Go'da glb texture
+// kısıtı) TÜM ekranı çökertmesin; bunun yerine sade bir yer tutucu gösterilir.
+class ThreeBoundary extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch() { /* sessiz: 3D kritik değil */ }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
+
+function ThreeFallback({ backgroundColor, label }: { backgroundColor?: string; label?: string }) {
+  return (
+    <View style={[styles.fallback, backgroundColor ? { backgroundColor } : null]}>
+      <Text style={styles.fallbackText}>{label ?? '3D görünüm bu sürümde kullanılamıyor'}</Text>
+    </View>
+  );
+}
+
+export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, model3dSlug, autoRotate = true, style, galleryName, galleryMonogram, galleryTier = 1, galleryCustomizationIds = [], backgroundColor, transparent = false, cameraPosition, controls = true, environmentPreset = 'city', preserveDrawingBuffer = false, onInteractionStart, onInteractionEnd, quality = 'medium', condition = 100, studioScene = 'neutral' }, ref) => {
   const isFocused = useIsFocused();
   // Galeri binası gösterildiğinde araç+kamera rig'ini öne (açık cepheye, +Z) kaydır ki
   // araç showroom'un içinde kalmasın; kullanıcı arkasını da çekebilsin (kamera içeri girmesin).
@@ -58,6 +115,7 @@ export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, 
   const camPos: [number, number, number] = [baseCam[0], baseCam[1], baseCam[2] + galleryForward];
   const orbitTarget: [number, number, number] = [0, 0, galleryForward];
   const animates = isFocused && controls && autoRotate;
+  const hasStudioOrbitLimits = studioScene === 'white' || studioScene === 'showroom' || studioScene === 'repair';
 
   // 3D model kaynağı — Convex storage'dan (Canvas dışında çözülür).
   const slug = model3dSlug ?? vehicleModelSlug(brand, model);
@@ -69,14 +127,16 @@ export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, 
       ? { dpr: 1, shadowResolution: 128, shadowBlur: 1.5 }
       : { dpr: [1, 1.35] as [number, number], shadowResolution: 256, shadowBlur: 1.8 };
 
-  return (
-    <View ref={ref} collapsable={false} style={[styles.container, style]}>
-      <Canvas frameloop={animates ? 'always' : isFocused ? 'demand' : 'never'} dpr={qualityProfile.dpr} gl={{ preserveDrawingBuffer: preserveDrawingBuffer || !controls, alpha: true }} camera={{ position: camPos, fov: 45 }}>
-        {!transparent && <color attach="background" args={[backgroundColor || '#E9EBEE']} />}
+  const effectiveBg = backgroundColor || (studioScene === 'white' ? '#FFFFFF' : studioScene === 'road' ? '#9DAAB5' : studioScene === 'showroom' ? '#161A1F' : studioScene === 'repair' ? '#11161B' : '#E9EBEE');
 
-        <ambientLight intensity={0.5} />
-        <directionalLight position={[10, 10, 5]} intensity={1.5} castShadow />
-        <directionalLight position={[-10, 10, -5]} intensity={0.5} />
+  return (
+    <View ref={ref} collapsable={false} style={[styles.container, { backgroundColor: effectiveBg }, style]}>
+      <ThreeBoundary fallback={<ThreeFallback backgroundColor={effectiveBg} label={brand ? `${brand} ${model ?? ''}` : undefined} />}>
+      <Canvas frameloop={preserveDrawingBuffer || animates ? 'always' : isFocused ? 'demand' : 'never'} dpr={qualityProfile.dpr} gl={{ preserveDrawingBuffer: true, antialias: true }} camera={{ position: camPos, fov: 45 }}>
+        <color attach="background" args={[effectiveBg]} />
+        <ambientLight intensity={studioScene === 'white' ? 0.7 : 0.5} />
+        <directionalLight position={[10, 12, 6]} intensity={studioScene === 'white' ? 1.8 : 1.5} castShadow />
+        <directionalLight position={[-10, 8, -6]} intensity={0.6} />
 
         <Suspense fallback={null}>
           {galleryName && <GalleryBuilding name={galleryName} monogram={galleryMonogram} tier={galleryTier} customizationIds={galleryCustomizationIds} />}
@@ -85,16 +145,17 @@ export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, 
               (yan durmasın, düz/öne dönük dursun) ve öne kaydır. */}
           {source ? (
             <group position={[0, 0, galleryForward]}>
-              <VehicleModel source={source} category={category} headingOffset={vehicleModelYaw(slug) + (galleryName ? GALLERY_CAR_HEADING : 0)} />
+              <VehicleModel source={source} category={category} headingOffset={vehicleModelYaw(slug) + (galleryName ? GALLERY_CAR_HEADING : 0)} condition={condition} />
             </group>
           ) : null}
           {/* Prosedürel stüdyo ortamı — HDR indirmez (environmentPreset yön uyumu için
               kabul edilir ama artık ağ isteği yapmaz). */}
-          <StudioEnvironment />
-          <ContactShadows resolution={qualityProfile.shadowResolution} scale={20} blur={qualityProfile.shadowBlur} opacity={0.5} far={10} color="#000000" />
+          <StudioEnvironment resolution={quality === 'low' ? 128 : 256} scene={studioScene} />
+          <ContactShadows resolution={qualityProfile.shadowResolution} scale={14} blur={qualityProfile.shadowBlur} opacity={0.4} far={8} color="#000000" />
         </Suspense>
 
         <CameraRig position={camPos} target={orbitTarget} />
+        <CanvasCaptureHelper />
         {controls && (
           <OrbitControls
             target={orbitTarget}
@@ -105,19 +166,25 @@ export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, 
             dampingFactor={0.08}
             autoRotate={autoRotate}
             autoRotateSpeed={1.5}
-            maxPolarAngle={Math.PI / 2 - 0.05}
-            minDistance={4}
-            maxDistance={12}
+            minPolarAngle={hasStudioOrbitLimits ? Math.PI * 0.34 : 0}
+            maxPolarAngle={hasStudioOrbitLimits ? Math.PI * 0.46 : Math.PI / 2 - 0.05}
+            minAzimuthAngle={hasStudioOrbitLimits ? -Math.PI : -Infinity}
+            maxAzimuthAngle={hasStudioOrbitLimits ? Math.PI : Infinity}
+            minDistance={hasStudioOrbitLimits ? 8.5 : 6.5}
+            maxDistance={hasStudioOrbitLimits ? 11.5 : 12}
             onStart={onInteractionStart}
             onEnd={onInteractionEnd}
           />
         )}
       </Canvas>
+      </ThreeBoundary>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
+  fallback: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E9EBEE', padding: 16 },
+  fallbackText: { color: '#7A8690', fontSize: 11, fontWeight: '800', textAlign: 'center' },
   container: {
     flex: 1,
     backgroundColor: '#E9EBEE',

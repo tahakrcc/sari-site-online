@@ -30,8 +30,8 @@ export function AdminShell({
           <ScreenState
             kind="empty"
             icon="lock"
-            title="Admin yetkisi gerekli"
-            description="Bu ekran yalnızca sistem yöneticileri tarafından kullanılabilir."
+            title="Admin doğrulaması gerekli"
+            description="Owner/admin rolü ve bu oturum için geçerli authenticator MFA doğrulaması gerekir. Profil → Yönetim Merkezi yolunu kullanın."
           />
         </View>
       ) : loading ? (

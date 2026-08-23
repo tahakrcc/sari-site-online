@@ -85,9 +85,13 @@ export function AnnouncementBanner() {
                 <Text style={styles.badgeText}>{isPoll ? 'OYLAMA · KÜÇÜLT' : 'DUYURU'}</Text>
               </Pressable>
               <Pressable
-                accessibilityLabel="Duyuruyu gizle"
+                accessibilityLabel={isPoll ? 'Oylamayı küçült' : 'Duyuruyu gizle'}
                 hitSlop={10}
-                onPress={() => setDismissed((current) => [...current, item.id])}
+                onPress={() =>
+                  isPoll
+                    ? setExpanded(item.id, false) // anket: kapatınca küçülür (kompakt şeride döner)
+                    : setDismissed((current) => [...current, item.id])
+                }
                 style={styles.dismiss}
               >
                 <AppIcon name="close" size={13} color={colors.subtle} />

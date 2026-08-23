@@ -1,142 +1,184 @@
-// Yasal belge sürümü + uygulama içi görüntülenen metinler.
-//
-// ⚠️  BU METİNLER PLACEHOLDER'DIR. Yayından önce gerçek işletme/şirket bilgileri
-//     ve HUKUKİ İNCELEME ile değiştirilmelidir. Aşağıdaki örnek işaretçiler
-//     (ÖRNEK OYUN TEKNOLOJİLERİ, support@example.com, sample-... sürümü) bilerek
-//     bırakılmıştır: scripts/check-release-readiness.mjs bunları görünce production
-//     build'i durdurur — böylece eksik/örnek yasal metinle mağazaya çıkılamaz.
-//     Gerçek metinleri yazıp bu işaretçileri kaldırdığında ve sürümü güncellediğinde
-//     kontrol otomatik geçer.
-//
-// Bu dosya hem istemci (app/legal.tsx) hem sunucu (convex/players.ts legalAcceptances)
-// tarafından kullanılır; saf veridir, React Native bağımlılığı içermez.
+// Sürümlü yasal metinler. Bu dosya istemci ve Convex tarafından ortak kullanılır.
+// Metnin esas hükümleri ürünün güncel veri akışına göre yazılmıştır. Veri sorumlusunun
+// kimliği ve resmî başvuru kanalları kullanıcı tarafından sağlanmadan production build
+// scripts/check-release-readiness.mjs tarafından engellenir.
 
-export const LEGAL_DOCUMENT_VERSION = 'sample-2026-08-v1';
+export const LEGAL_DOCUMENT_VERSION = '2026-08-21-v2';
+
+const OPERATOR_NAME = '[YAYIN ÖNCESİ: veri sorumlusunun tam unvanı veya ad-soyadı]';
+const OPERATOR_ADDRESS = '[YAYIN ÖNCESİ: veri sorumlusunun tebligata elverişli açık adresi]';
+const SUPPORT_EMAIL = '[YAYIN ÖNCESİ: destek e-posta adresi]';
+const PRIVACY_EMAIL = '[YAYIN ÖNCESİ: KVKK başvuru e-posta/KEP adresi]';
 
 export type LegalDocumentType = 'terms' | 'privacy_notice';
+export type LegalContentType = LegalDocumentType | 'support_policy';
 type LegalLocale = 'tr' | 'en';
 type LocalizedDocument = { title: string; body: string };
 
-// Uygulamadaki kısa yol anahtarı (app/legal?type=...) → belge tipi eşlemesi.
-export const legalRouteToType: Record<string, LegalDocumentType> = {
+export const legalRouteToType: Record<string, LegalContentType> = {
   terms: 'terms',
   privacy: 'privacy_notice',
+  support: 'support_policy',
 };
 
-export const legalDocuments: Record<LegalDocumentType, Record<LegalLocale, LocalizedDocument>> = {
+export const legalDocuments: Record<LegalContentType, Record<LegalLocale, LocalizedDocument>> = {
   terms: {
     tr: {
       title: 'Kullanım Koşulları',
       body: [
-        '[PLACEHOLDER — GERÇEK METİNLE DEĞİŞTİRİN]',
+        'Son güncelleme: 21 Ağustos 2026',
         '',
-        'İşletme / Geliştirici: ÖRNEK OYUN TEKNOLOJİLERİ',
-        'İletişim: support@example.com',
+        `Hizmet sağlayıcı / geliştirici: ${OPERATOR_NAME}`,
+        `Adres: ${OPERATOR_ADDRESS}`,
+        `Destek: ${SUPPORT_EMAIL}`,
         '',
-        '1. Hizmetin Kapsamı',
-        'Sarı Site Online, tamamen kurgusal bir araç al-sat simülasyon oyunudur. Oyun içindeki',
-        'para, araçlar, ilanlar ve galeriler gerçek değildir; gerçek bir alım-satım, ödeme veya',
-        'yatırım aracı teşkil etmez.',
+        '1. Koşulların Kabulü',
+        'Sarı Araba uygulamasında hesap oluşturarak bu Kullanım Koşullarını kabul edersiniz. Gizlilik / KVKK Aydınlatma Metni, kişisel verilerin işlenmesi hakkında ayrıca bilgi verir. Koşulları kabul etmiyorsanız hesap oluşturmamalı veya hizmeti kullanmamalısınız.',
         '',
-        '2. Hesap ve Sorumluluklar',
-        'Bu bölümü işletme bilgileriniz ve hukuki inceleme ile doldurun.',
+        '2. Oyunun Niteliği',
+        'Sarı Araba kurgusal bir araç alım-satım ve galeri yönetimi simülasyonudur. Uygulamadaki araçlar, ilanlar, galeriler, teklifler ve oyun parası gerçek dünyadaki bir malı, para birimini, yatırımı, şansı veya mülkiyet hakkını temsil etmez. Uygulama gerçek araç satışına, kumara, bahse veya finansal yatırıma aracılık etmez.',
         '',
-        '3. İçerik ve Davranış Kuralları',
-        'Bu bölümü doldurun.',
+        '3. Hesap ve Güvenlik',
+        'Doğru ve güncel hesap bilgileri vermeli; şifrenizi, doğrulama kodunuzu ve cihaz erişiminizi korumalısınız. Kullanıcı adınız ve görünen adınız diğer oyunculara gösterilebilir. Hesabınızla yapılan işlemlerden, yetkisiz erişimi makul sürede destek kanalına bildirmediğiniz ölçüde siz sorumlu olabilirsiniz. Hesap satışı, kiralama, paylaşma, otomasyon/bot kullanımı ve teknik sınırlamaları aşma girişimi yasaktır.',
         '',
-        '4. Sorumluluğun Sınırlandırılması',
-        'Bu bölümü doldurun.',
+        '4. Yaş ve Veli Gözetimi',
+        'Uygulamayı, bulunduğunuz ülkede dijital hizmet sözleşmesi kurmak ve uygulama içi satın alma yapmak için gereken yaş ve ehliyet şartlarına uygun olarak kullanmalısınız. Bu şartları tek başına karşılamayan kullanıcılar yalnızca veli veya yasal temsilci gözetimi ve izniyle kullanabilir. Satın alma öncesinde cihazın ebeveyn denetimleri kullanılmalıdır.',
         '',
-        '5. Değişiklikler',
-        'Bu koşullar güncellenebilir; güncel sürüm uygulama içinde yayımlanır.',
+        '5. Oyun Parası ve Uygulama İçi Satın Almalar',
+        'Oyun parası yalnızca oyun içi işlemlerde kullanılan, gerçek para değeri ve nakde çevrilme hakkı bulunmayan dijital bir oyun unsurudur. Başka hesaba gerçek para karşılığında satılamaz, uygulama dışına çıkarılamaz ve geliştiriciden geri satın alınması istenemez. Paketler Apple App Store veya Google Play üzerinden tüketilebilir ürün olarak satılır. Ödeme yöntemini ve kart bilgilerini geliştirici değil ilgili mağaza işler. Teslimat, mağaza işlemi sunucuda doğrulandıktan sonra yapılır. İade, ters ibraz ve iptal talepleri ilgili mağazanın kurallarına ve emredici tüketici mevzuatına tabidir. İade edilen ürüne karşılık verilen ancak harcanmış oyun parası nedeniyle oyun bakiyesi eksiye düşebilir.',
+        '',
+        '6. İlanlar, Satışlar ve Öne Çıkarma',
+        'Araç satışları yalnızca oyun içi para ve kurgusal araçlarla gerçekleşir. Araç takası özelliği yoktur. Oyuncular ilan fiyatını serbestçe belirleyebilir. İlan öne çıkarma oyun parasıyla satın alınamaz; doğrulanmış ödüllü reklam veya uygun paketten gelen hak kullanıldığında seçilen aktif ilan üç saat öne çıkar. Ödüllü reklam hakkı günlük sınır, reklam bulunabilirliği ve başarılı sunucu doğrulamasına bağlıdır.',
+        '',
+        '7. Kullanıcı İçeriği ve Davranış Kuralları',
+        'Profil, galeri, ilan fotoğrafı, açıklama, destek mesajı ve diğer yüklediğiniz içeriklerden siz sorumlusunuz. Hukuka aykırı, yanıltıcı, tehditkâr, taciz edici, ayrımcı, müstehcen, kişisel veri ifşa eden, fikrî hak ihlali oluşturan veya zararlı yazılım içeren içerik gönderemezsiniz. Başkasına ait fotoğrafı ya da markayı kullanmak için gerekli hakka sahip olmalısınız. Destek alanına şifre, tek kullanımlık kod, kart numarası veya gereksiz özel nitelikli kişisel veri yazmamalısınız.',
+        '',
+        '8. Moderasyon ve Yaptırımlar',
+        'Güvenlik, adil oyun veya mevzuata uyum amacıyla içerik kaldırılabilir; özellik erişimi sınırlandırılabilir; işlem geri alınabilir; hesap geçici olarak askıya alınabilir veya ciddi/tekrarlanan ihlalde kapatılabilir. Mümkün olduğu ölçüde gerekçe bildirilir ve uygulama içi destekten itiraz imkânı sağlanır. Bu yetki keyfî ekonomik avantaj oluşturmak için kullanılamaz.',
+        '',
+        '9. Hizmetin Kullanılabilirliği ve Değişiklikler',
+        'Bakım, güvenlik olayı, mağaza veya altyapı kesintisi gibi nedenlerle hizmet geçici olarak durabilir. Belirli bir kesintisiz çalışma oranı garanti edilmez. Oyun dengesi, görevler, gelir/giderler ve özellikler adil oyun veya teknik gereklilik nedeniyle değiştirilebilir. Satın alınmış ve teslim edilmiş tüketilebilir ürünlere ilişkin kazanılmış tüketici hakları saklıdır.',
+        '',
+        '10. Fikrî Mülkiyet',
+        'Uygulamanın yazılımı, tasarımı, özgün metinleri, görselleri ve markaları üzerindeki haklar geliştiriciye veya lisans verenlerine aittir. Size yalnızca kişisel, devredilemez, münhasır olmayan ve geri alınabilir kullanım hakkı verilir. Tersine mühendislik, kaynak kod çıkarma, kopyalama veya ticari yeniden kullanım, emredici hukukun izin verdiği hâller dışında yasaktır.',
+        '',
+        '11. Hesap Silme',
+        'Profil ekranındaki “Hesabımı Kalıcı Olarak Sil” seçeneği hesabı ve hesaba bağlı kişisel oyun verilerini siler. Aktif ilanlar kapanır; mesajlar, teklifler ve sosyal etkileşimler kaldırılır. Tamamlanmış oyun ekonomisi ve satın alma doğrulama kayıtları, uyuşmazlık ve sahteciliğin önlenmesi için gerekli olduğu ölçüde kimlikten ayrıştırılmış veya anonimleştirilmiş biçimde tutulabilir. Hesap silme oyun parası veya tüketilmiş ürün için kendiliğinden para iadesi oluşturmaz.',
+        '',
+        '12. Sorumluluğun Sınırı',
+        'Emredici hukuk ve tüketici hakları saklı kalmak üzere geliştirici; kullanıcının koşullara aykırı davranışı, cihaz/mağaza/iletişim altyapısı, mücbir sebep veya makul kontrolü dışındaki üçüncü taraf hizmetlerinden kaynaklanan dolaylı kayıplardan sorumlu değildir. Bu hüküm kasıt, ağır kusur, kişisel veri güvenliği yükümlülüğü veya kanunen sınırlandırılamayan sorumlulukları ortadan kaldırmaz.',
+        '',
+        '13. Değişiklik, Uygulanacak Hukuk ve İletişim',
+        'Esaslı değişikliklerde uygulama içinde bildirim yapılır ve gerektiğinde yeniden kabul istenir. Bir hükmün geçersiz olması diğer hükümleri etkilemez. Uygulanacak hukuk ve yetkili merciler, veri sorumlusunun yerleşimi ile kullanıcının vazgeçilemez tüketici hakları dikkate alınarak belirlenir. Destek süreci için uygulama içi Destek bölümünü veya yukarıdaki iletişim kanalını kullanabilirsiniz.',
       ].join('\n'),
     },
     en: {
       title: 'Terms of Use',
       body: [
-        '[PLACEHOLDER — REPLACE WITH REAL TEXT]',
-        '',
-        'Operator / Developer: ÖRNEK OYUN TEKNOLOJİLERİ',
-        'Contact: support@example.com',
-        '',
-        '1. Scope of Service',
-        'Sarı Site Online is a purely fictional vehicle trading simulation game. In-game money,',
-        'vehicles, listings and galleries are not real and do not constitute any actual purchase,',
-        'payment or investment instrument.',
-        '',
-        '2. Accounts and Responsibilities',
-        'Fill this section in with your operator details and legal review.',
-        '',
-        '3. Content and Conduct',
-        'Fill this section in.',
-        '',
-        '4. Limitation of Liability',
-        'Fill this section in.',
-        '',
-        '5. Changes',
-        'These terms may be updated; the current version is published within the app.',
+        'Last updated: 21 August 2026', '',
+        `Service provider / developer: ${OPERATOR_NAME}`, `Address: ${OPERATOR_ADDRESS}`, `Support: ${SUPPORT_EMAIL}`, '',
+        '1. Acceptance', 'By creating an account, you accept these Terms. The Privacy Notice separately explains personal-data processing. Do not create or use an account if you do not agree.', '',
+        '2. Nature of the Game', 'Sarı Araba is a fictional vehicle trading and gallery-management simulation. Vehicles, listings, galleries and game money do not represent real property, currency, investments or games of chance. The app does not broker real vehicle sales, gambling or investments.', '',
+        '3. Account Security', 'Keep your information current and protect your password, verification codes and device. Account sale, rental, sharing, bots, automation and attempts to bypass technical limits are prohibited.', '',
+        '4. Age', 'You must meet the age and legal-capacity rules applicable to digital services and in-app purchases where you live. Otherwise, use requires a parent or legal guardian’s supervision and permission.', '',
+        '5. Game Money and Purchases', 'Game money has no cash value, cannot be cashed out or transferred outside the app, and is not bought back by the developer. Consumable packages are sold through Apple App Store or Google Play. The store—not the developer—processes payment credentials. Delivery follows server verification. Refunds and chargebacks follow store rules and mandatory consumer law; a refund may create a negative game balance where the credited currency was already spent.', '',
+        '6. Listings and Promotion', 'All sales concern fictional vehicles and game money. Vehicle swaps are not supported. Promotion cannot be bought with game money. A verified rewarded ad or eligible package right features one active listing for three hours, subject to daily limits and server verification.', '',
+        '7. Content and Conduct', 'You are responsible for uploaded profile, gallery, listing and support content. Illegal, deceptive, abusive, discriminatory, privacy-infringing, rights-infringing or malicious content is prohibited. Never send passwords, one-time codes or card data through support.', '',
+        '8. Enforcement', 'Content may be removed and accounts restricted, suspended or closed to protect security, fair play and legal compliance. Where practicable, reasons and an in-app appeal route are provided.', '',
+        '9. Availability', 'Maintenance, incidents and third-party outages may interrupt the service. Game balance and features may change for fair-play or technical reasons, without limiting mandatory rights concerning delivered purchases.', '',
+        '10. Intellectual Property', 'The software, original design, text, images and marks belong to the developer or licensors. You receive a personal, non-transferable, non-exclusive, revocable licence. Reverse engineering and commercial reuse are prohibited except where mandatory law permits them.', '',
+        '11. Account Deletion', 'The permanent-delete control in Profile deletes the account and associated personal game data. Active listings close and social interactions are removed. Completed economy and purchase-verification records may be retained only in separated or anonymised form where needed for disputes and fraud prevention. Deletion does not automatically refund consumed products.', '',
+        '12. Liability and Changes', 'Mandatory law and consumer rights remain unaffected. Liability is not excluded where exclusion is prohibited, including intentional misconduct, gross negligence and legally mandatory data-security duties. Material changes are notified in the app and renewed acceptance is requested where required.',
       ].join('\n'),
     },
   },
   privacy_notice: {
     tr: {
-      title: 'Gizlilik / KVKK Aydınlatma Metni',
+      title: 'Gizlilik ve KVKK Aydınlatma Metni',
       body: [
-        '[PLACEHOLDER — GERÇEK METİNLE DEĞİŞTİRİN]',
-        '',
-        'Veri Sorumlusu: ÖRNEK OYUN TEKNOLOJİLERİ',
-        'İletişim / KVKK Başvuru: kvkk@example.com',
-        'Gizlilik İletişimi: privacy@example.com',
-        '',
-        '1. İşlenen Veriler',
-        'Hesap oluştururken e-posta adresi ve seçtiğiniz profil bilgileri (görünen ad, kullanıcı',
-        'adı, şehir) işlenir. Oyun ilerlemeniz (bakiye, araçlar, işlemler) sunucuda saklanır.',
-        '',
-        '2. İşleme Amaçları ve Hukuki Sebep',
-        'Bu bölümü işletme bilgileriniz ve hukuki inceleme ile doldurun.',
-        '',
-        '3. Verilerin Aktarımı',
-        'Kimlik doğrulama ve veri barındırma için kullanılan hizmet sağlayıcıları burada belirtin.',
-        '',
-        '4. Saklama Süresi ve Hesap Silme',
-        'Hesabınızı sildiğinizde aktif ilan ve etkileşim kayıtları temizlenir; ekonomik bütünlük',
-        'için tutulan geçmiş kayıtlardaki kullanıcı adları anonimleştirilir.',
-        '',
-        '5. Haklarınız (KVKK m.11)',
-        'Bu bölümü doldurun.',
+        'Son güncelleme: 21 Ağustos 2026', '',
+        `Veri sorumlusu: ${OPERATOR_NAME}`, `Adres: ${OPERATOR_ADDRESS}`, `KVKK başvuru kanalı: ${PRIVACY_EMAIL}`, '',
+        'Bu metin 6698 sayılı Kişisel Verilerin Korunması Kanununun (“KVKK”) 10. maddesi kapsamında; hangi kişisel verileri, hangi amaç ve hukuki sebeple işlediğimizi, kimlere aktarabileceğimizi, toplama yöntemimizi ve haklarınızı açıklar.', '',
+        '1. İşlenen Kişisel Veri Kategorileri',
+        'Hesap: benzersiz kullanıcı adı, parola hash’i, kullanıcı kimliği, oturum ve hesap durumu. Kayıtta e-posta adresi istenmez.',
+        'Profil: görünen ad, kullanıcı adı, şehir, dil, avatar ve isteğe bağlı galeri/profil bilgileri.',
+        'Oyun ve işlem: bakiye, araçlar, ilanlar, teklifler, satış geçmişi, görevler, ödüller, seviye, itibar, favoriler ve oyun içi etkileşimler.',
+        'Kullanıcı içeriği: ilan fotoğrafları ve açıklamaları, raporlar, destek mesajları ve seçtiğiniz diğer içerikler.',
+        'Cihaz ve güvenlik: oturum/yenileme belirteçleri, push bildirim belirteci, istek zamanı, hız sınırı kayıtları ve hizmet sağlayıcıların güvenlik günlüklerinde bulunabilecek IP adresi, cihaz/uygulama sürümü ile hata bilgileri.',
+        'Satın alma: ürün kimliği, mağaza platformu, işlem veya satın alma belirteci özeti, doğrulama ortamı, teslim edilen oyun parası, bonus hakkı, iade durumu ve işlem zamanı. Kart numarası veya banka hesabı geliştirici tarafından alınmaz.',
+        'Reklam: rastgele hesap kimliği, reklam ödül isteği, AdMob işlem kimliği, doğrulama zamanı, günlük hak kullanımı ve seçilen ilan. Google Mobile Ads SDK; cihaz tanımlayıcıları, yaklaşık konum/IP ve reklam etkileşimlerini kendi bildirimleri ve izin tercihleri kapsamında işleyebilir.', '',
+        '2. İşleme Amaçları',
+        'Hesap oluşturmak, oturum açtırmak ve kimliği doğrulamak; oyun durumunu cihazlar arasında saklamak; ilan, mesaj, destek, teklif ve satış işlevlerini yürütmek; satın almayı doğrulayıp dijital ürünü teslim etmek; ödüllü reklamı doğrulamak; bildirim göndermek; dolandırıcılık, kötüye kullanım ve yetkisiz erişimi önlemek; hata gidermek, kapasite ve güvenliği sağlamak; kullanıcı taleplerini, iadeleri ve uyuşmazlıkları sonuçlandırmak; hukuki yükümlülükleri yerine getirmek.', '',
+        '3. Hukuki Sebepler',
+        'KVKK m.5/2(c): Kullanım Koşullarının kurulması veya ifası için zorunlu olan hesap, profil, oyun ilerlemesi, ilan, destek ve teslimat işlemleri.',
+        'KVKK m.5/2(ç): Vergi, tüketici, elektronik ticaret, yetkili makam talepleri ve diğer kanuni yükümlülüklerin yerine getirilmesi.',
+        'KVKK m.5/2(e): Bir hakkın tesisi, kullanılması veya korunması için gerekli işlem, itiraz, iade ve uyuşmazlık kayıtları.',
+        'KVKK m.5/2(f): Temel haklarınıza zarar vermemek kaydıyla hizmet güvenliği, hata giderme, kötüye kullanımın önlenmesi ve oyun ekonomisinin bütünlüğüne ilişkin meşru menfaatler.',
+        'Açık rıza yalnızca mevzuatın açık rıza gerektirdiği ayrı ve isteğe bağlı işlemlerde alınır; aydınlatma metnini okumanız tek başına açık rıza sayılmaz. Reklam kişiselleştirme ve cihaz izinleri ilgili izin/tercih ekranlarından yönetilir.', '',
+        '4. Toplama Yöntemi',
+        'Veriler; kayıt ve profil formlarına yazdıklarınız, oyun içindeki işlemleriniz, yüklediğiniz dosyalar, destek mesajları, cihaz uygulama arayüzleri, Apple/Google satın alma doğrulama yanıtları, Google AdMob sunucu doğrulama callback’i ve altyapı güvenlik günlükleri üzerinden tamamen veya kısmen otomatik yollarla elde edilir.', '',
+        '5. Aktarım ve Hizmet Sağlayıcılar',
+        'Veriler amaçla sınırlı olarak şu alıcı gruplarına aktarılabilir: bulut veritabanı/depolama ve kimlik doğrulama sağlayıcısı Convex; uygulama dağıtımı, push ve cihaz hizmetleri için Expo/Apple/Google; uygulama içi satın alma için Apple ve Google; ödüllü reklam için Google AdMob; hukuken geçerli talep hâlinde yetkili kamu kurumları, mahkemeler ve danışmanlar. Her hizmete yalnızca işlev için gereken veri gönderilir. Bu sağlayıcıların rolü, bazı işlemlerde veri işleyen, bazı bağımsız işlemlerde ayrı veri sorumlusu olabilir.', '',
+        '6. Yurt Dışına Aktarım',
+        'Yukarıdaki küresel altyapı, mağaza ve reklam sağlayıcıları nedeniyle veriler Türkiye dışında işlenebilir. Production kullanımı başlamadan önce aktarım, KVKK m.9 kapsamındaki yeterlilik kararı, uygun güvence/standart sözleşme veya kanunda öngörülen diğer geçerli mekanizmalardan birine dayandırılır; gerekli bildirim ve sözleşme süreçleri tamamlanır. İlgili aktarım mekanizması veri sorumlusundan talep edilebilir.', '',
+        '7. Saklama ve Silme',
+        'Hesap ve oyun verileri hesap açık olduğu sürece tutulur. Hesap kalıcı olarak silindiğinde profil, oturumlar, aktif ilanlar, mesajlar, teklifler, sosyal kayıtlar, destek içerikleri ve kullanıcıya bağlı medya silinir veya erişilemez hâle getirilir. Tamamlanmış oyun ekonomisi kayıtlarında görünen ad “Silinmiş Oyuncu” olarak anonimleştirilebilir. Satın alma doğrulama, iade, güvenlik ve uyuşmazlık kayıtları yalnızca ilgili zorunlu saklama veya zamanaşımı süresi boyunca, erişimi sınırlandırılmış ve hesaptan ayrıştırılmış biçimde tutulur; amaç sona erince silinir veya anonimleştirilir. Kısa ömürlü yükleme niyetleri süreleri dolduğunda geçersizleşir. Yedeklerde kalan veriler olağan yedek döngüsünde üzerine yazılır.', '',
+        '8. Hesap Silme ve İzinleri Geri Alma',
+        'Profil > Hesabımı Kalıcı Olarak Sil yolu uygulama içinden doğrudan silme sağlar. Push bildirimleri cihaz ayarlarından kapatılabilir. Reklam gizlilik tercihleri, sunuluyorsa uygulamadaki gizlilik seçenekleri veya cihaz ayarlarından değiştirilebilir. Hesap silme, mağazanın kendi ödeme/işlem kayıtlarını otomatik olarak silmez; bu kayıtlar için Apple veya Google hesabınızdaki gizlilik araçlarını kullanmalısınız.', '',
+        '9. KVKK m.11 Kapsamındaki Haklarınız',
+        'Verinizin işlenip işlenmediğini öğrenme; işlenmişse bilgi isteme; işleme amacını ve amaca uygun kullanılıp kullanılmadığını öğrenme; yurt içinde veya dışında aktarıldığı üçüncü kişileri bilme; eksik veya yanlış işlenmişse düzeltilmesini ve düzeltmenin aktarılan üçüncü kişilere bildirilmesini isteme; şartları oluştuğunda silme/yok etme ve bunun üçüncü kişilere bildirilmesini isteme; yalnızca otomatik sistemlerle analiz sonucu aleyhinize bir sonuca itiraz etme; kanuna aykırı işleme nedeniyle zararın giderilmesini isteme haklarına sahipsiniz.', '',
+        '10. Başvuru Usulü',
+        'Talebinizi uygulama içi Destek bölümünden kimliğiniz doğrulanmış oturumla veya yukarıdaki resmî başvuru kanalından iletebilirsiniz. Başvuruda ad-soyadı, başvuru yönteminize göre gerekli kimlik/iletişim bilgileri, talebin konusu ve açıklaması bulunmalıdır. Güvenlik için ek kimlik doğrulaması istenebilir; gereksiz kimlik belgesi veya hassas veri göndermeyin. Başvurular niteliğine göre en kısa sürede ve en geç 30 gün içinde ücretsiz sonuçlandırılır; ayrıca maliyet doğarsa yalnızca Kurul tarifesindeki ücret talep edilebilir. Cevabı yetersiz bulmanız veya süresinde cevap alamamanız hâlinde kanuni sürelerde Kişisel Verileri Koruma Kuruluna şikâyet hakkınız vardır.', '',
+        '11. Güvenlik ve Güncellemeler',
+        'Yetkilendirme kontrolleri, işlem doğrulama, sınırlı süreli yükleme bağlantıları, dosya türü/boyutu kontrolü, hız sınırlama ve erişim kayıtları gibi tedbirler uygulanır. Hiçbir sistem mutlak güvenlik garanti edemez. Hak ve özgürlüklerinizi etkileyen bir ihlalde mevzuatın gerektirdiği bildirimler yapılır. Veri işleme faaliyeti esaslı değişirse bu metin güncellenir ve uygulama içinde duyurulur.',
       ].join('\n'),
     },
     en: {
       title: 'Privacy Notice',
       body: [
-        '[PLACEHOLDER — REPLACE WITH REAL TEXT]',
-        '',
-        'Data Controller: ÖRNEK OYUN TEKNOLOJİLERİ',
-        'Contact / Requests: kvkk@example.com',
-        'Privacy Contact: privacy@example.com',
-        '',
-        '1. Data We Process',
-        'When you create an account we process your email address and the profile details you choose',
-        '(display name, username, city). Your game progress (balance, vehicles, transactions) is stored',
-        'on the server.',
-        '',
-        '2. Purposes and Legal Basis',
-        'Fill this section in with your operator details and legal review.',
-        '',
-        '3. Data Transfers',
-        'List the service providers used for authentication and hosting here.',
-        '',
-        '4. Retention and Account Deletion',
-        'When you delete your account, active listings and interaction records are cleared; usernames',
-        'in historical records kept for economic integrity are anonymized.',
-        '',
-        '5. Your Rights',
-        'Fill this section in.',
+        'Last updated: 21 August 2026', '', `Data controller: ${OPERATOR_NAME}`, `Address: ${OPERATOR_ADDRESS}`, `Privacy request channel: ${PRIVACY_EMAIL}`, '',
+        'This notice explains the data collected, purposes, legal bases, recipients, collection methods, retention and your rights under applicable data-protection law, including Turkish Law No. 6698.', '',
+        '1. Data Categories', 'Account and profile data, including a unique username, password hash and authentication status (registration does not request an email address); game progress, economy, listings, offers and sales history; uploaded listing media and support content; session, push token, security and technical log data; store product, transaction verification and refund data (not card details); and rewarded-ad request, random account identifier, provider transaction and verification data.', '',
+        '2. Purposes and Legal Bases', 'Data is used to perform the Terms, operate and secure the game, verify purchases and ad rewards, deliver notifications, respond to support, prevent abuse, resolve disputes and meet legal obligations. The bases are contract performance, legal obligation, establishment or protection of rights and legitimate interests that do not override your fundamental rights. Consent is requested separately only where legally required; acknowledging this notice is not consent.', '',
+        '3. Collection', 'Data is collected through forms, in-game actions, uploads, support messages, device APIs, Apple/Google purchase responses, Google AdMob server callbacks and infrastructure security logs by automated or partly automated means.', '',
+        '4. Recipients and International Transfers', 'Necessary data may be shared with Convex, Expo, Apple, Google/Google AdMob, professional advisers and competent authorities. Global services may process data outside Türkiye. Before production use, transfers must rely on a valid mechanism under Article 9 of Law No. 6698, such as an adequacy decision or appropriate safeguards/standard contractual clauses.', '',
+        '5. Retention and Deletion', 'Account data is kept while the account remains open. Permanent account deletion removes or makes inaccessible profile, sessions, active listings, messages, offers, support content and linked media. Completed economy records may be anonymised. Purchase-verification, refund, security and dispute records are separated and kept only for mandatory retention or limitation periods, then deleted or anonymised. Provider backups expire through normal backup rotation.', '',
+        '6. Rights and Requests', 'You may ask whether data is processed, request access and information, correction, recipient details, deletion where conditions apply, notification to recipients, object to solely automated adverse outcomes and seek compensation for unlawful processing. Submit a verified in-app support request or use the official privacy channel above. Requests are handled as soon as possible and no later than 30 days where Turkish law applies.', '',
+        '7. Controls and Security', 'Delete the account under Profile, disable push through device settings and manage available advertising privacy choices through the consent/privacy controls. Authorisation, server verification, expiring upload links, media validation and rate limits are used to protect data. Material changes to this notice are announced in the app.',
+      ].join('\n'),
+    },
+  },
+  support_policy: {
+    tr: {
+      title: 'Destek ve Şikâyet Politikası',
+      body: [
+        'Son güncelleme: 21 Ağustos 2026', '', `Destek e-postası: ${SUPPORT_EMAIL}`, `KVKK başvuru kanalı: ${PRIVACY_EMAIL}`, '',
+        '1. Destek Kanalları', 'Giriş yaptıysanız Mesajlar > Destek bölümünden güvenli bir destek talebi açabilirsiniz. Hesaba erişemiyorsanız yukarıdaki destek e-postasını kullanabilirsiniz. Kişisel veri talepleri için KVKK başvuru kanalını veya kimliği doğrulanmış uygulama içi desteği kullanın.', '',
+        '2. Yardım Edebileceğimiz Konular', 'Hesaba erişim ve doğrulama; oyun içi işlem hatası; kayıp veya yanlış teslim edilen oyun parası; Apple/Google satın alma doğrulaması; reklam ödülünün gelmemesi; ilan veya teklif sorunu; uygunsuz içerik veya oyuncu şikâyeti; hesap silme ve gizlilik talepleri.', '',
+        '3. Talepte Bulunması Gerekenler', 'Kullanıcı adınızı, sorunun tarih/saatini, ilgili ilan/araç/işlem kimliğini, kullandığınız platformu ve sorunu tekrar etme adımlarını yazın. Satın alma için mağazanın işlem kimliğini ekleyebilirsiniz. Şifrenizi, tek kullanımlık doğrulama kodunu, tam kart numarasını, CVV’yi, banka şifresini veya gereksiz kimlik belgesini kesinlikle göndermeyin. Ekran görüntüsünde bu bilgileri kapatın.', '',
+        '4. Yanıt Süreci', 'Normal destek talepleri sıraya alınır ve hedef olarak üç iş günü içinde ilk yanıt verilir; karmaşık, mağaza veya altyapı sağlayıcısına bağlı incelemeler daha uzun sürebilir. Bu süre hizmet seviyesi garantisi değildir. KVKK kapsamındaki başvurular en kısa sürede ve en geç 30 gün içinde sonuçlandırılır. Talebin durumu uygulama içindeki destek konuşmasından izlenebilir.', '',
+        '5. Satın Alma ve İade', 'Ödeme Apple veya Google tarafından işlendiği için mağaza faturalandırması ve para iadesi çoğu durumda ilgili mağazadan talep edilir. Destek ekibi sunucu teslimat kaydını, ürün kimliğini ve doğrulama sonucunu inceleyebilir; kart veya banka hesabına doğrudan erişemez. Aynı mağaza işlemi için birden fazla oyun parası teslim edilmez.', '',
+        '6. Reklam Ödülü', 'Öne çıkarma yalnızca reklam tamamlandıktan ve Google’ın imzalı sunucu bildirimi doğrulandıktan sonra verilir. Reklam kapanırsa, bağlantı kesilirse veya doğrulama ulaşmazsa hak kullanılmaz. İnceleme için yaklaşık saat, platform ve seçilen ilan kimliğini paylaşın; reklam kimliği veya cihaz ayarlarını değiştirmeye yönelik hile araçları kullanmayın.', '',
+        '7. Güvenlik ve Kötüye Kullanım Bildirimi', 'Yetkisiz hesap erişimi, güvenlik açığı veya kişisel veri ihlali şüphesini gecikmeden destek kanalına bildirin. Açığı doğrulamak için başka kullanıcıların verisine erişmeyin, hizmeti bozmayın ve veriyi yayımlamayın. Taciz, tehdit veya yasa dışı içerik acil fiziksel tehlike oluşturuyorsa uygulama desteği acil yardım hattı değildir; bulunduğunuz yerdeki yetkili acil hizmetlere başvurun.', '',
+        '8. Moderasyon İtirazı', 'İçerik kaldırma, hesap kısıtlama veya işlem kararı için olay kimliği ve gerekçenizle itiraz edebilirsiniz. İtiraz, ilk kararı vermeyen bir görevli tarafından imkânlar ölçüsünde yeniden incelenir. Tekrarlanan, tehdit içeren, spam veya açıkça kötüye kullanılan talepler sınırlandırılabilir; yasal başvuru hakları bundan etkilenmez.', '',
+        '9. Destek Verilerinin Gizliliği', 'Destek mesajları yalnızca talebi çözmek, güvenliği sağlamak ve hukuki yükümlülükleri yerine getirmek amacıyla yetkili görevlilerce görüntülenir. Hesap silindiğinde destek içerikleri silinir; hukuki uyuşmazlık için zorunlu bir kayıt varsa erişimi sınırlandırılarak gerekli süre boyunca tutulur. Ayrıntılar Gizlilik ve KVKK Aydınlatma Metnindedir.',
+      ].join('\n'),
+    },
+    en: {
+      title: 'Support and Complaints Policy',
+      body: [
+        'Last updated: 21 August 2026', '', `Support email: ${SUPPORT_EMAIL}`, `Privacy request channel: ${PRIVACY_EMAIL}`, '',
+        'Use Messages > Support while signed in, or email support if you cannot access the account. Support covers access, game transactions, purchase delivery, rewarded ads, listings, offers, reports, deletion and privacy requests.', '',
+        'Include your username, date/time, relevant listing or transaction identifier, platform and reproduction steps. Never send passwords, one-time codes, full card numbers, CVV, banking passwords or unnecessary identity documents.', '',
+        'The target for an initial normal-support response is three business days, but complex provider investigations may take longer. Data-protection requests are handled as soon as possible and within 30 days where Turkish law applies.', '',
+        'Apple or Google processes billing and most monetary refunds. Support can inspect product delivery and verification records but cannot access card or bank details. Ad promotion is granted only after Google’s signed server callback is verified.', '',
+        'Report suspected unauthorised access, vulnerabilities or data incidents promptly. Do not access other users’ data, disrupt the service or publish private data while investigating. Support is not an emergency service.', '',
+        'You may appeal moderation with the event identifier and reasons. Support content is restricted to authorised staff and deleted with the account unless limited retention is legally necessary.',
       ].join('\n'),
     },
   },
 };
 
-export function getLegalDocument(type: LegalDocumentType, locale: LegalLocale): LocalizedDocument {
+export function getLegalDocument(type: LegalContentType, locale: LegalLocale): LocalizedDocument {
   return legalDocuments[type][locale];
 }

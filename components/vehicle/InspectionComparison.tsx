@@ -11,6 +11,8 @@ type Props = {
   declaration?: SellerVehicleDeclaration;
   condition: InspectionConditionInput;
   listingMileage?: number;
+  // Araç kategorisi (araba, motosiklet, atv, tekne...). Karşılaştırılan parçalar buna göre belirlenir.
+  category?: string;
   // Varsayılan kapalı; kötü fark varsa otomatik açık başlatmak için true verilebilir.
   defaultOpen?: boolean;
 };
@@ -36,10 +38,10 @@ const statusTag: Record<ComparisonStatus, string> = {
 
 // Satıcı beyanı ↔ ekspertiz karşılaştırması. Kullanıcı dostu, açılır/kapanır.
 // Fark varsa görsel + yazılı gösterir; fark yoksa "tam uyumlu" der.
-export function InspectionComparison({ declaration, condition, listingMileage, defaultOpen }: Props) {
+export function InspectionComparison({ declaration, condition, listingMileage, category, defaultOpen }: Props) {
   const result = useMemo(
-    () => compareInspection(declaration, condition, listingMileage),
-    [declaration, condition, listingMileage],
+    () => compareInspection(declaration, condition, listingMileage, category),
+    [declaration, condition, listingMileage, category],
   );
   const [open, setOpen] = useState(defaultOpen ?? result.worseCount > 0);
 

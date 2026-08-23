@@ -9,8 +9,7 @@ import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 import { formatCountdown, formatDateTime } from '@/lib/dateTime';
-import { useCurrentGarageContest, useGarageContestMutations, usePreviousGarageContestWinner } from '@/hooks/api';
-import { useAllVehicles } from '@/hooks/useMarketData';
+import { useCurrentGarageContest, useGarageContestEntries, useGarageContestMutations, usePreviousGarageContestWinner } from '@/hooks/api';
 import { usePlayerStore } from '@/store/player';
 import { useLocale } from '@/providers/LocaleProvider';
 import { GuideTarget } from '@/components/tutorial/GuideTargets';
@@ -22,12 +21,15 @@ export default function GarageContestScreen() {
   const contest = useCurrentGarageContest();
   const previousWinner = usePreviousGarageContestWinner();
   const { joinContest, voteInContest } = useGarageContestMutations();
-  const vehicles = useAllVehicles();
+  const contestEntries = useGarageContestEntries();
   const [now, setNow] = useState(Date.now());
   const [error, setError] = useState('');
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [voteConfirmOpen, setVoteConfirmOpen] = useState(false);
+  const [voteRulesAccepted, setVoteRulesAccepted] = useState(false);
+  const [pendingVoteEntryId, setPendingVoteEntryId] = useState<string | null>(null);
 
-  const ranked = contest?.entries ?? [];
+  const ranked = contestEntries.entries ?? [];
   const rewards = contest?.rewards ?? [];
   const endsAt = contest?.endsAt ?? new Date().toISOString();
   const joined = Boolean(contest?.myEntryId);
@@ -46,10 +48,28 @@ export default function GarageContestScreen() {
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Katılım tamamlanamadı.'); }
   };
 
-  const vote = async (entryId: string) => {
+  const castVote = async (entryId: string) => {
     setError('');
     try { await voteInContest({ entryId: entryId as any }); }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Oy kullanılamadı.'); }
+  };
+
+  // Oy vermeden önce kuralların kabulü zorunlu. Kabul edilmemişse onay ekranı açılır.
+  const vote = async (entryId: string) => {
+    if (!voteRulesAccepted) {
+      setPendingVoteEntryId(entryId);
+      setVoteConfirmOpen(true);
+      return;
+    }
+    await castVote(entryId);
+  };
+
+  const acceptRulesAndVote = async () => {
+    setVoteRulesAccepted(true);
+    setVoteConfirmOpen(false);
+    const entryId = pendingVoteEntryId;
+    setPendingVoteEntryId(null);
+    if (entryId) await castVote(entryId);
   };
 
   return <View style={styles.screen}>
@@ -80,7 +100,6 @@ export default function GarageContestScreen() {
       {!canVote ? <View style={styles.levelNotice}><AppIcon name="lock" size={14} color={colors.primaryDark} /><Text style={styles.levelNoticeText}>Oy kullanmak için Seviye 5 gerekli (şu an Seviye {player.level}).</Text></View> : null}
 
       {ranked.map((entry, index) => {
-        const vehicle = vehicles.find((item) => item.id === entry.showcaseVehicleIds[0]);
         const own = entry.playerId === player.id;
         const voted = votedEntryId === entry.id;
         const reward = rewards[index];
@@ -96,6 +115,7 @@ export default function GarageContestScreen() {
           </View>
         </View>;
       })}
+      {contestEntries.canLoadMore ? <Pressable onPress={() => contestEntries.loadMore(20)} style={styles.rulesClose}><Text style={styles.rulesCloseText}>Daha fazla galeri göster</Text></Pressable> : null}
 
       <View style={styles.rewards}>
         <Text style={styles.rewardsTitle}>Haftalık Ödüller</Text>
@@ -104,6 +124,21 @@ export default function GarageContestScreen() {
         <Text style={styles.rewardNote}>Lig ve günlük pasif gelir yoktur. Ödüller yalnızca haftalık oylama sonunda verilir.</Text>
       </View>
     </ScrollView>
+    <Modal visible={voteConfirmOpen} transparent animationType="fade" onRequestClose={() => setVoteConfirmOpen(false)}>
+      <View style={styles.rulesOverlay}><View style={styles.rulesDialog}>
+        <Text style={styles.rulesTitle}>Oy vermeden önce kuralları kabul et</Text>
+        <ScrollView style={styles.rulesScroll}>
+          <Rule number="1" text="Katılım ücretsizdir; satın alma, reklam izleme veya gerçek para harcama şartı yoktur." />
+          <Rule number="2" text="Seviye 5 ve üzeri oyuncular haftada bir oy kullanabilir; kendi galerisine oy veremez." />
+          <Rule number="3" text="Sıralama geçerli oyuncu oylarına göre yapılır. Eşitlikte daha erken katılan galeri üstte yer alır." />
+          <Rule number="4" text="İlk üç galeri yalnızca oyun içi sanal para ve rozet kazanır; ödüllerin gerçek para karşılığı yoktur." />
+          <Rule number="5" text="Hile, çoklu hesap veya oy manipülasyonu tespitinde oy ve ödül iptal edilebilir." />
+          <Text style={styles.appleNotice}>Oy vererek yukarıdaki kuralları kabul etmiş olursun.</Text>
+        </ScrollView>
+        <Pressable accessibilityLabel="Kuralları kabul et ve oy ver" onPress={acceptRulesAndVote} style={styles.rulesClose}><Text style={styles.rulesCloseText}>Kuralları kabul et ve oy ver</Text></Pressable>
+        <Pressable accessibilityLabel="Vazgeç" onPress={() => { setVoteConfirmOpen(false); setPendingVoteEntryId(null); }} style={styles.voteCancel}><Text style={styles.voteCancelText}>Vazgeç</Text></Pressable>
+      </View></View>
+    </Modal>
     <Modal visible={rulesOpen} transparent animationType="fade" onRequestClose={() => setRulesOpen(false)}>
       <View style={styles.rulesOverlay}><View style={styles.rulesDialog}>
         <Text style={styles.rulesTitle}>Haftanın Galerisi · Oylama Kuralları</Text>
@@ -142,7 +177,7 @@ const styles = StyleSheet.create({
   ruleText: { flex: 1, color: colors.text, fontSize: 10, lineHeight: 16 },
   appleNotice: { color: colors.muted, fontSize: 9, lineHeight: 15, fontStyle: 'italic', marginTop: spacing.lg },
   rulesClose: { height: 46, alignItems: 'center', justifyContent: 'center', marginTop: spacing.lg, backgroundColor: colors.brandBlue },
-  rulesCloseText: { color: colors.surface, fontSize: 10, fontWeight: '900' },
+  voteCancel: { alignItems: 'center', paddingVertical: 10, marginTop: 6 }, voteCancelText: { color: colors.muted, fontSize: 11, fontWeight: '800' }, rulesCloseText: { color: colors.surface, fontSize: 10, fontWeight: '900' },
   joinButton: { height: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, margin: spacing.lg, marginBottom: 0, backgroundColor: colors.primary }, disabled: { opacity: 0.45 }, joinText: { color: colors.ink, fontSize: 10, fontWeight: '900' }, joined: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, margin: spacing.lg, marginBottom: 0, padding: spacing.md, borderWidth: 1, borderColor: '#A7D4C2', backgroundColor: colors.successSoft }, joinedText: { color: colors.success, fontSize: 9, fontWeight: '700' }, error: { margin: spacing.lg, marginBottom: 0, padding: spacing.md, borderWidth: 1, borderColor: '#E8BABA', backgroundColor: '#FFF5F5' }, errorText: { color: colors.danger, fontSize: 9 },
   sectionRow: { flexDirection: 'row', margin: spacing.lg, marginBottom: spacing.sm }, sectionTitle: { flex: 1, color: colors.ink, fontSize: 13, fontWeight: '800' }, sectionMeta: { color: colors.brandBlue, fontSize: 8, fontWeight: '700' }, levelNotice: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginHorizontal: spacing.lg, marginBottom: spacing.sm, padding: spacing.md, borderWidth: 1, borderColor: '#D9BD45', backgroundColor: '#FFF9E2' }, levelNoticeText: { flex: 1, color: colors.primaryDark, fontSize: 8, fontWeight: '700' },
   card: { minHeight: 118, flexDirection: 'row', alignItems: 'center', marginHorizontal: spacing.lg, marginBottom: spacing.sm, padding: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, prizeCard: { borderColor: '#D9BD45' }, rank: { width: 28, alignItems: 'center' }, rankText: { color: colors.primaryDark, fontSize: 16, fontWeight: '900' }, noVehicle: { width: 116, height: 94, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E9EBEE' }, galleryLogo: { width: 116, height: 94, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E9EBEE', borderRadius: 4, borderWidth: 1, borderColor: '#CADCE5' }, galleryLogoText: { color: colors.brandBlue, fontSize: 32, fontWeight: '900', letterSpacing: 2 }, copy: { flex: 1, marginLeft: spacing.md }, galleryName: { color: colors.ink, fontSize: 10, fontWeight: '900' }, playerName: { color: colors.muted, fontSize: 8, marginTop: 2 }, scoreRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginTop: 5 }, voteCount: { color: colors.brandBlue, fontSize: 8, fontWeight: '900' }, prize: { color: colors.primaryDark, fontSize: 7, fontWeight: '900' },

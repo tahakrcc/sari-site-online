@@ -13,11 +13,12 @@ type Props = {
   model?: string;
   // Aracın kendi 3D slug'ı (admin'den yüklenen). Verilirse katalog eşlemesi yerine bu kullanılır.
   model3dSlug?: string;
+  condition?: number;
 };
 
 // Tam ekran, İSTEĞE BAĞLI 3D görüntüleyici. Model (glb) yalnızca modal açıkken
 // Convex'ten indirilir/render edilir — hiçbir ekran açılışında otomatik yüklenmez.
-export function Vehicle3DModal({ visible, onClose, brand, model, model3dSlug }: Props) {
+export function Vehicle3DModal({ visible, onClose, brand, model, model3dSlug, condition }: Props) {
   const slug = model3dSlug ?? vehicleModelSlug(brand, model);
   // Kaynak yalnızca modal açıkken çözülür (kapalıyken indirme yok).
   const source = useVehicleModelSource(visible ? slug : undefined);
@@ -37,7 +38,7 @@ export function Vehicle3DModal({ visible, onClose, brand, model, model3dSlug }: 
         </View>
 
         <View style={styles.stage}>
-          {visible && !unavailable ? <VehicleCanvas brand={brand} model={model} model3dSlug={model3dSlug} autoRotate quality="high" /> : null}
+          {visible && !unavailable ? <VehicleCanvas brand={brand} model={model} model3dSlug={model3dSlug} condition={condition} autoRotate quality="high" /> : null}
 
           {unavailable ? (
             <View style={styles.overlay}>

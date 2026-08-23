@@ -1,6 +1,7 @@
 import { SymbolView, SymbolViewProps } from 'expo-symbols';
-import lightWeight from 'expo-symbols/androidWeights/light';
-import { ColorValue } from 'react-native';
+import { ColorValue, Platform, Text } from 'react-native';
+
+type IconSpec = { ios: string; android: string; web: string };
 
 const iconMap = {
   bell: { ios: 'bell', android: 'notifications', web: 'notifications' },
@@ -10,6 +11,7 @@ const iconMap = {
   search: { ios: 'magnifyingglass', android: 'search', web: 'search' },
   profile: { ios: 'person.crop.circle', android: 'account_circle', web: 'account_circle' },
   filter: { ios: 'slider.horizontal.3', android: 'tune', web: 'tune' },
+  cart: { ios: 'cart', android: 'shopping_cart', web: 'shopping_cart' },
   car: { ios: 'car', android: 'directions_car', web: 'directions_car' },
   suv: { ios: 'mountain.2', android: 'terrain', web: 'terrain' },
   rare: { ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' },
@@ -18,10 +20,14 @@ const iconMap = {
   left: { ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' },
   close: { ios: 'xmark', android: 'close', web: 'close' },
   down: { ios: 'chevron.down', android: 'expand_more', web: 'expand_more' },
+  up: { ios: 'chevron.up', android: 'expand_less', web: 'expand_less' },
   right: { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' },
   add: { ios: 'plus', android: 'add', web: 'add' },
+  refresh: { ios: 'arrow.triangle.2.circlepath', android: 'refresh', web: 'refresh' },
   shield: { ios: 'shield.checkered', android: 'verified_user', web: 'verified_user' },
   lock: { ios: 'lock.shield', android: 'shield_lock', web: 'shield_lock' },
+  eye: { ios: 'eye', android: 'visibility', web: 'visibility' },
+  eyeOff: { ios: 'eye.slash', android: 'visibility_off', web: 'visibility_off' },
   settings: { ios: 'gearshape', android: 'settings', web: 'settings' },
   share: { ios: 'square.and.arrow.up', android: 'share', web: 'share' },
   gallery: { ios: 'photo.on.rectangle', android: 'photo_library', web: 'photo_library' },
@@ -31,18 +37,48 @@ const iconMap = {
   document: { ios: 'doc.text', android: 'description', web: 'description' },
   verified: { ios: 'checkmark.seal', android: 'verified', web: 'verified' },
   info: { ios: 'info.circle', android: 'info_outline', web: 'info' },
-} satisfies Record<string, SymbolViewProps['name']>;
+  // Rozet simgeleri (data/badges.ts).
+  crown: { ios: 'crown.fill', android: 'workspace_premium', web: 'workspace_premium' },
+  key: { ios: 'key.fill', android: 'key', web: 'key' },
+  flame: { ios: 'flame.fill', android: 'local_fire_department', web: 'local_fire_department' },
+  trophy: { ios: 'trophy.fill', android: 'emoji_events', web: 'emoji_events' },
+  diamond: { ios: 'diamond.fill', android: 'diamond', web: 'diamond' },
+  chartUp: { ios: 'chart.line.uptrend.xyaxis', android: 'trending_up', web: 'trending_up' },
+  building: { ios: 'building.columns.fill', android: 'account_balance', web: 'account_balance' },
+  star: { ios: 'star.fill', android: 'star', web: 'star' },
+  megaphone: { ios: 'megaphone.fill', android: 'campaign', web: 'campaign' },
+} satisfies Record<string, IconSpec>;
 
 export type AppIconName = keyof typeof iconMap;
 
 export function AppIcon({ name, size = 20, color }: { name: AppIconName; size?: number; color: ColorValue }) {
+  const spec = iconMap[name];
+  // Web'de Material Symbols ligatürü (+html.tsx'te font yüklenir).
+  if (Platform.OS === 'web') {
+    return (
+      <Text
+        selectable={false}
+        // @ts-ignore - React Native Web supports className
+        className="material-icons-web"
+        style={{
+          fontFamily: 'Material Symbols Outlined',
+          fontSize: size,
+          textAlign: 'center',
+          color: color as string,
+        }}
+      >
+        {spec.web}
+      </Text>
+    );
+  }
+  // iOS: SF Symbol. (Android'de SF Symbol yoksa boş görünür; hedef iOS.)
   return (
     <SymbolView
-      name={iconMap[name]}
+      name={spec.ios as SymbolViewProps['name']}
       size={size}
       tintColor={color}
       type="monochrome"
-      weight={{ ios: 'light', android: lightWeight }}
+      weight="light"
     />
   );
 }

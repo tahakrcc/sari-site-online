@@ -1,6 +1,8 @@
 import { v } from 'convex/values';
+import { paginationOptsValidator } from 'convex/server';
 import { mutation, query } from './_generated/server';
 import { currentPlayer, requirePlayer } from './lib/players';
+import { requireAdmin } from './lib/admin';
 import { checkRateLimit } from './lib/rateLimit';
 
 export const REPORT_REASONS = [
@@ -20,6 +22,7 @@ export const submit = mutation({
     reason: v.string(),
     note: v.optional(v.string()),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     await checkRateLimit(ctx, player._id, 'submitReport', 10, 60_000);
@@ -40,12 +43,14 @@ export const submit = mutation({
       status: 'open',
       createdAt: Date.now(),
     });
+    return null;
   },
 });
 
 // Girişli oyuncunun bu ilanı şikâyet edip etmediği.
 export const didReport = query({
   args: { listingGameId: v.string() },
+  returns: v.boolean(),
   handler: async (ctx, args) => {
     const player = await currentPlayer(ctx);
     if (!player) return false;
@@ -64,6 +69,7 @@ export const submitContent = mutation({
     reason: v.string(),
     note: v.optional(v.string()),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     await checkRateLimit(ctx, player._id, 'submitContentReport', 10, 60_000);
@@ -85,11 +91,13 @@ export const submitContent = mutation({
       status: 'open',
       createdAt: Date.now(),
     });
+    return null;
   },
 });
 
 export const didReportContent = query({
   args: { targetType: v.union(v.literal('profile'), v.literal('gallery')), targetPlayerId: v.id('players') },
+  returns: v.boolean(),
   handler: async (ctx, args) => {
     const player = await currentPlayer(ctx);
     if (!player) return false;
@@ -103,8 +111,11 @@ export const didReportContent = query({
 export const openReports = query({
   args: {},
   handler: async (ctx) => {
-    const player = await currentPlayer(ctx);
-    if (!player || player.role !== 'admin') return [];
+    try {
+      await requireAdmin(ctx);
+    } catch {
+      return [];
+    }
     const items = await ctx.db
       .query('reports')
       .withIndex('by_status', (q) => q.eq('status', 'open'))
@@ -117,13 +128,13 @@ export const openReports = query({
           let listingTitle = r.listingGameId;
           let listingActive = false;
           const l = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', r.listingGameId)).unique();
-          if (l) { listingTitle = `${l.brand} ${l.model} ${l.trim}`; listingActive = l.status === 'active'; }
-          return { id: r._id as string, kind: 'listing' as const, route: `/listing/${r.listingGameId}`, listingGameId: r.listingGameId, reason: r.reason, note: r.note, createdAt: r.createdAt, title: listingTitle, listingActive };
+          if (l) { listingTitle = l.title ?? `${l.brand} ${l.model} ${l.trim}`; listingActive = l.status === 'active'; }
+          return { id: r._id, kind: 'listing' as const, route: `/listing/${r.listingGameId}`, listingGameId: r.listingGameId, reason: r.reason, note: r.note, createdAt: r.createdAt, title: listingTitle, listingActive };
         }),
     );
     const content = await ctx.db.query('contentReports').withIndex('by_status', (q) => q.eq('status', 'open')).order('desc').take(200);
     return [...enriched, ...content.map((report) => ({
-      id: report._id as string,
+      id: report._id,
       kind: report.targetType,
       route: report.targetType === 'gallery' ? `/gallery/${report.targetPlayerId}` : `/player/${report.targetPlayerId}`,
       reason: report.reason,
@@ -141,55 +152,81 @@ const actionLabel = (action: (typeof RESOLUTION_ACTIONS)[number]) =>
 
 // Admin: şikâyeti sonuçlandırır. Alınan aksiyon + açıklama kaydedilir ve
 // şikâyetçiye bildirim gönderilir (bildirime tıklayınca /my-reports açılır).
-export const markReviewed = mutation({
+export const markListingReviewed = mutation({
   args: {
-    reportId: v.string(),
-    kind: v.union(v.literal('listing'), v.literal('profile'), v.literal('gallery')),
+    reportId: v.id('reports'),
     action: v.optional(v.union(v.literal('removed'), v.literal('warning'), v.literal('no_action'))),
     note: v.optional(v.string()),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
-    const player = await requirePlayer(ctx);
-    if (player.role !== 'admin') throw new Error('Yalnızca admin şikâyet kapatabilir.');
-    const report = await ctx.db.get(args.reportId as any);
+    const player = await requireAdmin(ctx);
+    const report = await ctx.db.get(args.reportId);
     if (!report) throw new Error('Şikâyet bulunamadı.');
     const action = args.action ?? 'no_action';
     const note = args.note?.trim().slice(0, 400) || undefined;
     const now = Date.now();
-    await ctx.db.patch(args.reportId as any, {
+    await ctx.db.patch(args.reportId, {
       status: 'reviewed',
       resolutionAction: action,
       resolutionNote: note,
       resolvedByName: player.displayName,
       resolvedAt: now,
     });
-    const subject = args.kind === 'listing' ? 'İlan şikâyetin' : args.kind === 'gallery' ? 'Galeri şikâyetin' : 'Profil şikâyetin';
     await ctx.db.insert('notifications', {
-      playerId: (report as any).reporterId,
+      playerId: report.reporterId,
+      type: 'report_resolved',
+      title: `Şikâyetin sonuçlandı · ${actionLabel(action)}`,
+      message: note ? `İlan şikâyetin: ${note}` : 'İlan şikâyetin incelendi.',
+      read: false,
+      createdAt: now,
+    });
+    return null;
+  },
+});
+
+export const markContentReviewed = mutation({
+  args: {
+    reportId: v.id('contentReports'),
+    action: v.optional(v.union(v.literal('removed'), v.literal('warning'), v.literal('no_action'))),
+    note: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const player = await requireAdmin(ctx);
+    const report = await ctx.db.get(args.reportId);
+    if (!report) throw new Error('Şikâyet bulunamadı.');
+    const action = args.action ?? 'no_action';
+    const note = args.note?.trim().slice(0, 400) || undefined;
+    const now = Date.now();
+    await ctx.db.patch(args.reportId, {
+      status: 'reviewed', resolutionAction: action, resolutionNote: note,
+      resolvedByName: player.displayName, resolvedAt: now,
+    });
+    const subject = report.targetType === 'gallery' ? 'Galeri şikâyetin' : 'Profil şikâyetin';
+    await ctx.db.insert('notifications', {
+      playerId: report.reporterId,
       type: 'report_resolved',
       title: `Şikâyetin sonuçlandı · ${actionLabel(action)}`,
       message: note ? `${subject}: ${note}` : `${subject} incelendi.`,
       read: false,
       createdAt: now,
     });
+    return null;
   },
 });
 
-// Girişli oyuncunun gönderdiği tüm şikâyetler (durum + sonuç). /my-reports ekranı okur.
-export const myReports = query({
-  args: {},
-  handler: async (ctx) => {
+export const myListingReportsPaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
     const player = await currentPlayer(ctx);
-    if (!player) return [];
-    const [listingReports, contentReps] = await Promise.all([
-      ctx.db.query('reports').withIndex('by_reporter', (q) => q.eq('reporterId', player._id)).collect(),
-      ctx.db.query('contentReports').withIndex('by_reporter', (q) => q.eq('reporterId', player._id)).collect(),
-    ]);
-    const listingRows = await Promise.all(
-      listingReports.map(async (r) => {
+    if (!player) return { page: [], isDone: true, continueCursor: '' };
+    const result = await ctx.db.query('reports').withIndex('by_reporter_createdAt', (q) => q.eq('reporterId', player._id)).order('desc').paginate(args.paginationOpts);
+    const page = await Promise.all(
+      result.page.map(async (r) => {
         let title = r.listingGameId;
         const l = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', r.listingGameId)).unique();
-        if (l) title = `${l.brand} ${l.model} ${l.trim}`;
+        if (l) title = l.title ?? `${l.brand} ${l.model} ${l.trim}`;
         return {
           id: r._id as string,
           kind: 'listing' as const,
@@ -206,7 +243,17 @@ export const myReports = query({
         };
       }),
     );
-    const contentRows = contentReps.map((r) => ({
+    return { ...result, page };
+  },
+});
+
+export const myContentReportsPaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
+    const player = await currentPlayer(ctx);
+    if (!player) return { page: [], isDone: true, continueCursor: '' };
+    const result = await ctx.db.query('contentReports').withIndex('by_reporter_createdAt', (q) => q.eq('reporterId', player._id)).order('desc').paginate(args.paginationOpts);
+    return { ...result, page: result.page.map((r) => ({
       id: r._id as string,
       kind: r.targetType,
       title: r.targetLabel,
@@ -219,7 +266,6 @@ export const myReports = query({
       resolvedByName: r.resolvedByName,
       resolvedAt: r.resolvedAt,
       createdAt: r.createdAt,
-    }));
-    return [...listingRows, ...contentRows].sort((a, b) => b.createdAt - a.createdAt);
+    })) };
   },
 });

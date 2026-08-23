@@ -5,10 +5,10 @@ import { Directory, File, Paths } from 'expo-file-system';
 // Web'de dosya sistemi yok — tarayıcı zaten cache'ler, remote URL doğrudan döner.
 
 const CACHE_DIR = 'vehicle-models';
-// İndirilen modellerin toplam disk kullanımı için üst sınır. Model başına ~1.5-2 MB;
-// bu sınır ~100 modele yeter. Aşılınca en eski (en az kullanılan) dosyalar silinir,
+// İndirilen modellerin toplam disk kullanımı için üst sınır. Model başına ~5-12 MB;
+// bu sınır 1 GB ile 100-200 modele yeter. Aşılınca en eski (en az kullanılan) dosyalar silinir,
 // böylece cache cihazda sınırsız büyümez.
-const MAX_CACHE_BYTES = 200 * 1024 * 1024; // 200 MB
+const MAX_CACHE_BYTES = 1000 * 1024 * 1024; // 1000 MB (1 GB)
 
 const memo = new Map<string, Promise<string>>();
 

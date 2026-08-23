@@ -3,8 +3,9 @@ import { runtimeLocaleTag } from "@/lib/runtimeLocale";
 import { useRouter } from "expo-router";
 import { Suspense, useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { Canvas } from "@react-three/fiber";
-import { OrbitControls } from "@react-three/drei";
+import { Canvas as R3FCanvas } from "@react-three/fiber/native";
+const Canvas: any = R3FCanvas;
+import { OrbitControls } from "@react-three/drei/native";
 import { StudioEnvironment } from "@/components/3d/StudioEnvironment";
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 import { LocalizedTextInput as TextInput } from "@/components/ui/LocalizedTextInput";
@@ -14,8 +15,10 @@ import { ActionButton } from "@/components/ui/ActionButton";
 import { MarketHeader } from "@/components/ui/MarketHeader";
 import { VehiclePhoto } from "@/components/ui/VehiclePhoto";
 import { colors, radius, spacing } from "@/constants/theme";
+import { haptics } from "@/lib/haptics";
+import { sfx } from "@/lib/sound";
 import { usePlayerStore } from "@/store/player";
-import { useAllVehicles } from "@/hooks/useMarketData";
+import { useVehiclesByIds } from "@/hooks/useMarketData";
 import { PlayerGallery } from "@/types/gallery";
 import { formatPrice } from "@/data/mock";
 import { useGalleryProfileMutations } from "@/hooks/api";
@@ -29,13 +32,14 @@ import {
   GalleryCustomizationId,
 } from "@/data/galleryCustomizations";
 import { logBackgroundError } from "@/lib/errors";
+import { GALLERY_CREATION_COST } from "@/shared/economyConfig";
 
 const themes: { value: PlayerGallery["theme"]; label: string }[] = [
   { value: "official", label: "Resmi" },
   { value: "midnight", label: "Gece" },
   { value: "heritage", label: "Miras" },
 ];
-const GALLERY_COST = 750_000;
+const GALLERY_COST = GALLERY_CREATION_COST;
 
 export default function ManageGalleryScreen() {
   const router = useRouter();
@@ -70,8 +74,11 @@ export default function ManageGalleryScreen() {
     useState<GalleryCustomizationId | null>(null);
   // Galeri düzenleme sekmeleri: her ekranda tek iş (buton kalabalığını önler).
   const [tab, setTab] = useState<"edit" | "store" | "showcase">("edit");
-  const vehicles = useAllVehicles();
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [rulesAccepted, setRulesAccepted] = useState(false);
+  const vehicles = useVehiclesByIds(player.showcaseVehicleIds);
   const showcaseVehicles = player.showcaseVehicleIds
+    .slice(0, 3)
     .map((id) => vehicles.find((vehicle) => vehicle.id === id))
     .filter((vehicle) => vehicle !== undefined);
 
@@ -96,7 +103,7 @@ export default function ManageGalleryScreen() {
       </View>
     );
 
-  const save = async () => {
+  const persistGallery = async () => {
     if (saveBusy) return;
     setError("");
     setSaveBusy(true);
@@ -105,14 +112,33 @@ export default function ManageGalleryScreen() {
         await updateGallery({ name, description, theme, plateText, logoText });
       else
         await createGallery({ name, description, theme, plateText, logoText });
+      haptics.success();
+      if (!player.gallery) { sfx.success(); }
       router.replace(`/gallery/${player.id}`);
     } catch (reason) {
+      haptics.error();
       setError(
         reason instanceof Error ? reason.message : "Galeri kaydedilemedi.",
       );
     } finally {
       setSaveBusy(false);
     }
+  };
+
+  // Yeni galeri kurulurken kuralların kabulü zorunlu. Kabul edilmemişse kural ekranı açılır.
+  const save = async () => {
+    if (saveBusy) return;
+    if (!player.gallery && !rulesAccepted) {
+      setRulesOpen(true);
+      return;
+    }
+    await persistGallery();
+  };
+
+  const acceptRulesAndCreate = async () => {
+    setRulesAccepted(true);
+    setRulesOpen(false);
+    await persistGallery();
   };
 
   const handleCustomization = async (id: string, owned: boolean) => {
@@ -487,6 +513,23 @@ export default function ManageGalleryScreen() {
           </>
         )}
       </ScrollView>
+      <Modal visible={rulesOpen} transparent animationType="fade" onRequestClose={() => setRulesOpen(false)}>
+        <View style={styles.rulesOverlay}>
+          <View style={styles.rulesDialog}>
+            <Text style={styles.rulesTitle}>Galeri kurmadan önce kuralları kabul et</Text>
+            <ScrollView style={styles.rulesScroll}>
+              <GalleryRule number="1" text="Galeri kurulumu tek seferlik oyun içi sanal bakiyeyle ödenir; gerçek para, satın alma veya reklam gerekmez." />
+              <GalleryRule number="2" text="Galeri; kapasite, güven puanı, analiz ve yönetim kolaylığı sağlar. Doğrudan para, sıralama veya kazanç satın almaz." />
+              <GalleryRule number="3" text="Galeri adı, açıklaması, logosu ve vitrini; hakaret, yanıltıcı içerik, telif ihlali veya uygunsuz materyal içeremez." />
+              <GalleryRule number="4" text="Galeriyi işletmek haftalık sanal işletme gideri (bakiyeden düşülür) gerektirir; bu, oyun ekonomisinin bir parçasıdır." />
+              <GalleryRule number="5" text="Konsinye ve alım işlemlerinde ilan edilen komisyon ve koşullara uyulur; kötüye kullanım moderasyonla sınırlanabilir." />
+              <GalleryRule number="6" text="Kurallara aykırı içerik veya davranış tespitinde galeri içeriği kaldırılabilir veya galeri kapatılabilir." />
+            </ScrollView>
+            <ActionButton accessibilityLabel="Kuralları kabul et ve galeriyi kur" label="Kuralları kabul et ve kur" icon="gallery" busy={saveBusy} onPress={acceptRulesAndCreate} style={styles.button} />
+            <Pressable accessibilityLabel="Vazgeç" onPress={() => setRulesOpen(false)} style={styles.rulesCancel}><Text style={styles.rulesCancelText}>Vazgeç</Text></Pressable>
+          </View>
+        </View>
+      </Modal>
       <Modal
         visible={previewCustomizationId !== null}
         animationType="slide"
@@ -512,6 +555,7 @@ export default function ManageGalleryScreen() {
             </Pressable>
           </View>
           <View style={styles.previewCanvas}>
+            {/* 3D devre dışı
             <Canvas camera={{ position: [-11, 7, 14], fov: 48 }} dpr={[1, 1.5]}>
               <color attach="background" args={["#DDE3E7"]} />
               <ambientLight intensity={1.1} />
@@ -540,7 +584,11 @@ export default function ManageGalleryScreen() {
                 maxDistance={24}
                 maxPolarAngle={Math.PI / 2.05}
               />
-            </Canvas>
+            </Canvas> */}
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DDE3E7' }}>
+              <AppIcon name="building" size={64} color="rgba(0,0,0,0.1)" />
+              <Text style={{color: 'rgba(0,0,0,0.3)', marginTop: 8, fontSize: 12}}>3D Görünüm Kapalı</Text>
+            </View>
           </View>
           <View style={styles.previewHelp}>
             <AppIcon name="info" size={16} color={colors.brandBlue} />
@@ -644,7 +692,26 @@ export default function ManageGalleryScreen() {
   );
 }
 
+function GalleryRule({ number, text }: { number: string; text: string }) {
+  return (
+    <View style={styles.ruleRow}>
+      <View style={styles.ruleBadge}><Text style={styles.ruleBadgeText}>{number}</Text></View>
+      <Text style={styles.ruleText}>{text}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  rulesOverlay: { flex: 1, backgroundColor: 'rgba(6,12,18,0.55)', alignItems: 'center', justifyContent: 'center', padding: spacing.lg },
+  rulesDialog: { width: '100%', maxWidth: 460, maxHeight: '82%', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: spacing.lg },
+  rulesTitle: { color: colors.ink, fontSize: 14, fontWeight: '900', marginBottom: spacing.sm },
+  rulesScroll: { maxHeight: 320, marginBottom: spacing.sm },
+  ruleRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.sm },
+  ruleBadge: { width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue },
+  ruleBadgeText: { color: colors.surface, fontSize: 9, fontWeight: '900' },
+  ruleText: { flex: 1, color: colors.muted, fontSize: 10, lineHeight: 15 },
+  rulesCancel: { alignItems: 'center', paddingVertical: 10, marginTop: 6 },
+  rulesCancelText: { color: colors.muted, fontSize: 11, fontWeight: '800' },
   screen: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.lg, paddingBottom: spacing.xxxl },
   tabBar: {

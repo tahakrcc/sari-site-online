@@ -6,26 +6,27 @@ import { AppIcon } from '@/components/ui/AppIcon';
 import { AdminSection, AdminShell, AdminStat } from '@/components/admin/AdminShell';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
-import { useAdminOverview } from '@/hooks/api';
+import { useAdminOverview, useAdminSystemStats } from '@/hooks/api';
 
 // Yönetim merkezi: oyunun canlı göstergeleri + tüm admin araçlarına giriş.
 export default function AdminHomeScreen() {
   const router = useRouter();
   const overview = useAdminOverview();
+  const systemStats = useAdminSystemStats();
 
-  if (overview === undefined) return <AdminShell title="Yönetim Merkezi" loading />;
-  if (overview === null) return <AdminShell title="Yönetim Merkezi" denied />;
+  if (overview === undefined || systemStats === undefined) return <AdminShell title="Yönetim Merkezi" loading />;
+  if (overview === null || systemStats === null) return <AdminShell title="Yönetim Merkezi" denied />;
 
   const tools: { title: string; description: string; route: string; icon: string }[] = [
     { title: 'Oyuncular', description: 'Tüm hesapları gör, ara, bakiye/XP/seviye ver', route: '/admin/players', icon: 'shield' },
+    { title: 'İşlem Geçmişi', description: 'Alıcı, satıcı, ilan ve araç bazında satış defteri', route: '/admin/transactions', icon: 'document' },
+    { title: 'İlan Yönetimi', description: 'Aktif ilanları filtrele, sistem olarak satın al veya yayından kaldır', route: '/admin/listings', icon: 'cart' },
     { title: 'Duyuru & Özellik Oylaması', description: 'Ana sayfada görünen duyuru yayınla, yol haritasını oylat', route: '/admin/announcements', icon: 'rare' },
     { title: 'Toplu Etkinlik Hediyesi', description: 'Herkese bildirim gönder, nakit veya XP dağıt', route: '/admin/broadcast', icon: 'bell' },
     { title: 'Denetim Günlüğü', description: 'Yapılan tüm yönetici müdahalelerinin kaydı', route: '/admin/audit', icon: 'document' },
     { title: 'Tekil Araç Üret', description: '3D önizlemeli, nadir/koleksiyon aracı oluştur', route: '/admin/vehicles/new', icon: 'car' },
     { title: 'Rastgele İlan Üret', description: 'Sistem pazarına toplu satılık araç ekle', route: '/admin/generate', icon: 'add' },
-    { title: 'Açık Artırma Başlat', description: 'Seçili araç için canlı ihale aç', route: '/admin/auction/new', icon: 'rare' },
     { title: 'Moderasyon', description: 'Açık şikâyetleri incele ve ilan kaldır', route: '/admin/moderation', icon: 'warning' },
-    { title: 'Piyasa Verisi Yükle', description: 'Başlangıç kataloğunu yükle / 3D fotoğrafları çek', route: '/admin/seed', icon: 'verified' },
     { title: 'Model Fotoğrafları (3D)', description: 'Tüm modellerin 3D\'sinden 4 açı ilan fotoğrafı çek', route: '/admin/model-photos', icon: 'car' },
   ];
 
@@ -37,7 +38,6 @@ export default function AdminHomeScreen() {
       >
         <View style={styles.statRow}>
           <AdminStat label="TOPLAM PARA ARZI" value={formatPrice(overview.economy.moneySupply)} accent />
-          <AdminStat label="BLOKE (ESCROW)" value={formatPrice(overview.economy.escrow)} />
           <AdminStat label="ORTALAMA BAKİYE" value={formatPrice(overview.economy.averageBalance)} />
         </View>
         {overview.economy.richest.length > 0 ? (
@@ -59,6 +59,17 @@ export default function AdminHomeScreen() {
         ) : null}
       </AdminSection>
 
+      <AdminSection
+        title="Sistem İstatistikleri (Makro)"
+        hint="Sistem tarafından oyunculara ödenen ve oyunculardan kesilen tutarlar."
+      >
+        <View style={styles.statRow}>
+          <AdminStat label="HURDA ARAÇ (GİDER)" value={formatPrice(systemStats.totalScrapExpenses)} accent />
+          <AdminStat label="HURDA ARAÇ (GELİR)" value={formatPrice(systemStats.totalScrapIncome)} accent />
+          <AdminStat label="İLAN ÜCRETLERİ" value={formatPrice(systemStats.totalListingFees)} />
+        </View>
+      </AdminSection>
+
       <AdminSection title="Oyuncular">
         <View style={styles.statRow}>
           <AdminStat label="TOPLAM OYUNCU" value={`${overview.players.total}`} accent />
@@ -74,7 +85,6 @@ export default function AdminHomeScreen() {
           <AdminStat label="SİSTEM İLANI" value={`${overview.market.systemListings}`} />
           <AdminStat label="TOPLAM ARAÇ" value={`${overview.market.vehicles}`} />
           <AdminStat label="OYUNCUDA ARAÇ" value={`${overview.market.playerOwnedVehicles}`} />
-          <AdminStat label="CANLI İHALE" value={`${overview.market.activeAuctions}`} />
         </View>
         <View style={styles.statRow}>
           <AdminStat label="24 SAAT İŞLEM" value={`${overview.activity.transactions24h}`} />

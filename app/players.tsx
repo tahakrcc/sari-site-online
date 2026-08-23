@@ -1,6 +1,6 @@
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
@@ -48,8 +48,25 @@ export default function PlayersScreen() {
         initialNumToRender={12}
         maxToRenderPerBatch={10}
         windowSize={7}
+        onEndReached={() => { if (directory.canLoadMore && !directory.isLoadingMore) directory.loadMore(); }}
+        onEndReachedThreshold={0.35}
         ListHeaderComponent={
-          <Text style={styles.count}>{players.length} oyuncu</Text>
+          <View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Liderlik tablosunu aç"
+              onPress={() => router.push('/leaderboard' as Href)}
+              style={({ pressed }) => [styles.leaderboardLink, pressed && styles.pressed]}
+            >
+              <AppIcon name="rare" size={18} color={colors.brandBlue} />
+              <View style={styles.leaderboardCopy}>
+                <Text style={styles.leaderboardTitle}>Liderlik Tablosu</Text>
+                <Text style={styles.leaderboardText}>Kâr, hacim, satış ve seviyede en iyiler</Text>
+              </View>
+              <AppIcon name="right" size={15} color={colors.subtle} />
+            </Pressable>
+            <Text style={styles.count}>{players.length} oyuncu</Text>
+          </View>
         }
         renderItem={({ item: player }) => (
           <Pressable
@@ -107,6 +124,7 @@ export default function PlayersScreen() {
             />
           )
         }
+        ListFooterComponent={directory.isLoadingMore ? <ScreenState kind="loading" compact title="Daha fazla oyuncu yükleniyor" /> : null}
       />
     </View>
   );
@@ -129,6 +147,10 @@ const styles = StyleSheet.create({
   },
   input: { flex: 1, height: '100%', color: colors.text, fontSize: 12 },
   content: { padding: spacing.lg, gap: spacing.sm, paddingBottom: spacing.xxxl },
+  leaderboardLink: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, marginBottom: spacing.sm, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F1F7FA' },
+  leaderboardCopy: { flex: 1, minWidth: 0 },
+  leaderboardTitle: { color: colors.ink, fontSize: 12, fontWeight: '900' },
+  leaderboardText: { color: colors.muted, fontSize: 8, marginTop: 3 },
   count: { marginBottom: spacing.xs, color: colors.muted, fontSize: 9, fontWeight: '700' },
   card: {
     minHeight: 82,

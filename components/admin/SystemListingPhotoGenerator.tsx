@@ -1,8 +1,8 @@
-import { useConvex, useMutation } from 'convex/react';
+import { useAction, useConvex, useMutation } from 'convex/react';
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
-import { captureRef } from 'react-native-view-shot';
+import { captureRefSafe as captureRef } from '@/lib/viewShot';
 
 import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
 import { colors, spacing } from '@/constants/theme';
@@ -35,11 +35,12 @@ export type SystemListingPhotoGeneratorHandle = {
   regenerateAll: () => Promise<SystemListingPhotoResult>;
 };
 
-const waitForScene = () => new Promise<void>((resolve) => setTimeout(resolve, 700));
+const waitForScene = () => new Promise<void>((resolve) => setTimeout(resolve, 2500));
 
 export const SystemListingPhotoGenerator = forwardRef<SystemListingPhotoGeneratorHandle>(function SystemListingPhotoGenerator(_, ref) {
   const convex = useConvex();
   const generateUploadUrl = useMutation(api.admin.generateSystemPhotoUploadUrl);
+  const verifyAdminImage = useAction(api.imageProcessing.verifyAdminImage);
   const setListingPhotos = useMutation(api.admin.setSystemListingPhotos);
   const sceneRef = useRef<View>(null);
   const runningRef = useRef(false);
@@ -71,7 +72,7 @@ export const SystemListingPhotoGenerator = forwardRef<SystemListingPhotoGenerato
               result: Platform.OS === 'web' ? 'data-uri' : 'tmpfile',
             });
             const blob = await fetch(uri).then((response) => response.blob());
-            const uploadUrl = await generateUploadUrl({});
+            const { uploadUrl, token } = await generateUploadUrl({ gameId: target.gameId });
             const uploadResponse = await fetch(uploadUrl, {
               method: 'POST',
               headers: { 'Content-Type': blob.type || 'image/jpeg' },
@@ -79,7 +80,9 @@ export const SystemListingPhotoGenerator = forwardRef<SystemListingPhotoGenerato
             });
             if (!uploadResponse.ok) throw new Error(`${target.brand} ${target.model} fotoğrafı yüklenemedi.`);
             const payload = await uploadResponse.json();
-            storageIds.push(payload.storageId as Id<'_storage'>);
+            const storageId = payload.storageId as Id<'_storage'>;
+            await verifyAdminImage({ token, storageId, purpose: 'system_listing_photo', targetKey: target.gameId });
+            storageIds.push(storageId);
             totalPhotos += 1;
           }
 

@@ -52,7 +52,7 @@ export default function AdminPlayersScreen() {
             <View style={styles.copy}>
               <View style={styles.titleRow}>
                 <Text style={styles.name} numberOfLines={1}>{player.displayName}</Text>
-                {player.role === 'admin' ? <Text style={styles.adminTag}>ADMIN</Text> : null}
+                {player.role !== 'player' ? <Text style={styles.adminTag}>{player.role === 'owner' ? 'OWNER' : 'ADMIN'}</Text> : null}
                 {player.galleryName ? <Text style={styles.galleryTag}>GALERİ</Text> : null}
               </View>
               <Text style={styles.meta} numberOfLines={1}>
@@ -60,7 +60,6 @@ export default function AdminPlayersScreen() {
               </Text>
               <Text style={styles.stats}>
                 {player.saleCount} satış · {player.purchaseCount} alım
-                {player.reservedBalance > 0 ? ` · ${formatPrice(player.reservedBalance)} bloke` : ''}
               </Text>
             </View>
             <View style={styles.right}>

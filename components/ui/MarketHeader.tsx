@@ -1,5 +1,16 @@
-import { useRouter } from 'expo-router';
+import { useEffect } from 'react';
+import { useRouter, useSegments } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { colors, radius, spacing } from '@/constants/theme';
@@ -15,16 +26,12 @@ type Props = {
   compact?: boolean;
   brandOnly?: boolean;
   onBack?: () => void;
+  profilePlayerId?: string;
+  profileLabel?: string;
+  hideActions?: boolean;
 };
 
-export function MarketHeader({ title = 'Sarı Site Online', subtitle = "Türkiye'nin genel ilan ve ticaret pazarı", compact, brandOnly, onBack }: Props) {
-  const router = useRouter();
-  const unreadNotificationCount = useUnreadNotificationCount();
-  const dailyReward = useDailyReward();
-  const weeklyMissions = useWeeklyMissions();
-  const availableRewardCount = (dailyReward?.canClaim ? 1 : 0)
-    + (weeklyMissions?.missions.filter((mission) => mission.completed && !mission.claimed).length ?? 0);
-
+export function MarketHeader({ title = 'Sarı Araba', subtitle = "Türkiye'nin genel ilan ve ticaret pazarı", compact, brandOnly, onBack, profilePlayerId, profileLabel, hideActions = false }: Props) {
   return (
     <View style={[styles.header, { paddingTop: compact ? 8 : 12 }]}>
       <View style={styles.row}>
@@ -43,23 +50,105 @@ export function MarketHeader({ title = 'Sarı Site Online', subtitle = "Türkiye
           {!brandOnly ? <Text style={styles.title}>{title}</Text> : null}
           {!brandOnly && !compact ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
         </View>
-        <View style={styles.headerActions}>
-          <HeaderAction
-            name="gift"
-            label={availableRewardCount > 0 ? `Ödül merkezini aç, alınabilir ${availableRewardCount} ödül var` : 'Ödül merkezini aç'}
-            badgeCount={availableRewardCount}
-            onPress={() => router.push('/rewards')}
+        {!hideActions ? (
+          <MarketHeaderActions
+            profilePlayerId={profilePlayerId}
+            profileLabel={profileLabel}
+            title={title}
           />
-          <HeaderAction
-            name="bell"
-            label={unreadNotificationCount > 0 ? `Bildirimleri aç, ${unreadNotificationCount} okunmamış bildirim` : 'Bildirimleri aç'}
-            badgeCount={unreadNotificationCount}
-            onPress={() => router.push('/notifications')}
-          />
-          <HeaderAction name="heart" label="Favorileri aç" onPress={() => router.push('/watchlist')} />
-        </View>
+        ) : null}
       </View>
     </View>
+  );
+}
+
+function MarketHeaderActions({ profilePlayerId, profileLabel, title }: Pick<Props, 'profilePlayerId' | 'profileLabel'> & { title: string }) {
+  const router = useRouter();
+  const segments = useSegments();
+  const isTab = segments[0] === '(tabs)';
+
+  const navigateTo = (path: any) => {
+    if (isTab) {
+      router.push(path);
+    } else {
+      router.replace(path);
+    }
+  };
+
+  const unreadNotificationCount = useUnreadNotificationCount();
+  const dailyReward = useDailyReward();
+  const weeklyMissions = useWeeklyMissions();
+  const availableRewardCount = (dailyReward?.canClaim ? 1 : 0)
+    + (weeklyMissions?.missions.filter((mission) => mission.completed && !mission.claimed).length ?? 0);
+
+  return (
+    <View style={styles.headerActions}>
+      {profilePlayerId ? (
+        <HeaderAction
+          name="profile"
+          label={`${profileLabel ?? title} profiline git`}
+          onPress={() => navigateTo(`/player/${profilePlayerId}`)}
+        />
+      ) : null}
+      <HeaderAction
+        name="gift"
+        label={availableRewardCount > 0 ? `Ödül merkezini aç, alınabilir ${availableRewardCount} ödül var` : 'Ödül merkezini aç'}
+        badgeCount={availableRewardCount}
+        onPress={() => navigateTo('/rewards')}
+      />
+      <HeaderAction
+        name="bell"
+        label={unreadNotificationCount > 0 ? `Bildirimleri aç, ${unreadNotificationCount} okunmamış bildirim` : 'Bildirimleri aç'}
+        badgeCount={unreadNotificationCount}
+        onPress={() => navigateTo('/notifications')}
+      />
+      <StoreHeaderAction onPress={() => navigateTo('/store')} />
+      <HeaderAction name="heart" label="Favorileri aç" onPress={() => navigateTo('/watchlist')} />
+    </View>
+  );
+}
+
+function StoreHeaderAction({ onPress }: { onPress: () => void }) {
+  const reducedMotion = useReducedMotion();
+  const redOpacity = useSharedValue(reducedMotion ? 1 : 0);
+
+  useEffect(() => {
+    cancelAnimation(redOpacity);
+    if (reducedMotion) {
+      redOpacity.set(1);
+      return;
+    }
+
+    redOpacity.set(
+      withRepeat(
+        withTiming(1, {
+          duration: 700,
+          easing: Easing.bezier(0.77, 0, 0.175, 1),
+          reduceMotion: ReduceMotion.Never,
+        }),
+        -1,
+        true,
+      ),
+    );
+
+    return () => cancelAnimation(redOpacity);
+  }, [redOpacity, reducedMotion]);
+
+  const redIconStyle = useAnimatedStyle(() => ({ opacity: redOpacity.get() }));
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Oyun parası mağazasını aç"
+      hitSlop={4}
+      onPress={onPress}
+      style={styles.action}
+    >
+      <AppIcon name="cart" size={20} color={colors.surface} />
+      <Animated.View pointerEvents="none" style={[styles.animatedIcon, redIconStyle]}>
+        <AppIcon name="cart" size={20} color={colors.danger} />
+      </Animated.View>
+    </Pressable>
   );
 }
 
@@ -80,7 +169,7 @@ const styles = StyleSheet.create({
   header: { backgroundColor: '#000000', paddingHorizontal: spacing.lg, paddingBottom: 10, borderBottomWidth: 3, borderBottomColor: colors.primary },
   row: { flexDirection: 'row', alignItems: 'center' },
   logoMark: {
-    width: 38, height: 38, borderRadius: 10, backgroundColor: '#000000',
+    height: 38, borderRadius: 10, backgroundColor: '#000000', paddingHorizontal: 4,
     alignItems: 'center', justifyContent: 'center', marginRight: spacing.md,
   },
   headerWordmark: { height: 40, justifyContent: 'center', marginRight: spacing.md },
@@ -94,6 +183,11 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', gap: 2 },
   action: {
     width: 36, height: 36, alignItems: 'center', justifyContent: 'center',
+  },
+  animatedIcon: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   badge: {
     position: 'absolute', top: 0, right: -1, minWidth: 17, height: 17,

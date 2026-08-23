@@ -1,12 +1,11 @@
 import { Tabs } from 'expo-router';
 import { SymbolView, SymbolViewProps } from 'expo-symbols';
-import lightWeight from 'expo-symbols/androidWeights/light';
 import { ColorValue, StyleSheet, View } from 'react-native';
 
 import { colors } from '@/constants/theme';
 import { useLocale } from '@/providers/LocaleProvider';
 
-const icons: Record<string, SymbolViewProps['name']> = {
+const icons: Record<string, { ios: string; android: string; web: string }> = {
   home: { ios: 'house', android: 'home', web: 'home' },
   listings: { ios: 'car.side', android: 'directions_car', web: 'directions_car' },
   add: { ios: 'plus', android: 'add', web: 'add' },
@@ -32,7 +31,7 @@ export default function TabLayout() {
         options={{
           title: t('tabs.create'),
           tabBarIcon: () => (
-            <View style={styles.addButton}><SymbolView name={icons.add} size={24} tintColor={colors.surface} weight={{ ios: 'light', android: lightWeight }} /></View>
+            <View style={styles.addButton}><SymbolView name={icons.add.ios as SymbolViewProps['name']} size={24} tintColor={colors.surface} weight="light" /></View>
           ),
         }}
       />
@@ -42,8 +41,8 @@ export default function TabLayout() {
   );
 }
 
-function TabIcon({ name, color }: { name: SymbolViewProps['name']; color: ColorValue }) {
-  return <SymbolView name={name} size={22} tintColor={color} weight={{ ios: 'light', android: lightWeight }} />;
+function TabIcon({ name, color }: { name: { ios: string; android: string; web: string }; color: ColorValue }) {
+  return <SymbolView name={name.ios as SymbolViewProps['name']} size={22} tintColor={color} weight="light" />;
 }
 
 const styles = StyleSheet.create({

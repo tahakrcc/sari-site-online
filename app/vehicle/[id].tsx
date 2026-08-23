@@ -3,6 +3,7 @@ import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
@@ -11,16 +12,24 @@ import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
 import { Vehicle3DModal } from '@/components/3d/Vehicle3DModal';
 import { colors, radius, spacing } from '@/constants/theme';
 import { formatMileage, formatPrice } from '@/data/mock';
-import { useVehicleById } from '@/hooks/useMarketData';
+import { useVehicleById, useVehicleEvents, useMyVehicleDeclarationDefaults } from '@/hooks/useMarketData';
 import { VehicleOwnershipRecord } from '@/types/vehicle';
 import { usePlayerStore } from '@/store/player';
+import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 
 export default function VehicleProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const vehicle = useVehicleById(id);
+  const events = useVehicleEvents(id);
   const playerId = usePlayerStore((state) => state.player.id);
   const [show3D, setShow3D] = useState(false);
+
+  const isOwner = vehicle?.currentOwner.type === 'player' && vehicle.currentOwner.id === playerId;
+  const declarationDefaults = useMyVehicleDeclarationDefaults(isOwner && vehicle ? vehicle.id : undefined);
+  const hasDamage = declarationDefaults ? Object.values(declarationDefaults.bodyParts).some(v => v === 'damaged') : false;
+  const canScrap = declarationDefaults?.damageClass === 'heavy' || declarationDefaults?.damageClass === 'total_loss';
+
 
   if (!vehicle) {
     return (
@@ -45,8 +54,8 @@ export default function VehicleProfileScreen() {
     <View style={styles.screen}>
       <MarketHeader title="Araç Profili" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={{ height: 220, margin: spacing.md, overflow: 'hidden', borderRadius: radius.md, borderWidth: 1, borderColor: colors.border }}>
-          <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} />
+        <View style={{ aspectRatio: 16 / 9, margin: spacing.md, overflow: 'hidden', borderRadius: radius.md, borderWidth: 1, borderColor: colors.border }}>
+          <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} style={{ height: '100%' }} />
           <Pressable accessibilityLabel="Aracı 3D görüntüle" onPress={() => setShow3D(true)} style={styles.doorButton}>
             <AppIcon name="car" size={15} color={colors.surface} />
             <Text style={styles.doorButtonText}>3D Gör</Text>
@@ -57,10 +66,33 @@ export default function VehicleProfileScreen() {
           <View style={styles.verifiedIcon}><AppIcon name="verified" size={20} color={colors.brandBlue} /></View>
           <View style={styles.identityCopy}>
             <Text style={styles.vehicleName}>{vehicle.brand} {vehicle.model}{vehicle.specialName ? ` ${vehicle.specialName}` : ''} {vehicle.trim}</Text>
-            <Text style={styles.vehicleId}>{vehicle.id}</Text>
+            <Pressable hitSlop={10} onPress={async () => { await Clipboard.setStringAsync(vehicle.id); Alert.alert('Kopyalandı', 'Araç kodu panoya kopyalandı.'); }}>
+              <Text style={styles.vehicleId}>{vehicle.id}</Text>
+            </Pressable>
           </View>
           <View style={styles.rarityBadge}><Text style={styles.rarityText}>{rarityLabel(vehicle.rarity)}</Text></View>
         </View>
+
+        {isOwner && hasDamage && (
+          <View style={styles.damageWarning}>
+            <View style={styles.damageWarningHeader}>
+              <AppIcon name="close" size={20} color={colors.danger} />
+              <Text style={styles.damageWarningTitle}>Araç Hasarlı Durumda!</Text>
+            </View>
+            <Text style={styles.damageWarningText}>Bu aracı ilana koyabilmek için hasarlı parçalarını tamir ettirmeniz veya hurdacıya düşük bir fiyata satmanız gerekmektedir.</Text>
+            <View style={styles.damageActions}>
+              <Pressable style={styles.repairButton} onPress={() => router.push(`/vehicle/repair/${vehicle.id}`)}>
+                <Text style={styles.repairButtonText}>Tamir Et</Text>
+              </Pressable>
+              {canScrap ? (
+                <Pressable style={styles.scrapButton} onPress={() => router.push(`/vehicle/scrap/${vehicle!.id}`)}>
+                  <Text style={styles.scrapButtonText}>Hurdaya Git</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        )}
+
         <Section title="Araç kimliği">
           <InfoRow label="Marka / Model" value={`${vehicle.brand} ${vehicle.model}`} />
           <InfoRow label="Paket" value={vehicle.trim} />
@@ -82,7 +114,7 @@ export default function VehicleProfileScreen() {
         <Section title="Mevcut sahip">
           <View style={styles.ownerRow}>
             <View style={styles.ownerAvatar}><Text style={styles.ownerInitials}>{initials(vehicle.currentOwner.displayName)}</Text></View>
-            <View style={styles.ownerCopy}><Text style={styles.ownerName}>{vehicle.currentOwner.displayName}</Text><Text style={styles.ownerMeta}>{vehicle.currentOwner.type === 'system' ? 'Sistem hesabı' : 'Doğrulanmış oyuncu'}</Text></View>
+            <View style={styles.ownerCopy}><Text style={styles.ownerName}>{vehicle.currentOwner.displayName}</Text><Text style={styles.ownerMeta}>{vehicle.currentOwner.type === 'system' ? 'Sistem hesabı' : 'Oyuncu hesabı'}</Text></View>
           </View>
         </Section>
 
@@ -109,6 +141,33 @@ export default function VehicleProfileScreen() {
           <HistoryStat label="Son devir değeri" value={formatPrice(vehicle.lastSalePrice)} />
           <HistoryStat label="Değer değişimi" value={`${valueChange >= 0 ? '+' : ''}%${valueChange}`} positive={valueChange >= 0} />
         </View>
+
+        {events && events.length > 0 && (
+          <>
+            <View style={styles.sectionHeading}>
+              <Text style={styles.sectionHeadingText}>Araç Olayları ve Kazalar</Text>
+              <Text style={styles.sectionHeadingCount}>{events.length} olay</Text>
+            </View>
+            <View style={styles.timeline}>
+              {events.map((event, index) => (
+                <View key={event._id} style={styles.historyItem}>
+                  <View style={styles.timelineRail}>
+                    <View style={[styles.timelineDot, { backgroundColor: event.type === 'accident' ? colors.danger : colors.brandBlue }]} />
+                    {index < events.length - 1 && <View style={styles.timelineLine} />}
+                  </View>
+                  <View style={styles.historyCard}>
+                    <View style={styles.historyTop}>
+                      <Text style={styles.historyOwner}>{event.title}</Text>
+                      <Text style={styles.historyStatus}>{formatDate(event.createdAt)}</Text>
+                    </View>
+                    <Text style={styles.historyDate}>{event.description}</Text>
+                    {event.location && <Text style={[styles.historyPrice, { fontSize: 10, color: colors.subtle }]}>{event.location}</Text>}
+                  </View>
+                </View>
+              ))}
+            </View>
+          </>
+        )}
 
         <View style={styles.sectionHeading}>
           <Text style={styles.sectionHeadingText}>Devir işlemleri</Text>
@@ -153,8 +212,8 @@ function OwnershipItem({ record, current, first }: { record: VehicleOwnershipRec
 }
 
 const rarityLabel = (rarity: 'standard' | 'special' | 'rare' | 'unique') => ({ standard: 'STANDART', special: 'ÖZEL', rare: 'NADİR', unique: 'TEKİL' })[rarity];
-const formatDate = (value: string) => new Intl.DateTimeFormat(runtimeLocaleTag(), { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(value));
-const formatFullDate = (value: string) => new Intl.DateTimeFormat(runtimeLocaleTag(), { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
+const formatDate = (value: string | number) => new Intl.DateTimeFormat(runtimeLocaleTag(), { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(value));
+const formatFullDate = (value: string | number) => new Intl.DateTimeFormat(runtimeLocaleTag(), { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
 const initials = (value: string) => value.split(' ').slice(0, 2).map((part) => part[0]).join('').toLocaleUpperCase(runtimeLocaleTag());
 
 const styles = StyleSheet.create({
@@ -162,6 +221,15 @@ const styles = StyleSheet.create({
   doorButton: { position: 'absolute', right: 10, bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, height: 34, borderRadius: 17, backgroundColor: 'rgba(20,22,26,0.82)' },
   doorButtonText: { color: colors.surface, fontSize: 10, fontWeight: '800' },
   content: { paddingBottom: spacing.xxxl },
+  damageWarning: { marginHorizontal: spacing.lg, marginTop: spacing.md, padding: spacing.md, backgroundColor: '#FFF5F5', borderWidth: 1, borderColor: '#F5C2C7', borderRadius: radius.md },
+  damageWarningHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+  damageWarningTitle: { color: colors.danger, fontSize: 13, fontWeight: '800' },
+  damageWarningText: { color: colors.danger, fontSize: 10, lineHeight: 15, marginBottom: spacing.md },
+  damageActions: { flexDirection: 'row', gap: spacing.sm },
+  repairButton: { flex: 1, height: 44, backgroundColor: colors.brandBlue, alignItems: 'center', justifyContent: 'center', borderRadius: radius.sm },
+  repairButtonText: { color: colors.surface, fontSize: 12, fontWeight: '800' },
+  scrapButton: { flex: 1, height: 44, backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.danger, alignItems: 'center', justifyContent: 'center', borderRadius: radius.sm },
+  scrapButtonText: { color: colors.danger, fontSize: 12, fontWeight: '800' },
   identityHeader: { flexDirection: 'row', alignItems: 'center', padding: spacing.lg, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   verifiedIcon: { width: 36, height: 36, borderWidth: 1, borderColor: '#D5E2E9', backgroundColor: '#F5F9FB', alignItems: 'center', justifyContent: 'center' },
   identityCopy: { flex: 1, marginLeft: spacing.md },

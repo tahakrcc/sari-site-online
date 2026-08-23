@@ -1,5 +1,7 @@
 import { v } from 'convex/values';
+import { paginationOptsValidator } from 'convex/server';
 import { mutation, query, internalMutation } from './_generated/server';
+import { internal } from './_generated/api';
 import { Doc } from './_generated/dataModel';
 import { requirePlayer, currentPlayer } from './lib/players';
 import { assertAmount } from './lib/validate';
@@ -118,22 +120,41 @@ export const browse = query({
 });
 
 // Galerinin kendi alım talepleri.
-export const mine = query({
-  args: {},
-  handler: async (ctx) => {
+export const minePaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
     const me = await currentPlayer(ctx);
-    if (!me) return [];
-    const items = await ctx.db.query('buyRequests').withIndex('by_gallery', (q) => q.eq('galleryOwnerId', me._id)).collect();
-    return items.sort((a, b) => b.createdAt - a.createdAt).map(toClient);
+    if (!me) return { page: [], isDone: true, continueCursor: '' };
+    const result = await ctx.db
+      .query('buyRequests')
+      .withIndex('by_gallery_createdAt', (q) => q.eq('galleryOwnerId', me._id))
+      .order('desc')
+      .paginate(args.paginationOpts);
+    return { ...result, page: result.page.map(toClient) };
   },
 });
 
 // Süresi dolan talepleri temizler (cron).
 export const expireDue = internalMutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { cursor: v.optional(v.string()) },
+  returns: v.object({ processed: v.number(), closed: v.number(), isDone: v.boolean() }),
+  handler: async (ctx, args) => {
     const now = Date.now();
-    const active = await ctx.db.query('buyRequests').withIndex('by_status', (q) => q.eq('status', 'active')).collect();
-    for (const r of active) if (buyRequestExpiry(r) <= now) await ctx.db.patch(r._id, { status: 'closed' });
+    const page = await ctx.db
+      .query('buyRequests')
+      .withIndex('by_status', (q) => q.eq('status', 'active'))
+      .paginate({ cursor: args.cursor ?? null, numItems: 100 });
+    let closed = 0;
+    for (const r of page.page) {
+      if (buyRequestExpiry(r) > now) continue;
+      await ctx.db.patch(r._id, { status: 'closed' });
+      closed += 1;
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.buyRequests.expireDue, {
+        cursor: page.continueCursor,
+      });
+    }
+    return { processed: page.page.length, closed, isDone: page.isDone };
   },
 });

@@ -12,7 +12,8 @@ const ACTIONS: { id: Resolution['action']; label: string }[] = [
 
 export function Moderation() {
   const reports = useQuery(api.reports.openReports);
-  const markReviewed = useMutation(api.reports.markReviewed);
+  const markListingReviewed = useMutation(api.reports.markListingReviewed);
+  const markContentReviewed = useMutation(api.reports.markContentReviewed);
   const forceRemove = useMutation(api.admin.forceRemoveListing);
   const [msg, setMsg] = useState('');
   const [draft, setDraft] = useState<Record<string, Resolution>>({});
@@ -61,7 +62,9 @@ export function Moderation() {
                   {isActiveListing ? (
                     <button className="btn danger" onClick={() => { if (window.confirm('Bu ilan kalıcı olarak kaldırılsın mı?')) act(() => forceRemove({ gameId: (r as { listingGameId: string }).listingGameId }), 'İlan kaldırıldı ✓'); }}>İlanı Kaldır</button>
                   ) : null}
-                  <button className="btn primary" onClick={() => act(() => markReviewed({ reportId: r.id, kind: r.kind, action: res.action, note: res.note.trim() || undefined }), 'Sonuçlandırıldı, şikâyetçi bilgilendirildi ✓')}>Sonuçlandır & Bildir</button>
+                  <button className="btn primary" onClick={() => act(() => r.kind === 'listing'
+                    ? markListingReviewed({ reportId: r.id, action: res.action, note: res.note.trim() || undefined })
+                    : markContentReviewed({ reportId: r.id, action: res.action, note: res.note.trim() || undefined }), 'Sonuçlandırıldı, şikâyetçi bilgilendirildi ✓')}>Sonuçlandır & Bildir</button>
                 </div>
               </div>
             );

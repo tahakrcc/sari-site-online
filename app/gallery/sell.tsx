@@ -9,7 +9,7 @@ import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { useGalleryDealMutations, usePublicProfile } from '@/hooks/api';
-import { useMyVehicles } from '@/hooks/useMarketData';
+import { useMyVehiclesPaged } from '@/hooks/useMarketData';
 
 const commissionCapForLevel = (level: number) => (level >= 25 ? 6 : level >= 15 ? 8 : 10);
 
@@ -19,7 +19,7 @@ export default function GallerySellScreen() {
   const galleryId = params.galleryId;
   const buyRequestId = params.buyRequestId;
   const gallery = usePublicProfile(galleryId);
-  const myVehicles = useMyVehicles();
+  const { items: myVehicles, canLoadMore, loadMore } = useMyVehiclesPaged(undefined, 40);
   const { requestToGallery: request } = useGalleryDealMutations();
 
   const [vehicleId, setVehicleId] = useState<string | undefined>(params.vehicleId);
@@ -85,6 +85,7 @@ export default function GallerySellScreen() {
             </Pressable>
           ))
         )}
+        {canLoadMore ? <Pressable accessibilityLabel="Daha fazla araç yükle" onPress={() => loadMore(40)} style={styles.vehicleCard}><Text style={styles.vehTitle}>Daha Fazla Araç Yükle</Text></Pressable> : null}
 
         {!buyRequestId ? (
           <>

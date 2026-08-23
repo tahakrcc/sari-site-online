@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { Image, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
+import { localAsset } from '@/lib/localAsset';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
@@ -12,17 +13,18 @@ type Props = {
   // Fotoğraf yokken yer tutucuda gösterilecek kısa etiket (ör. "ATV", "Fotoğraf yok").
   label?: string;
   style?: StyleProp<ViewStyle>;
+  resizeMode?: 'cover' | 'contain';
 };
 
 // İlan/araç görselini gösterir: gerçek fotoğraf varsa ilk fotoğrafı (cover),
 // yoksa nötr bir yer tutucu (gri zemin + kamera ikonu). Eski 2D araç çizimi
 // (VehicleArtwork) bu bileşenle değiştirildi — her yerde gerçek ilan fotoğrafı.
-export const VehiclePhoto = memo(function VehiclePhoto({ photoUrls, compact = false, label, style }: Props) {
-  const uri = photoUrls?.[0];
+export const VehiclePhoto = memo(function VehiclePhoto({ photoUrls, compact = false, label, style, resizeMode = 'cover' }: Props) {
+  const uri = localAsset(photoUrls?.[0]);
   return (
     <View style={[styles.canvas, compact && styles.canvasCompact, style]}>
       {uri ? (
-        <Image source={{ uri }} resizeMode="cover" style={styles.image} />
+        <Image source={{ uri }} resizeMode={resizeMode} style={styles.image} />
       ) : (
         <View style={styles.placeholder}>
           <AppIcon name="car" size={compact ? 20 : 30} color={colors.subtle} />

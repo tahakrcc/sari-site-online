@@ -6,7 +6,7 @@ import { logBackgroundError } from '@/lib/errors';
 
 export type AppLocale = 'tr' | 'en';
 
-const STORAGE_KEY = 'sari-site-locale';
+const STORAGE_KEY = 'sari-araba-locale';
 
 const messages = {
   tr: {
@@ -15,7 +15,7 @@ const messages = {
     'language.turkish': 'Türkçe',
     'language.english': 'English',
     'language.continue': 'DEVAM ET',
-    'auth.title': 'Sarı Site Online',
+    'auth.title': 'Sarı Araba',
     'auth.signInSubtitle': 'Hesabına giriş yap',
     'auth.signUpSubtitle': 'Yeni oyuncu hesabını oluştur',
     'auth.email': 'E-POSTA',
@@ -49,7 +49,7 @@ const messages = {
     'language.turkish': 'Türkçe',
     'language.english': 'English',
     'language.continue': 'CONTINUE',
-    'auth.title': 'Sarı Site Online',
+    'auth.title': 'Sarı Araba',
     'auth.signInSubtitle': 'Sign in to your account',
     'auth.signUpSubtitle': 'Create your new player account',
     'auth.email': 'EMAIL',

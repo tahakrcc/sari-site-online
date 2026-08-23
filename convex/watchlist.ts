@@ -1,4 +1,5 @@
 import { v } from 'convex/values';
+import { paginationOptsValidator } from 'convex/server';
 import { mutation, query, MutationCtx } from './_generated/server';
 import { currentPlayer, requirePlayer } from './lib/players';
 import { checkRateLimit } from './lib/rateLimit';
@@ -7,38 +8,37 @@ import { assertAmount } from './lib/validate';
 const iso = (ms: number) => new Date(ms).toISOString();
 const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
 
-export const myFavorites = query({
-  args: {},
-  handler: async (ctx) => {
+export const myFavoritesPaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
     const player = await currentPlayer(ctx);
-    if (!player) return [];
-    const items = await ctx.db
+    if (!player) return { page: [], isDone: true, continueCursor: '' };
+    const result = await ctx.db
       .query('favorites')
-      .withIndex('by_player', (q) => q.eq('playerId', player._id))
-      .collect();
-    return items
-      .sort((a, b) => b.savedAt - a.savedAt)
-      .map((f) => ({ id: f._id, listingId: f.listingGameId, vehicleId: f.vehicleGameId, playerId: f.playerId, title: f.title, priceAtSave: f.priceAtSave, savedAt: iso(f.savedAt) }));
+      .withIndex('by_player_savedAt', (q) => q.eq('playerId', player._id))
+      .order('desc')
+      .paginate(args.paginationOpts);
+    return { ...result, page: result.page.map((f) => ({ id: f._id, listingId: f.listingGameId, vehicleId: f.vehicleGameId, playerId: f.playerId, title: f.title, priceAtSave: f.priceAtSave, savedAt: iso(f.savedAt) })) };
   },
 });
 
-export const myAlerts = query({
-  args: {},
-  handler: async (ctx) => {
+export const myAlertsPaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
     const player = await currentPlayer(ctx);
-    if (!player) return [];
-    const items = await ctx.db
+    if (!player) return { page: [], isDone: true, continueCursor: '' };
+    const result = await ctx.db
       .query('priceAlerts')
-      .withIndex('by_player', (q) => q.eq('playerId', player._id))
-      .collect();
-    return items
-      .sort((a, b) => b.createdAt - a.createdAt)
-      .map((a) => ({ id: a._id, listingId: a.listingGameId, vehicleId: a.vehicleGameId, playerId: a.playerId, title: a.title, targetPrice: a.targetPrice, createdAt: iso(a.createdAt), active: a.active, triggeredAt: a.triggeredAt ? iso(a.triggeredAt) : undefined }));
+      .withIndex('by_player_createdAt', (q) => q.eq('playerId', player._id))
+      .order('desc')
+      .paginate(args.paginationOpts);
+    return { ...result, page: result.page.map((a) => ({ id: a._id, listingId: a.listingGameId, vehicleId: a.vehicleGameId, playerId: a.playerId, title: a.title, targetPrice: a.targetPrice, createdAt: iso(a.createdAt), active: a.active, triggeredAt: a.triggeredAt ? iso(a.triggeredAt) : undefined })) };
   },
 });
 
 export const toggleFavorite = mutation({
   args: { listingGameId: v.string() },
+  returns: v.boolean(),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     await checkRateLimit(ctx, player._id, 'toggleFavorite', 60, 60_000);
@@ -59,7 +59,7 @@ export const toggleFavorite = mutation({
       playerId: player._id,
       listingGameId: vehicleListing.gameId,
       vehicleGameId: vehicleListing.vehicleGameId,
-      title: `${vehicleListing.brand} ${vehicleListing.model} ${vehicleListing.trim}`,
+      title: vehicleListing.title ?? `${vehicleListing.brand} ${vehicleListing.model} ${vehicleListing.trim}`,
       priceAtSave: vehicleListing.price,
       savedAt: Date.now(),
     });
@@ -69,6 +69,7 @@ export const toggleFavorite = mutation({
 
 export const setPriceAlert = mutation({
   args: { listingGameId: v.string(), targetPrice: v.number() },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     const vehicleListing = await ctx.db
@@ -79,7 +80,7 @@ export const setPriceAlert = mutation({
     assertAmount(args.targetPrice, 'Hedef fiyat');
     if (args.targetPrice >= vehicleListing.price) throw new Error('Hedef fiyat mevcut ilan fiyatından düşük olmalıdır.');
     const vehicleGameId = vehicleListing.vehicleGameId;
-    const title = `${vehicleListing.brand} ${vehicleListing.model} ${vehicleListing.trim}`;
+    const title = vehicleListing.title ?? `${vehicleListing.brand} ${vehicleListing.model} ${vehicleListing.trim}`;
     const now = Date.now();
     const previous = await ctx.db
       .query('priceAlerts')
@@ -106,6 +107,7 @@ export const setPriceAlert = mutation({
     if (!fav) {
       await ctx.db.insert('favorites', { playerId: player._id, listingGameId: vehicleListing.gameId, vehicleGameId, title, priceAtSave: vehicleListing.price, savedAt: now });
     }
+    return null;
   },
 });
 

@@ -1,4 +1,5 @@
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
+import { localAsset } from '@/lib/localAsset';
 
 import { useRouter } from 'expo-router';
 import { FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
@@ -8,11 +9,11 @@ import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, radius, spacing } from '@/constants/theme';
-import { highestAuctionBid } from '@/data/auctions';
 import { formatPrice } from '@/data/mock';
-import { useAuctions, usePlayerGalleries } from '@/hooks/api';
-import { useAllListings, useCollectibleVehicles } from '@/hooks/useMarketData';
-import { VehicleAuction } from '@/types/auction';
+import { useQuery } from 'convex/react';
+import { api } from '@/convex/_generated/api';
+import { usePlayerGalleries } from '@/hooks/api';
+import { useCollectibleVehicles } from '@/hooks/useMarketData';
 import { Listing } from '@/types/market';
 import { Vehicle, VehicleRarity } from '@/types/vehicle';
 
@@ -21,8 +22,9 @@ type GallerySummary = ReturnType<typeof usePlayerGalleries>[number];
 export default function CollectionsScreen() {
   const router = useRouter();
   const vehicles = useCollectibleVehicles();
-  const listings = useAllListings();
-  const auctions = useAuctions();
+  const vehicleIds = vehicles.map(v => v.id);
+  const listingsQuery = useQuery(api.listings.activeByVehicleIds, vehicleIds.length > 0 ? { gameIds: vehicleIds } : 'skip');
+  const listings = (listingsQuery ?? []) as unknown as Listing[];
   const galleries = usePlayerGalleries();
 
   const openOwner = (vehicle: Vehicle, gallery?: GallerySummary) => {
@@ -33,7 +35,6 @@ export default function CollectionsScreen() {
 
   const renderVehicle = ({ item: vehicle }: { item: Vehicle }) => {
     const listing = listings.find((candidate) => candidate.vehicleId === vehicle.id);
-    const auction = auctions.find((candidate) => candidate.vehicleId === vehicle.id && candidate.status !== 'ended' && Date.now() < Date.parse(candidate.endsAt));
     const ownerGallery = galleries.find((gallery) => gallery.ownerId === vehicle.currentOwner.id);
     const sellerGallery = listing
       ? galleries.find((gallery) => gallery.ownerId === (listing.listedByGalleryId ?? listing.sellerId))
@@ -42,11 +43,9 @@ export default function CollectionsScreen() {
 
     return (
       <CollectionCard
-        auction={auction}
         gallery={displayGallery}
         listing={listing}
         onOpen={() => {
-          if (auction) return router.push(`/auction/${auction.id}`);
           if (listing) return router.push(`/listing/${listing.id}`);
           if (displayGallery) return router.push(`/gallery/${displayGallery.ownerId}`);
           if (vehicle.currentOwner.type === 'player') return router.push(`/player/${vehicle.currentOwner.id}`);
@@ -83,17 +82,15 @@ export default function CollectionsScreen() {
   );
 }
 
-function CollectionCard({ vehicle, listing, auction, gallery, onOpen, onOpenOwner }: {
+function CollectionCard({ vehicle, listing, gallery, onOpen, onOpenOwner }: {
   vehicle: Vehicle;
   listing?: Listing;
-  auction?: VehicleAuction;
   gallery?: GallerySummary;
   onOpen: () => void;
   onOpenOwner: () => void;
 }) {
-  const auctionBid = auction ? highestAuctionBid(auction) : undefined;
-  const status = auction ? 'CANLI AÇIK ARTIRMA' : listing ? 'SATILIK' : gallery ? 'GALERİ KOLEKSİYONUNDA' : 'ÖZEL KOLEKSİYONDA';
-  const action = auction ? 'İHALEYE GİT' : listing ? 'SATILIK İLANA GİT' : gallery ? 'GALERİYİ AÇ' : vehicle.currentOwner.type === 'player' ? 'PROFİLİ AÇ' : 'ARAÇ DETAYI';
+  const status = listing ? 'SATILIK' : gallery ? 'GALERİ KOLEKSİYONUNDA' : 'ÖZEL KOLEKSİYONDA';
+  const action = listing ? 'SATILIK İLANA GİT' : gallery ? 'GALERİYİ AÇ' : vehicle.currentOwner.type === 'player' ? 'PROFİLİ AÇ' : 'ARAÇ DETAYI';
   const ownerDestination = vehicle.currentOwner.type === 'system' ? 'Araç detayını aç' : gallery?.ownerId === vehicle.currentOwner.id ? 'Sahibin galerisini aç' : 'Sahibin profilini aç';
   const primaryLabel = `${vehicle.brand} ${vehicle.model}; ${status}; ${action}`;
 
@@ -101,14 +98,14 @@ function CollectionCard({ vehicle, listing, auction, gallery, onOpen, onOpenOwne
     <View style={styles.card}>
       <Pressable accessibilityLabel={`${vehicle.brand} ${vehicle.model} görselinden ${action}`} onPress={onOpen} style={({ pressed }) => [styles.media, pressed && styles.cardPressed]}>
         {listing?.photoUrls?.[0] ? (
-          <Image accessibilityLabel={`${vehicle.brand} ${vehicle.model} ilan fotoğrafı`} source={{ uri: listing.photoUrls[0] }} resizeMode="cover" style={styles.photo} />
+          <Image accessibilityLabel={`${vehicle.brand} ${vehicle.model} ilan fotoğrafı`} source={{ uri: localAsset(listing.photoUrls[0]) }} resizeMode="cover" style={styles.photo} />
         ) : (
           <View style={styles.canvas}>
-            <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} />
+            <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} style={{ height: "100%" }} />
           </View>
         )}
         <Text style={[styles.rarity, vehicle.rarity === 'unique' && styles.unique]}>{rarityLabel(vehicle.rarity)}</Text>
-        <Text style={[styles.status, auction && styles.statusAuction, listing && !auction && styles.statusSale]}>{status}</Text>
+        <Text style={[styles.status, listing && styles.statusSale]}>{status}</Text>
       </Pressable>
 
       <View style={styles.copy}>
@@ -129,7 +126,7 @@ function CollectionCard({ vehicle, listing, auction, gallery, onOpen, onOpenOwne
         </Pressable>
 
         {sellerGalleryLabel(listing, gallery) ? <Text numberOfLines={1} style={styles.sellerGallery}>{sellerGalleryLabel(listing, gallery)}</Text> : null}
-        <Text style={styles.price}>{formatPrice(auctionBid?.amount ?? auction?.startingPrice ?? listing?.price ?? vehicle.lastSalePrice)}</Text>
+        <Text style={styles.price}>{formatPrice(listing?.price ?? vehicle.lastSalePrice)}</Text>
         <Pressable accessibilityLabel={primaryLabel} onPress={onOpen} style={({ pressed }) => [styles.actionRow, pressed && styles.actionPressed]}><Text style={styles.actionText}>{action}</Text><AppIcon name="right" size={13} color={colors.brandBlue} /></Pressable>
       </View>
     </View>
@@ -151,7 +148,7 @@ const styles = StyleSheet.create({
   card: { minHeight: 152, flexDirection: 'row', overflow: 'hidden', borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface }, cardPressed: { opacity: 0.82 },
   media: { position: 'relative', width: 138, minHeight: 152, overflow: 'hidden', backgroundColor: '#E9EBEE' }, photo: { width: '100%', height: '100%' }, canvas: { width: '100%', height: '100%' },
   rarity: { position: 'absolute', left: 6, top: 6, paddingHorizontal: 6, paddingVertical: 4, overflow: 'hidden', color: colors.ink, fontSize: 7, fontWeight: '900', backgroundColor: colors.primary }, unique: { color: '#F4D66A', backgroundColor: '#25202B' },
-  status: { position: 'absolute', right: 6, bottom: 6, maxWidth: 124, paddingHorizontal: 6, paddingVertical: 4, overflow: 'hidden', color: colors.surface, fontSize: 6, fontWeight: '900', textAlign: 'center', backgroundColor: colors.muted }, statusSale: { backgroundColor: colors.success }, statusAuction: { backgroundColor: colors.danger },
+  status: { position: 'absolute', right: 6, bottom: 6, maxWidth: 124, paddingHorizontal: 6, paddingVertical: 4, overflow: 'hidden', color: colors.surface, fontSize: 6, fontWeight: '900', textAlign: 'center', backgroundColor: colors.muted }, statusSale: { backgroundColor: colors.success },
   copy: { flex: 1, minWidth: 0, padding: spacing.md }, title: { color: colors.ink, fontSize: 12, fontWeight: '900' }, trim: { color: colors.muted, fontSize: 8, marginTop: 3 }, serial: { color: colors.primaryDark, fontSize: 8, fontWeight: '900', letterSpacing: 0.5, marginTop: 5 },
   ownerButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm, paddingHorizontal: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: '#F7F9FA' }, ownerAvatar: { width: 26, height: 26, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: colors.ink }, ownerInitial: { color: colors.primary, fontSize: 7, fontWeight: '900' }, ownerCopy: { flex: 1, minWidth: 0, marginLeft: 7 }, ownerLabel: { color: colors.subtle, fontSize: 6, fontWeight: '800' }, owner: { color: colors.ink, fontSize: 8, fontWeight: '800', marginTop: 1 }, galleryBadge: { marginRight: 5, paddingHorizontal: 5, paddingVertical: 3, overflow: 'hidden', color: colors.primaryDark, fontSize: 6, fontWeight: '900', backgroundColor: '#FFF2A8' },
   sellerGallery: { color: colors.brandBlue, fontSize: 7, fontWeight: '700', marginTop: 6 }, price: { color: colors.brandBlue, fontSize: 14, fontWeight: '900', marginTop: 6 }, actionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }, actionText: { color: colors.brandBlue, fontSize: 7, fontWeight: '900', letterSpacing: 0.4 },

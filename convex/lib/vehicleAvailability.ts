@@ -15,25 +15,16 @@ export async function assertVehicleAvailable(
   vehicleGameId: string,
   options: AvailabilityOptions = {},
 ) {
-  const [saleListings, auctions, galleryDeals] = await Promise.all([
-    ctx.db.query('listings').withIndex('by_vehicle', (q) => q.eq('vehicleGameId', vehicleGameId)).collect(),
-    ctx.db.query('auctions').withIndex('by_vehicle', (q) => q.eq('vehicleGameId', vehicleGameId)).collect(),
-    ctx.db.query('galleryDeals').withIndex('by_vehicle', (q) => q.eq('vehicleGameId', vehicleGameId)).collect(),
+  const [activeListing, pendingDeals, counteredDeals] = await Promise.all([
+    ctx.db.query('listings').withIndex('by_vehicle_status', (q) => q.eq('vehicleGameId', vehicleGameId).eq('status', 'active')).first(),
+    ctx.db.query('galleryDeals').withIndex('by_vehicle_status', (q) => q.eq('vehicleGameId', vehicleGameId).eq('status', 'pending')).take(2),
+    ctx.db.query('galleryDeals').withIndex('by_vehicle_status', (q) => q.eq('vehicleGameId', vehicleGameId).eq('status', 'countered')).take(2),
   ]);
 
-  if (saleListings.some((listing) => listing.status === 'active')) {
+  if (activeListing) {
     throw new Error('Bu araç aktif bir satış ilanında; önce ilanı kaldırın.');
   }
-  if (auctions.some((auction) => auction.status !== 'ended')) {
-    throw new Error('Bu araç planlanmış veya aktif bir açık artırmada.');
-  }
-  if (
-    galleryDeals.some(
-      (deal) =>
-        deal._id !== options.ignoreGalleryDealId &&
-        (deal.status === 'pending' || deal.status === 'countered'),
-    )
-  ) {
+  if ([...pendingDeals, ...counteredDeals].some((deal) => deal._id !== options.ignoreGalleryDealId)) {
     throw new Error('Bu araç için devam eden bir galeri anlaşması var.');
   }
 }

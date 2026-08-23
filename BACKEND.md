@@ -1,6 +1,6 @@
 # Backend & Çok Oyunculu (Convex)
 
-Sarı Site Online artık **Convex** üzerinde çalışan gerçek zamanlı, çok oyunculu
+Sarı Araba artık **Convex** üzerinde çalışan gerçek zamanlı, çok oyunculu
 bir arka uca sahiptir. Tüm otoriter durum (oyuncu bakiyesi, araç sahipliği,
 ilanlar, teklifler, işlemler) sunucuda tutulur; `useQuery` reaktif olduğundan bir
 oyuncunun yaptığı işlem diğer oyuncularda anında görünür.
@@ -21,11 +21,9 @@ convex/
   purchases.ts       purchaseListing (doğrudan satın alma)
   transactions.ts    mine (işlem defteri)
   messaging.ts       güvenli hazır mesaj konuşmaları
-  auctions.ts        zamanlanmış ve canlı açık artırmalar
   gallery*.ts        galeri, anlaşma, kontrol merkezi ve konsinye akışları
   reports.ts         ilan, profil ve galeri moderasyon kuyruğu
   notifications.ts   bildirim listesi ve okundu durumu
-  seed.ts            importMarket (admin: statik katalogu sunucuya yükler)
   lib/               leveling, xp, players (auth helper), mappers, trade
 ```
 
@@ -57,9 +55,10 @@ kaynağa gider). Alım-satım kuralları yalnızca sunucu mutation'larında uygu
    npm start
    ```
 
-4. **Hesap oluştur**: Uygulamada "Kayıt ol" ile e-posta/şifre gir. Admin yetkisi
-   otomatik verilmez; Convex ortamındaki virgülle ayrılmış `ADMIN_EMAILS`
-   değerinde bulunan e-posta adresleri yeni profil oluştururken admin olur.
+4. **Hesap oluştur**: Uygulamada "Kayıt ol" ile kullanıcı adı/şifre gir. Yeni hesaplar
+   her zaman `player` olur. İlk owner, mevcut oyuncunun immutable `playerId` değeriyle
+   internal provisioning işlemi üzerinden bir kez atanır; ardından mobil uygulamada
+   authenticator TOTP kurulumu tamamlanır.
 
 5. **Piyasayı doldur**: Profil → "Piyasa verisi yükle (admin)" → başlangıç
    kataloğu (araçlar + ilanlar) Convex'e yüklenir. İşlem idempotenttir.
@@ -82,3 +81,18 @@ sunum metası ve seed girdisi olarak kullanılır; otoriter kullanıcı verisi d
 Hesap silme aktif ilan ve etkileşim kayıtlarını temizler, sahip olunan araçları
 sistem pazarına devreder ve ekonomik bütünlük için tutulan geçmiş işlem/açık
 artırma sonuçlarındaki görünen kullanıcı adlarını anonimleştirir.
+
+## Dosya yükleme yaşam döngüsü
+
+İlan fotoğrafları oyuncuya; katalog, sistem ilanı ve 3D model dosyaları ise adminin
+MFA doğrulanmış auth oturumuna ve kesin hedefe bağlı, kısa ömürlü upload intentleriyle
+yüklenir. Fotoğraflar gerçek JPEG/PNG/WebP decode, 5 MB, boyut ve toplam piksel
+sınırından geçmeden kullanılamaz. Kullanılmayan doğrulanmış dosyalar ve süresi dolan
+intentler saatlik, indeksli ve partili iş ile temizlenir.
+
+Convex'in tek kullanımlık upload URL'sine dosya gönderilip istemci storage ID cevabını
+sunucuya hiç bildirmezse bu dosya intentle eşleştirilemez. Uygulama; URL üretim kotası,
+kısa TTL ve doğrulama sonrası cleanup ile bu riski sınırlar. Production öncesi Convex
+Storage'ın `_storage` sistem tablosunu desteklenen, sayfalanabilir bir sunucu cleanup
+API'siyle tarama imkânı doğrulanmalı; desteklenmiyorsa depolama gözlemi ve operasyonel
+orphan temizliği release kontrol listesinde açık kalmalıdır.

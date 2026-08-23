@@ -1,7 +1,7 @@
-export type BaseAvatarStyle = 'driver' | 'racer' | 'dealer' | 'mechanic' | 'collector' | 'navigator';
+export type BaseAvatarStyle = 'driver' | 'racer' | 'dealer' | 'mechanic' | 'collector' | 'navigator' | 'admin';
 export type AvatarStyle = BaseAvatarStyle | `vehicle:${string}`;
 
-export const AVATAR_STYLES: BaseAvatarStyle[] = ['driver', 'racer', 'dealer', 'mechanic', 'collector', 'navigator'];
+export const AVATAR_STYLES: BaseAvatarStyle[] = ['driver', 'racer', 'dealer', 'mechanic', 'collector', 'navigator', 'admin'];
 
 export const LEVEL_AVATAR_UNLOCKS: { style: BaseAvatarStyle; level: number }[] = [
   { style: 'driver', level: 1 },

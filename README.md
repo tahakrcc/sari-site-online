@@ -1,4 +1,4 @@
-# Sarı Site Online
+# Sarı Araba
 
 Expo ve React Native ile geliştirilen, Convex tabanlı gerçek zamanlı araç al-sat ve galeri oyunu.
 
@@ -26,9 +26,9 @@ Oyuncu bakiyesi, araç sahipliği, ilanlar, teklifler ve işlemler Convex üzeri
 
 Aktif pazar yalnızca vasıta alım-satımına odaklanır. Kiralama, emlak, ikinci el eşya ve eski sınıflandırılmış ilan akışları uygulamadan kaldırılmıştır.
 
-Başlıca özellikler: sabit fiyatlı ilanlar, teklifler, güvenli hazır mesajlar, ekspertiz, açık artırma, favori/fiyat alarmı, galeri yönetimi, alım talepleri, haftalık galeri oylaması, değerlendirme, başarımlar, görevler, günlük ödül ve ilk ziyaret rehberidir. Profil/galeri içerikleri ile ilanlar moderasyon kuyruğuna şikâyet edilebilir; engellenen oyuncuların içerik ve etkileşimleri iki yönlü gizlenir.
+Başlıca özellikler: sabit fiyatlı ilanlar, teklifler, güvenli hazır mesajlar, ekspertiz, favori/fiyat alarmı, galeri yönetimi, alım talepleri, haftalık galeri oylaması, değerlendirme, başarımlar, görevler, günlük ödül ve ilk ziyaret rehberidir. Profil/galeri içerikleri ile ilanlar moderasyon kuyruğuna şikâyet edilebilir; engellenen oyuncuların içerik ve etkileşimleri iki yönlü gizlenir.
 
-Admin yetkisi yeni profillerde otomatik verilmez. Yetkili e-posta adresleri Convex ortamında virgülle ayrılmış `ADMIN_EMAILS` değişkeniyle tanımlanmalıdır. Mevcut oyuncu rolleri bu değişkenden geriye dönük etkilenmez.
+Yeni profiller her zaman `player` rolüyle oluşur. İlk `owner`, kullanıcı adından bağımsız immutable oyuncu kimliğiyle internal olarak provision edilir. Owner mobil yönetim alanından admin atayabilir; bütün owner/admin işlemleri oturuma bağlı authenticator TOTP doğrulaması gerektirir.
 
 ## Mağaza derlemeleri
 

@@ -7,6 +7,7 @@ export const avatarOptions: { id: AvatarStyle; label: string; requirement: strin
   { id: 'navigator', label: 'Gezgin', requirement: 'Seviye 15', skin: '#EDC09A', hair: '#B36A2E', shirt: '#365E7D', accent: '#8CD9FF' },
   { id: 'dealer', label: 'Galerici', requirement: 'Galeri kur', skin: '#E2B184', hair: '#5B3828', shirt: '#232323', accent: '#FFD21C' },
   { id: 'collector', label: 'Koleksiyoncu', requirement: 'Özel araç sahibi ol', skin: '#C98761', hair: '#6D4027', shirt: '#49346B', accent: '#D4B5FF' },
+  { id: 'admin', label: 'Yönetici', requirement: 'Sistem Yöneticisi', skin: '#F4D2BA', hair: '#1A1A1A', shirt: '#0F172A', accent: '#EF4444' },
 ];
 
 export const defaultAvatarStyle: AvatarStyle = 'driver';

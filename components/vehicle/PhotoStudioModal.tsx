@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Modal, StyleSheet, View, Pressable, Image, ScrollView, Platform } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
-import { captureRef } from 'react-native-view-shot';
+import { captureRefSafe as captureRef } from '@/lib/viewShot';
 import { ActivityIndicator } from 'react-native';
 import { VehicleCanvas } from '../3d/VehicleCanvas';
 import { vehicleModelSlug } from '@/data/catalog';
@@ -17,17 +17,13 @@ type Props = {
   category: string;
   initialPhotos?: string[];
   maxPhotos?: number;
-  galleryName?: string;
-  galleryMonogram?: string;
-  plateText?: string;
-  galleryTier?: 1 | 2 | 3;
-  galleryCustomizationIds?: string[];
   brand?: string;
   model?: string;
   vehicleId?: string;
+  studioScene: 'white' | 'showroom';
 };
 
-export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, category, initialPhotos = [], maxPhotos = 4, galleryName, galleryMonogram, plateText, galleryTier, galleryCustomizationIds, brand, model, vehicleId }: Props) {
+export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, category, initialPhotos = [], maxPhotos = 4, brand, model, vehicleId, studioScene }: Props) {
   const [photos, setPhotos] = useState<string[]>(initialPhotos.slice(0, maxPhotos));
   const [capturing, setCapturing] = useState(false);
   const capturingRef = useRef(false);
@@ -84,7 +80,7 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
       <View style={styles.container}>
         <View style={styles.header}>
           <Pressable onPress={handleDone} style={styles.headerBtn}>
-            <AppIcon name="left" size={24} color={colors.ink} />
+            <AppIcon name="left" size={24} color={colors.surface} />
           </Pressable>
           <Text style={styles.title}>Fotoğraf Stüdyosu</Text>
           <Pressable onPress={handleDone} style={styles.headerBtnText}>
@@ -94,7 +90,14 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
 
         <View style={styles.studioArea}>
 
-          <View style={styles.canvasWrapper} ref={canvasRef} collapsable={false}>
+          <View
+            style={[
+              styles.canvasWrapper,
+              { backgroundColor: studioScene === 'showroom' ? '#161A1F' : '#FFFFFF' },
+            ]}
+            ref={canvasRef}
+            collapsable={false}
+          >
             <VehicleCanvas 
               brand={brand}
               model={model}
@@ -102,11 +105,8 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
               color={color} 
               category={category} 
               autoRotate={false} 
-              galleryName={galleryName} 
-              galleryMonogram={galleryMonogram}
-              plateText={plateText} 
-              galleryTier={galleryTier}
-              galleryCustomizationIds={galleryCustomizationIds}
+              cameraPosition={[-6, 3.4, 8]}
+              studioScene={studioScene}
               preserveDrawingBuffer
             />
           </View>
@@ -205,6 +205,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#fff',
   },
   studioLoading: {
     position: 'absolute',
@@ -262,8 +263,9 @@ const styles = StyleSheet.create({
   galleryArea: {
     height: 120,
     borderTopWidth: 1,
-    borderTopColor: '#222',
+    borderTopColor: '#E3E6E8',
     justifyContent: 'center',
+    backgroundColor: '#fff',
   },
   galleryScroll: {
     paddingHorizontal: spacing.lg,

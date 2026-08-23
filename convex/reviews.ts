@@ -1,4 +1,5 @@
 import { v } from 'convex/values';
+import { paginationOptsValidator } from 'convex/server';
 import { mutation, query } from './_generated/server';
 import { Id } from './_generated/dataModel';
 import { currentPlayer, requirePlayer } from './lib/players';
@@ -9,18 +10,19 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const ALLOWED_TAGS = ['reliable', 'accurate_listing', 'fast_transfer', 'good_communication'];
 
 // Bir oyuncuya yapılan değerlendirmeler.
-export const forPlayer = query({
-  args: { playerId: v.id('players') },
+export const forPlayerPaged = query({
+  args: { playerId: v.id('players'), paginationOpts: paginationOptsValidator },
   handler: async (ctx, args) => {
     const viewer = await currentPlayer(ctx);
-    if (viewer && viewer._id !== args.playerId && (await blockedPlayerIds(ctx, viewer._id)).has(args.playerId)) return [];
-    const reviews = await ctx.db
+    if (viewer && viewer._id !== args.playerId && (await blockedPlayerIds(ctx, viewer._id)).has(args.playerId)) {
+      return { page: [], isDone: true, continueCursor: '' };
+    }
+    const result = await ctx.db
       .query('reviews')
-      .withIndex('by_reviewee', (q) => q.eq('revieweeId', args.playerId))
-      .collect();
-    return reviews
-      .sort((a, b) => b.createdAt - a.createdAt)
-      .map((r) => ({ id: r._id, transactionId: r.transactionId, vehicleId: r.vehicleGameId, reviewerId: r.reviewerId, reviewerName: r.reviewerName, revieweeId: r.revieweeId, revieweeName: r.revieweeName, rating: r.rating, tagIds: r.tagIds, createdAt: iso(r.createdAt) }));
+      .withIndex('by_reviewee_createdAt', (q) => q.eq('revieweeId', args.playerId))
+      .order('desc')
+      .paginate(args.paginationOpts);
+    return { ...result, page: result.page.map((r) => ({ id: r._id, transactionId: r.transactionId, vehicleId: r.vehicleGameId, reviewerId: r.reviewerId, reviewerName: r.reviewerName, revieweeId: r.revieweeId, revieweeName: r.revieweeName, rating: r.rating, tagIds: r.tagIds, createdAt: iso(r.createdAt) })) };
   },
 });
 

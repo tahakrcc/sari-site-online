@@ -13,10 +13,10 @@ export default function ModerationScreen() {
   const router = useRouter();
   const role = usePlayerStore((state) => state.player.role);
   const reports = useOpenReports();
-  const { markReportReviewed: markReviewed } = useReportMutations();
+  const { markListingReportReviewed, markContentReportReviewed } = useReportMutations();
   const { forceRemoveListing: forceRemove } = useAdminMutations();
 
-  if (role !== 'admin') {
+  if (role === 'player') {
     return <View style={styles.screen}><MarketHeader title="Moderasyon" compact onBack={() => router.back()} /><View style={styles.denied}><Text style={styles.deniedText}>Bu ekran yalnızca admin hesapları içindir.</Text></View></View>;
   }
 
@@ -27,7 +27,9 @@ export default function ModerationScreen() {
     ]);
 
   const doResolve = (report: (typeof reports)[number], action: 'no_action' | 'warning' | 'removed') =>
-    markReviewed({ reportId: report.id, kind: report.kind, action }).catch((error) =>
+    (report.kind === 'listing'
+      ? markListingReportReviewed({ reportId: report.id, action })
+      : markContentReportReviewed({ reportId: report.id, action })).catch((error) =>
       Alert.alert('Şikâyet kapatılamadı', error instanceof Error ? error.message : 'İşlem tamamlanamadı.'),
     );
 

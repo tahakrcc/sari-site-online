@@ -8,24 +8,29 @@ import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { ScreenState } from '@/components/ui/ScreenState';
+import { PlayerAvatar } from '@/components/ui/PlayerAvatar';
+import { BadgeChip } from '@/components/ui/BadgeChip';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
-import { useAllVehicles } from '@/hooks/useMarketData';
+import { useVehiclesByIdsBatch } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { VehicleOffer } from '@/types/offer';
 import { MessageThread } from '@/types/messaging';
-import { useMessagingMutations, useMyOffersState, useMyThreadsState } from '@/hooks/api';
+import { useMessagingMutations, useMyOffersState, useMyThreadsState, useSupportThreads } from '@/hooks/api';
 import { GuideTarget } from '@/components/tutorial/GuideTargets';
 
-type CenterRow = { kind: 'offer'; item: VehicleOffer } | { kind: 'thread'; item: MessageThread };
+type CenterRow = { kind: 'offer'; item: VehicleOffer } | { kind: 'thread'; item: MessageThread } | { kind: 'support'; item: any };
 
 export default function MessagesScreen() {
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
   const offersState = useMyOffersState();
   const threadsState = useMyThreadsState();
+  const supportThreadsState = useSupportThreads(player?.role !== 'player');
+
   const offers = offersState.items;
   const threads = threadsState.items as unknown as MessageThread[];
+  const supportThreads = supportThreadsState.items;
   const { deleteThread } = useMessagingMutations();
   const [deleteTarget, setDeleteTarget] = useState<{ threadId: string; otherName: string } | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -46,49 +51,102 @@ export default function MessagesScreen() {
     setDeleteError('');
     setDeleteTarget({ threadId, otherName });
   };
-  const vehicles = useAllVehicles();
-  const [section, setSection] = useState<'messages' | 'offers'>('messages');
+  const vehicles = useVehiclesByIdsBatch(offers.map((offer) => offer.vehicleId).filter((id): id is string => Boolean(id)));
+  const [section, setSection] = useState<'messages' | 'offers' | 'support'>('messages');
   const visibleOffers = [...offers].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const visibleThreads = [...threads].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const visibleSupport = [...supportThreads].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
   const rows: CenterRow[] = section === 'offers'
     ? visibleOffers.map((item) => ({ kind: 'offer' as const, item }))
-    : visibleThreads.map((item) => ({ kind: 'thread' as const, item }));
-  const sectionLoading = section === 'offers' ? offersState.isLoading : threadsState.isLoading;
+    : section === 'support'
+      ? visibleSupport.map((item) => ({ kind: 'support' as const, item: item as any }))
+      : visibleThreads.map((item) => ({ kind: 'thread' as const, item }));
+
+  const sectionLoading = section === 'offers' ? offersState.isLoading : section === 'support' ? supportThreadsState.isLoading : threadsState.isLoading;
 
   return <View style={styles.screen}>
     <MarketHeader title="İşlem Merkezi" compact />
-    <GuideTarget id="messages.sections" style={styles.segments}><Pressable accessibilityLabel="Mesajlar bölümü" onPress={() => setSection('messages')} style={[styles.segment, section === 'messages' && styles.segmentActive]}><Text style={[styles.segmentText, section === 'messages' && styles.segmentTextActive]}>Mesajlar</Text></Pressable><Pressable accessibilityLabel="Teklifler bölümü" onPress={() => setSection('offers')} style={[styles.segment, section === 'offers' && styles.segmentActive]}><Text style={[styles.segmentText, section === 'offers' && styles.segmentTextActive]}>Teklifler</Text></Pressable></GuideTarget>
-    <View style={styles.notice}><AppIcon name="lock" size={17} color={colors.info} /><Text style={styles.noticeText}>{section === 'messages' ? 'Serbest yazı kapalıdır. Konuşmalarda yalnızca sistemin onayladığı hazır cümleler kullanılır.' : 'Teklifler kayıt altındadır. Kabul edilen fiyat doğrudan güvenli satış işlemini başlatır.'}</Text></View>
+    <GuideTarget id="messages.sections" style={styles.segments}>
+      <Pressable accessibilityLabel="Mesajlar bölümü" onPress={() => setSection('messages')} style={[styles.segment, section === 'messages' && styles.segmentActive]}><Text style={[styles.segmentText, section === 'messages' && styles.segmentTextActive]}>Mesajlar</Text></Pressable>
+      <Pressable accessibilityLabel="Teklifler bölümü" onPress={() => setSection('offers')} style={[styles.segment, section === 'offers' && styles.segmentActive]}><Text style={[styles.segmentText, section === 'offers' && styles.segmentTextActive]}>Teklifler</Text></Pressable>
+      <Pressable accessibilityLabel="Destek bölümü" onPress={() => setSection('support')} style={[styles.segment, section === 'support' && styles.segmentActive]}><Text style={[styles.segmentText, section === 'support' && styles.segmentTextActive]}>Destek</Text></Pressable>
+    </GuideTarget>
+    <View style={styles.notice}><AppIcon name="lock" size={17} color={colors.info} /><Text style={styles.noticeText}>{section === 'messages' ? 'Serbest yazı kapalıdır. Konuşmalarda yalnızca sistemin onayladığı hazır cümleler kullanılır.' : section === 'offers' ? 'Teklifler kayıt altındadır. Kabul edilen fiyat doğrudan güvenli satış işlemini başlatır.' : 'Destek sistemi üzerinden serbest metin yazabilirsiniz. Yönetici mesajlarınızı buradan yanıtlar.'}</Text></View>
     {section === 'offers' && <View style={styles.summary}><View style={styles.summaryItem}><Text style={styles.summaryValue}>{visibleOffers.filter((offer) => ['pending', 'countered'].includes(offer.status)).length}</Text><Text style={styles.summaryLabel}>Aktif teklif</Text></View><View style={styles.summaryItem}><Text style={styles.summaryValue}>{visibleOffers.filter((offer) => offer.status === 'accepted').length}</Text><Text style={styles.summaryLabel}>Anlaşma</Text></View></View>}
     <FlatList<CenterRow>
       data={rows}
       keyExtractor={(row) => `${row.kind}-${row.item.id}`}
       contentContainerStyle={styles.list}
       showsVerticalScrollIndicator={false}
-      ListEmptyComponent={sectionLoading ? <ScreenState kind="loading" compact title="İşlemler yükleniyor" description="Mesaj ve tekliflerin hazırlanıyor." /> : <ScreenState kind="empty" compact icon={section === 'messages' ? 'message' : 'document'} title={section === 'messages' ? 'Henüz mesaj yok' : 'Henüz teklif yok'} description={section === 'messages' ? 'Bir ilan sahibine hazır mesaj gönderdiğinde konuşman burada görünür.' : 'Gönderdiğin ve aldığın teklifler burada görünür.'} />}
+      ListEmptyComponent={sectionLoading ? <ScreenState kind="loading" compact title="İşlemler yükleniyor" description="Mesaj ve tekliflerin hazırlanıyor." /> : <ScreenState kind="empty" compact icon={section === 'messages' ? 'message' : 'document'} title={section === 'messages' ? 'Henüz mesaj yok' : section === 'offers' ? 'Henüz teklif yok' : 'Destek talebi yok'} description={section === 'messages' ? 'Bir ilan sahibine hazır mesaj gönderdiğinde konuşman burada görünür.' : section === 'offers' ? 'Gönderdiğin ve aldığın teklifler burada görünür.' : 'Herhangi bir destek talebi bulunmuyor.'} />}
       renderItem={({ item: row }) => {
+      if (row.kind === 'support') {
+        const thread = row.item as any;
+        const subject = 'Destek / Şikayet Talebi';
+        const otherName = player.role !== 'player' ? thread.playerName : 'Yönetici';
+        const lastMessage = thread.lastMessage;
+        const unread = thread.unreadCount;
+        return <View style={styles.offer}>
+          <Pressable accessibilityLabel={`${otherName} ${subject} konuşması`} onPress={() => router.push(`/support/${thread.id}`)} style={styles.threadMain}>
+            <View style={styles.avatar}><AppIcon name="shield" size={24} color={colors.brandBlue} /></View>
+            <View style={styles.copy}><View style={styles.topRow}><Text style={styles.name}>{otherName}</Text><Text style={styles.direction}>{formatThreadTime(thread.updatedAt)}</Text></View><Text style={styles.vehicle}>{subject}</Text><Text style={styles.lastMessage} numberOfLines={1}>{lastMessage?.text ?? 'Henüz mesaj yok'}</Text></View>
+            {unread > 0 && <View style={styles.unread}><Text style={styles.unreadText}>{unread}</Text></View>}
+          </Pressable>
+        </View>;
+      }
       if (row.kind === 'offer') {
         const offer = row.item;
         const incoming = offer.sellerId === player.id;
         const vehicle = vehicles.find((item) => item.id === offer.vehicleId);
         const subject = vehicle ? `${vehicle.brand} ${vehicle.model} ${vehicle.trim}` : 'Vasıta ilanı';
         const displayAmount = offer.counterAmount ?? offer.amount;
-        return <Pressable accessibilityLabel={`${incoming ? 'Gelen' : 'Giden'} teklif ${offer.id}`} onPress={() => router.push({ pathname: '/conversation/[id]', params: { id: offer.listingId, buyerId: offer.buyerId } })} style={styles.offer}>
-          <View style={styles.avatar}><Text style={styles.avatarText}>{(incoming ? offer.buyerName : offer.sellerName).slice(0, 2).toLocaleUpperCase(runtimeLocaleTag())}</Text></View>
-          <View style={styles.copy}><View style={styles.topRow}><Text style={styles.name}>{incoming ? offer.buyerName : offer.sellerName}</Text><Text style={styles.direction}>{incoming ? 'GELEN' : 'GİDEN'}</Text></View><Text style={styles.vehicle}>{subject}</Text><View style={styles.bottomRow}><Text style={styles.amount}>{formatPrice(displayAmount)}</Text><StatusText status={offer.status} /></View></View>
+        return <Pressable accessibilityLabel={`${incoming ? 'Gelen' : 'Giden'} teklif ${offer.id}`} onPress={() => router.push({ pathname: '/conversation/[id]', params: { id: incoming ? offer.buyerId : offer.sellerId, listingId: offer.listingId } })} style={styles.offer}>
+          {offer.otherAvatar ? (
+            <PlayerAvatar style={offer.otherAvatar as any} frame={offer.otherFrame as any} size={44} />
+          ) : (
+            <View style={styles.avatar}><Text style={styles.avatarText}>{(incoming ? offer.buyerName : offer.sellerName).slice(0, 2).toLocaleUpperCase(runtimeLocaleTag())}</Text></View>
+          )}
+          <View style={styles.copy}>
+            <View style={styles.topRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={styles.name}>{incoming ? offer.buyerName : offer.sellerName}</Text>
+                  {offer.otherBadge && <BadgeChip badgeId={offer.otherBadge} size={14} />}
+                </View>
+              <Text style={styles.direction}>{incoming ? 'GELEN' : 'GİDEN'}</Text>
+            </View>
+            <Text style={styles.vehicle}>{subject}</Text>
+            <View style={styles.bottomRow}>
+              <Text style={styles.amount}>{formatPrice(displayAmount)}</Text>
+              <StatusText status={offer.status} />
+            </View>
+          </View>
           {((incoming && offer.status === 'pending') || (!incoming && offer.status === 'countered')) && <View style={styles.unread}><Text style={styles.unreadText}>1</Text></View>}
         </Pressable>;
       }
         const thread = row.item;
-        const vehicle = vehicles.find((item) => item.id === thread.vehicleId);
-        const subject = vehicle ? `${vehicle.brand} ${vehicle.model} ${vehicle.trim}` : thread.listingTitle ?? 'Vasıta ilanı';
-        const otherName = thread.sellerId === player.id ? thread.buyerName : thread.sellerName;
         const lastMessage = thread.messages[thread.messages.length - 1];
+        const subject = lastMessage?.listingTitle ?? 'Sohbet';
+        const otherName = thread.otherName || 'Kullanıcı';
         const unread = thread.unreadCount ?? thread.messages.filter((message) => message.senderId !== player.id && !message.readByIds.includes(player.id)).length;
         return <View style={styles.offer}>
-          <Pressable accessibilityLabel={`${otherName} ${subject} konuşması`} onPress={() => router.push({ pathname: '/conversation/[id]', params: { id: thread.listingId, buyerId: thread.buyerId } })} onLongPress={() => confirmDelete(thread.id, otherName)} style={styles.threadMain}>
-            <View style={styles.avatar}><Text style={styles.avatarText}>{otherName.slice(0, 2).toLocaleUpperCase(runtimeLocaleTag())}</Text></View>
-            <View style={styles.copy}><View style={styles.topRow}><Text style={styles.name}>{otherName}</Text><Text style={styles.direction}>{formatThreadTime(thread.updatedAt)}</Text></View><Text style={styles.vehicle}>{subject}</Text><Text style={styles.lastMessage} numberOfLines={1}>{lastMessage?.text ?? 'Henüz mesaj yok'}</Text></View>
+          <Pressable accessibilityLabel={`${otherName} ${subject} konuşması`} onPress={() => router.push({ pathname: '/conversation/[id]', params: { id: thread.otherId } })} onLongPress={() => confirmDelete(thread.id, otherName)} style={styles.threadMain}>
+            {thread.otherAvatar ? (
+              <PlayerAvatar style={thread.otherAvatar as any} frame={thread.otherFrame as any} size={44} />
+            ) : (
+              <View style={styles.avatar}><Text style={styles.avatarText}>{otherName.slice(0, 2).toLocaleUpperCase(runtimeLocaleTag())}</Text></View>
+            )}
+            <View style={styles.copy}>
+              <View style={styles.topRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={styles.name}>{otherName}</Text>
+                  {thread.otherBadge && <BadgeChip badgeId={thread.otherBadge} size={14} />}
+                </View>
+                <Text style={styles.direction}>{formatThreadTime(thread.updatedAt)}</Text>
+              </View>
+              <Text style={styles.vehicle}>{subject}</Text>
+              <Text style={styles.lastMessage} numberOfLines={1}>{lastMessage?.text ?? 'Henüz mesaj yok'}</Text>
+            </View>
             {unread > 0 && <View style={styles.unread}><Text style={styles.unreadText}>{unread}</Text></View>}
           </Pressable>
           <Pressable accessibilityLabel={`${otherName} sohbetini sil`} onPress={() => confirmDelete(thread.id, otherName)} hitSlop={8} style={styles.deleteBtn}><Text style={styles.deleteText}>Sil</Text></Pressable>
@@ -156,6 +214,8 @@ const styles = StyleSheet.create({
   list: { padding: spacing.lg, paddingTop: spacing.sm, gap: spacing.sm },
   offer: { minHeight: 88, flexDirection: 'row', alignItems: 'center', padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   threadMain: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+  avatarWrap: { position: 'relative', width: 44, height: 44 },
+  badgeWrap: { position: 'absolute', right: -6, bottom: -4 },
   avatar: { width: 44, height: 44, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F2F7F9', alignItems: 'center', justifyContent: 'center' }, avatarText: { color: colors.brandBlue, fontSize: 12, fontWeight: '700' },
   copy: { flex: 1, marginLeft: spacing.md }, topRow: { flexDirection: 'row', justifyContent: 'space-between' }, name: { color: colors.text, fontSize: 14, fontWeight: '700' }, direction: { color: colors.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.3 }, vehicle: { color: colors.info, fontSize: 11, fontWeight: '600', marginTop: 4 }, bottomRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 5 }, amount: { color: colors.ink, fontSize: 12, fontWeight: '700' }, status: { fontSize: 11, fontWeight: '700' },
   lastMessage: { color: colors.muted, fontSize: 11, marginTop: 5 },

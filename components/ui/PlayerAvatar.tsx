@@ -1,19 +1,143 @@
+import { useId } from 'react';
 import { Platform, StyleSheet, View, ViewStyle } from 'react-native';
+import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 
 import { AvatarArt } from '@/components/ui/AvatarArt';
 import type { AvatarStyle, ProfileFrame } from '@/types/player';
 
+// Metalik çerçeve tanımları. stops: 5 duraklı cilalı metal degradesi
+// (koyu→parlak→orta→parlak→koyu = ışığın metale vurması). rim: dış/iç koyu kenar.
+// glow: dış hâle. sparkle: üst seviyelerde köşe pırıltıları.
+type FrameSpec = { stops: [string, string, string, string, string]; rim: string; glow: string; sparkle: boolean };
+const FRAMES: Record<Exclude<ProfileFrame, 'standard'>, FrameSpec> = {
+  silver: { stops: ['#6E828E', '#D4E0E7', '#96A9B3', '#C4D2DA', '#5C6F7A'], rim: '#41525C', glow: 'rgba(120,140,155,0.35)', sparkle: false },
+  gold: { stops: ['#8A5E08', '#FBDE84', '#D79A12', '#F2C64A', '#6B4600'], rim: '#4A3200', glow: 'rgba(214,155,18,0.4)', sparkle: false },
+  platinum: { stops: ['#2A6E88', '#CDEBF6', '#7CC6E2', '#AFE0F1', '#24607A'], rim: '#173F4F', glow: 'rgba(80,199,232,0.4)', sparkle: true },
+  legend: { stops: ['#4A1A86', '#E9C878', '#B457F5', '#E77FCF', '#3A1268'], rim: '#25104A', glow: 'rgba(170,90,240,0.5)', sparkle: true },
+  admin: { stops: ['#1A0000', '#FF1A1A', '#8B0000', '#FF4D4D', '#1A0000'], rim: '#0A0000', glow: 'rgba(255,26,26,0.6)', sparkle: true },
+};
+
 export function PlayerAvatar({ style: avatarStyle, frame = 'standard', size = 64 }: { style?: AvatarStyle | string; frame?: ProfileFrame | string; size?: number }) {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const specialVehicle = avatarStyle?.startsWith('vehicle:') ? specialVehiclePalette(avatarStyle) : null;
-  const hasFrame = frame !== 'standard';
-  const border = hasFrame ? Math.max(3, Math.round(size * 0.06)) : 0;
-  const ornament = Math.max(5, Math.round(size * 0.11));
-  return <View style={[styles.outer, hasFrame ? (frameStyles[frame as ProfileFrame] ?? frameStyles.standard) : styles.noFrame, { width: size, height: size, borderRadius: size * 0.24, borderWidth: border, padding: hasFrame ? 3 : 0 }]}> 
-    {hasFrame ? <><View style={[styles.gem, styles.gemTop, gemStyles[frame as ProfileFrame], { width: ornament, height: ornament }]} /><View style={[styles.gem, styles.gemBottom, gemStyles[frame as ProfileFrame], { width: ornament, height: ornament }]} /></> : null}
-    <View style={[styles.canvas, { borderRadius: size * 0.17, backgroundColor: specialVehicle?.background ?? '#EAEDF0' }]}>
-      {specialVehicle ? <><View style={[styles.specialGlow, { backgroundColor: specialVehicle.accent }]} /><View style={[styles.carBody, { width: size * 0.66, height: size * 0.24, bottom: size * 0.25, borderRadius: size * 0.08, backgroundColor: specialVehicle.car }]}><View style={[styles.carCabin, { backgroundColor: '#DDF5FF' }]} /><View style={[styles.wheel, styles.leftWheel, { width: size * 0.16, height: size * 0.16, bottom: -size * 0.08 }]} /><View style={[styles.wheel, styles.rightWheel, { width: size * 0.16, height: size * 0.16, bottom: -size * 0.08 }]} /></View><View style={[styles.specialStar, { backgroundColor: specialVehicle.accent }]} /></> : <AvatarArt style={avatarStyle} />}
+  const spec = frame !== 'standard' ? (FRAMES[frame as Exclude<ProfileFrame, 'standard'>] ?? null) : null;
+  // Çerçeveli avatar KARE (köşe boşluğu/kart beyazlığı olmasın); çerçevesiz yuvarlak.
+  const outerRadius = spec ? Math.max(2, Math.round(size * 0.05)) : size * 0.26;
+  const stroke = spec ? Math.max(3, Math.round(size * 0.075)) : 0;
+  // Kanvas, kenarlığın içine oturur (borderRadius kenarlıkla uyumlu).
+  const inset = spec ? stroke : 0;
+  const canvasRadius = Math.max(2, outerRadius - stroke * 0.75);
+
+  return (
+    <View style={[styles.outer, { width: size, height: size }, spec ? glowStyle(spec.glow) : null]}>
+      <View
+        style={[
+          styles.canvas,
+          {
+            position: 'absolute',
+            top: inset,
+            left: inset,
+            right: inset,
+            bottom: inset,
+            borderRadius: canvasRadius,
+            backgroundColor: specialVehicle?.background ?? '#EAEDF0',
+          },
+        ]}
+      >
+        {specialVehicle ? (
+          <>
+            <View style={[styles.specialGlow, { backgroundColor: specialVehicle.accent }]} />
+            <View style={[styles.carBody, { width: size * 0.66, height: size * 0.24, bottom: size * 0.25, borderRadius: size * 0.08, backgroundColor: specialVehicle.car }]}>
+              <View style={[styles.carCabin, { backgroundColor: '#DDF5FF' }]} />
+              <View style={[styles.wheel, styles.leftWheel, { width: size * 0.16, height: size * 0.16, bottom: -size * 0.08 }]} />
+              <View style={[styles.wheel, styles.rightWheel, { width: size * 0.16, height: size * 0.16, bottom: -size * 0.08 }]} />
+            </View>
+            <View style={[styles.specialStar, { backgroundColor: specialVehicle.accent }]} />
+          </>
+        ) : (
+          <AvatarArt style={avatarStyle} />
+        )}
+      </View>
+
+      {spec ? <FrameSvg uid={uid} spec={spec} size={size} radius={outerRadius} stroke={stroke} /> : null}
     </View>
-  </View>;
+  );
+}
+
+// Metalik çerçeveyi SVG ile çizer. Eş merkezli şeritlerle kabartma (bevel):
+// dış koyu kenar → cilalı metal bandı → beyaz iç highlight → iç koyu kenar.
+// Üstte hafif gloss yansıması, üst seviyelerde köşe pırıltıları.
+function FrameSvg({ uid, spec, size, radius, stroke }: { uid: string; spec: FrameSpec; size: number; radius: number; stroke: number }) {
+  // Belirli bir inset ve strokeWidth için eş merkezli yuvarlatılmış dikdörtgen.
+  const ring = (inset: number, sw: number, color: string, opacity = 1) => (
+    <Rect
+      x={inset}
+      y={inset}
+      width={size - inset * 2}
+      height={size - inset * 2}
+      rx={Math.max(1, radius - inset)}
+      ry={Math.max(1, radius - inset)}
+      fill="none"
+      stroke={color}
+      strokeWidth={sw}
+      strokeOpacity={opacity}
+    />
+  );
+  const rimW = Math.max(1, stroke * 0.16);
+  const hiW = Math.max(0.75, stroke * 0.14);
+  const sparkleInset = stroke * 0.5;
+  const corners: [number, number][] = [
+    [sparkleInset, sparkleInset],
+    [size - sparkleInset, sparkleInset],
+    [sparkleInset, size - sparkleInset],
+    [size - sparkleInset, size - sparkleInset],
+  ];
+  const sparkleR = Math.max(1.5, stroke * 0.42);
+
+  return (
+    <Svg width={size} height={size} style={StyleSheet.absoluteFill} pointerEvents="none">
+      <Defs>
+        <LinearGradient id={`f${uid}`} x1="0.08" y1="0" x2="0.92" y2="1">
+          <Stop offset="0" stopColor={spec.stops[0]} />
+          <Stop offset="0.25" stopColor={spec.stops[1]} />
+          <Stop offset="0.5" stopColor={spec.stops[2]} />
+          <Stop offset="0.75" stopColor={spec.stops[3]} />
+          <Stop offset="1" stopColor={spec.stops[4]} />
+        </LinearGradient>
+        <LinearGradient id={`gloss${uid}`} x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.28" />
+          <Stop offset="0.5" stopColor="#FFFFFF" stopOpacity="0.05" />
+          <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0" />
+        </LinearGradient>
+        <RadialGradient id={`sp${uid}`} cx="0.5" cy="0.5" r="0.5">
+          <Stop offset="0" stopColor="#FFFFFF" stopOpacity="1" />
+          <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0" />
+        </RadialGradient>
+      </Defs>
+
+      {/* Cilalı metal bandı */}
+      {ring(stroke / 2, stroke, `url(#f${uid})`)}
+      {/* Dış koyu kenar */}
+      {ring(rimW / 2, rimW, spec.rim, 0.9)}
+      {/* İç koyu kenar (fotoğrafı çerçeveye oturtur) */}
+      {ring(stroke - rimW / 2, rimW, spec.rim, 0.85)}
+      {/* İç highlight (kabartma parlaması) — hafif */}
+      {ring(rimW + hiW, hiW, '#FFFFFF', 0.3)}
+      {/* Üst gloss yansıması (yalnızca üst bandta) */}
+      {ring(stroke / 2, stroke, `url(#gloss${uid})`)}
+
+      {/* Köşe pırıltıları (platin/efsane) */}
+      {spec.sparkle
+        ? corners.map(([cx, cy], i) => <Circle key={i} cx={cx} cy={cy} r={sparkleR} fill={`url(#sp${uid})`} />)
+        : null}
+    </Svg>
+  );
+}
+
+function glowStyle(color: string): ViewStyle {
+  return Platform.OS === 'web'
+    ? ({ boxShadow: `0 2px 10px ${color}` } as ViewStyle)
+    : { shadowColor: color, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.9, shadowRadius: 8, elevation: 6 };
 }
 
 function specialVehiclePalette(value: string) {
@@ -27,34 +151,14 @@ function specialVehiclePalette(value: string) {
   return palettes[index];
 }
 
-const frameStyles = StyleSheet.create({
-  standard: { borderColor: '#AEBCC4', backgroundColor: '#DDE5E9' },
-  silver: { borderColor: '#728793', backgroundColor: '#D9E3E8', ...frameShadow('#7D929D', 0.42, 5, 4) },
-  gold: { borderColor: '#D29D00', backgroundColor: '#FFE888', ...frameShadow('#E5B400', 0.55, 7, 6) },
-  platinum: { borderColor: '#3E8BA8', backgroundColor: '#BDEEFF', ...frameShadow('#50C7E8', 0.65, 8, 7) },
-  legend: { borderColor: '#713AB1', backgroundColor: '#FFD21C', ...frameShadow('#8E4FE0', 0.8, 10, 9) },
-});
-
-function frameShadow(color: string, opacity: number, radius: number, elevation: number): ViewStyle {
-  return Platform.OS === 'web'
-    ? { boxShadow: `0 0 ${radius}px rgba(0,0,0,${opacity})` }
-    : { shadowColor: color, shadowOffset: { width: 0, height: 1 }, shadowOpacity: opacity, shadowRadius: radius, elevation };
-}
-
-const gemStyles = StyleSheet.create({ standard: {}, silver: { backgroundColor: '#E8F2F7' }, gold: { backgroundColor: '#FFF2A8' }, platinum: { backgroundColor: '#E2FAFF' }, legend: { backgroundColor: '#FFD21C' } });
-
 const styles = StyleSheet.create({
-  outer: { overflow: 'visible' }, noFrame: { backgroundColor: 'transparent' },
-  canvas: { flex: 1, overflow: 'hidden', alignItems: 'center' },
-  backdrop: { position: 'absolute', width: '150%', height: '34%', opacity: 0.18, transform: [{ rotate: '-18deg' }] },
-  body: { position: 'absolute' }, neck: { position: 'absolute' }, head: { position: 'absolute', overflow: 'hidden', alignItems: 'center' },
-  hair: { position: 'absolute', left: 0, right: 0, top: 0, borderBottomLeftRadius: 10, borderBottomRightRadius: 4 },
-  eye: { position: 'absolute', top: '48%', borderRadius: 99, backgroundColor: '#191919' }, leftEye: { left: '25%' }, rightEye: { right: '25%' },
-  smile: { position: 'absolute', height: 2, borderRadius: 2, backgroundColor: '#6E3A2A' }, shirtAccent: { position: 'absolute', borderRadius: 5 },
-  gem: { position: 'absolute', zIndex: 2, borderWidth: 1, borderColor: 'rgba(255,255,255,0.9)', transform: [{ rotate: '45deg' }] },
-  gemTop: { top: -3, right: -3 }, gemBottom: { bottom: -3, left: -3 },
+  outer: { overflow: 'visible' },
+  canvas: { overflow: 'hidden', alignItems: 'center' },
   specialGlow: { position: 'absolute', width: '115%', height: '22%', top: '12%', opacity: 0.22, transform: [{ rotate: '-15deg' }] },
-  carBody: { position: 'absolute' }, carCabin: { position: 'absolute', width: '46%', height: '65%', left: '24%', top: '-45%', borderTopLeftRadius: 8, borderTopRightRadius: 8, opacity: 0.9 },
-  wheel: { position: 'absolute', borderRadius: 99, borderWidth: 3, borderColor: '#AEB7BD', backgroundColor: '#171717' }, leftWheel: { left: '8%' }, rightWheel: { right: '8%' },
+  carBody: { position: 'absolute' },
+  carCabin: { position: 'absolute', width: '46%', height: '65%', left: '24%', top: '-45%', borderTopLeftRadius: 8, borderTopRightRadius: 8, opacity: 0.9 },
+  wheel: { position: 'absolute', borderRadius: 99, borderWidth: 3, borderColor: '#AEB7BD', backgroundColor: '#171717' },
+  leftWheel: { left: '8%' },
+  rightWheel: { right: '8%' },
   specialStar: { position: 'absolute', right: '10%', top: '12%', width: 7, height: 7, transform: [{ rotate: '45deg' }] },
 });

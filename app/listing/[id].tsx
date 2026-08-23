@@ -1,6 +1,8 @@
 import { runtimeLocaleTag } from "@/lib/runtimeLocale";
+import { localAsset } from "@/lib/localAsset";
 
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { useGo } from "@/lib/useGo";
 import {
   Linking,
   Pressable,
@@ -13,7 +15,9 @@ import {
   NativeScrollEvent,
   LayoutChangeEvent,
   useWindowDimensions,
+  Alert,
 } from "react-native";
+import * as Clipboard from 'expo-clipboard';
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 import { useEffect, useState, useRef } from "react";
 
@@ -36,10 +40,15 @@ import {
   useMyAlerts,
   useMyFavorites,
   useMyReports,
+  usePreviousGarageContestWinner,
+  usePublicProfile,
   useRecordListingViewMutation,
   useSharedReport,
   useWatchlistMutations,
 } from "@/hooks/api";
+import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
+import { badgeById } from "@/data/badges";
+import { BadgeChip } from "@/components/ui/BadgeChip";
 import { useListingById } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
 import { VehicleRarity } from "@/types/vehicle";
@@ -50,7 +59,10 @@ import { logBackgroundError, notifyActionError } from "@/lib/errors";
 export default function ListingDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const go = useGo();
   const activeListing = useListingById(id);
+  const weeklyWinner = usePreviousGarageContestWinner();
+  const isChampion = Boolean(activeListing && weeklyWinner && activeListing.sellerId === weeklyWinner.winnerPlayerId);
   const anyListing = useAnyListing(id);
   const listing =
     activeListing ??
@@ -61,7 +73,8 @@ export default function ListingDetailScreen() {
   const playerId = usePlayerStore((state) => state.player.id);
   const hasGallery = usePlayerStore((state) => Boolean(state.player.gallery));
   const myReport = useMyReports().find((report) => report.listingId === id);
-  const inspectionDone = Boolean(myReport);
+  const inspectionDone = Boolean(myReport && !myReport.isExpired);
+  const inspectionExpired = Boolean(myReport?.isExpired);
   // Ekspertiz sürüyorsa butonda kalan süreyi akıt (süre arka planda store'da işler).
   const inspectionActive = useInspectionTimers((s) => s.active)[id ?? ""];
   const [inspNow, setInspNow] = useState(Date.now());
@@ -82,6 +95,16 @@ export default function ListingDetailScreen() {
   const { setInspectionShared: setShared } = useListingMutations();
   const recordListingView = useRecordListingViewMutation();
   const declaration = listing?.sellerDeclaration;
+  const showsBodyCondition = Boolean(
+    listing &&
+      ["automobile", "suv", "electric", "classic", "commercial", "caravan", "scrap"].includes(
+        listing.category ?? "automobile",
+      ),
+  );
+  // Satıcı kartında gerçek avatar + çerçeve göstermek için profilini çek (sistem hariç).
+  const sellerProfile = usePublicProfile(
+    listing && listing.sellerId && !listing.sellerId.startsWith("system-") ? listing.sellerId : undefined,
+  );
   const category = listing
     ? categoryMeta(listing.category)
     : categoryMeta("automobile");
@@ -113,8 +136,8 @@ export default function ListingDetailScreen() {
 
   const shareListing = async () => {
     await Share.share({
-      title: `${listing.brand} ${listing.model} ilanı`,
-      message: `${listing.brand} ${listing.model} ${listing.trim} · ${formatPrice(listing.price)}\nSarı Site Online ilan no: ${listing.vehicleId}`,
+      title: `${listing.title ?? `${listing.brand} ${listing.model}`} ilanı`,
+      message: `${listing.title ?? `${listing.brand} ${listing.model} ${listing.trim}`} · ${formatPrice(listing.price)}\nSarı Araba ilan no: ${listing.vehicleId}`,
     });
   };
   const openMap = () =>
@@ -155,13 +178,14 @@ export default function ListingDetailScreen() {
 
         <View style={styles.main}>
           <View style={styles.idRow}>
-            <Text style={styles.vehicleId}>{listing.vehicleId}</Text>
+            <Pressable hitSlop={10} onPress={async () => { await Clipboard.setStringAsync(listing.vehicleId); Alert.alert('Kopyalandı', 'Araç kodu panoya kopyalandı.'); }}>
+              <Text style={styles.vehicleId}>{listing.vehicleId}</Text>
+            </Pressable>
             <Text style={styles.time}>{listing.postedAt}</Text>
           </View>
           <Text style={styles.title}>
-            {listing.brand} {listing.model}
-            {listing.specialName ? ` ${listing.specialName}` : ""}{" "}
-            {listing.trim}
+            {isChampion ? <Text style={{ color: '#FFD700' }}>♛ </Text> : null}
+            {listing.title ?? `${listing.brand} ${listing.model}${listing.specialName ? ` ${listing.specialName}` : ""} ${listing.trim}`}
           </Text>
           {listing.rarity && listing.rarity !== "standard" && (
             <View style={styles.collectionBadge}>
@@ -199,9 +223,6 @@ export default function ListingDetailScreen() {
           </View>
           <View style={styles.listingFlags}>
             <Text style={styles.flag}>İKİNCİ EL</Text>
-            {listing.exchange ? (
-              <Text style={styles.flag}>TAKASA UYGUN</Text>
-            ) : null}
             <Text style={styles.flag}>DOĞRULANMIŞ İLAN</Text>
           </View>
         </View>
@@ -327,10 +348,6 @@ export default function ListingDetailScreen() {
               <InfoRow label="Yakıt" value={listing.fuel} />
               <InfoRow label="Vites" value={listing.transmission} />
               <InfoRow label="Renk" value={colorLabel(listing.color)} />
-              <InfoRow
-                label="Takas"
-                value={listing.exchange ? "Evet" : "Hayır"}
-              />
             </View>
 
             <Section title="Teknik özellikler">
@@ -363,6 +380,68 @@ export default function ListingDetailScreen() {
                 </View>
               ))}
             </Section>
+
+            {declaration && showsBodyCondition ? (
+              <Section
+                title={
+                  listing.conditionSource === "system"
+                    ? "Sistem kondisyon kaydı"
+                    : "Satıcının beyanı ve kondisyon"
+                }
+              >
+                <View style={styles.declarationTable}>
+                  <InfoRow
+                    label="Beyan edilen hasar kaydı"
+                    value={
+                      declaration.damageRecordClaim > 0
+                        ? formatPrice(declaration.damageRecordClaim)
+                        : "Hasar kaydı yok"
+                    }
+                  />
+                  <InfoRow
+                    label="Airbag beyanı"
+                    value={formatAirbagClaim(declaration.airbagClaim)}
+                  />
+                </View>
+                <Text style={styles.bodyConditionTitle}>
+                  Boyalı, lokal boyalı, değişen ve hasarlı parçalar
+                </Text>
+                <BodyConditionSelector value={declaration.bodyParts} category={listing.conditionCategory ?? listing.category} readonly />
+                <View style={styles.warning}>
+                  <AppIcon name="warning" size={20} color={colors.primaryDark} />
+                  <Text style={styles.warningText}>
+                    {listing.conditionSource === "system"
+                      ? "Bu kondisyon şeması aracın sistem kaydından oluşturulmuştur."
+                      : "Bu bilgiler satıcının beyanıdır. Gerçek vasıta durumu bağımsız durum raporu sonrasında görünür."}
+                  </Text>
+                </View>
+                <View style={{ marginTop: spacing.md }}>
+                  {myReport && !myReport.isExpired ? (
+                    <InspectionComparison
+                      declaration={declaration}
+                      condition={myReport.condition}
+                      listingMileage={listing.mileage}
+                      category={listing.conditionCategory ?? listing.category}
+                    />
+                  ) : myReport && myReport.isExpired ? (
+                    <View style={styles.emptyState}>
+                      <Text style={styles.emptyIcon}>⌛</Text>
+                      <Text style={styles.emptyTitle}>Rapor Süresi Doldu</Text>
+                      <Text style={styles.emptyDesc}>
+                        Daha önce aldığınız ekspertiz raporunun 24 saatlik geçerlilik süresi dolmuş. Güncel durumu görmek için tekrar rapor almalısınız.
+                      </Text>
+                    </View>
+                  ) : sharedReport ? (
+                    <InspectionComparison
+                      declaration={declaration}
+                      condition={sharedReport.condition}
+                      listingMileage={listing.mileage}
+                      category={listing.conditionCategory ?? listing.category}
+                    />
+                  ) : null}
+                </View>
+              </Section>
+            ) : null}
           </>
         ) : null}
 
@@ -385,60 +464,6 @@ export default function ListingDetailScreen() {
               </View>
             </Section>
 
-            <Section title="Satıcının beyanı ve kondisyon">
-              <Text style={styles.description}>
-                {declaration?.description ??
-                  "Vasıta düzenli kullanılmıştır. Bakımları zamanında yapılmıştır. Detaylı kondisyon bilgisi için durum raporunu inceleyebilirsiniz."}
-              </Text>
-              {declaration &&
-                [
-                  "automobile",
-                  "suv",
-                  "electric",
-                  "classic",
-                  "commercial",
-                ].includes(listing.category ?? "automobile") && (
-                  <>
-                    <View style={styles.declarationTable}>
-                      <InfoRow
-                        label="Beyan edilen hasar kaydı"
-                        value={
-                          declaration.damageRecordClaim > 0
-                            ? formatPrice(declaration.damageRecordClaim)
-                            : "Hasar kaydı yok"
-                        }
-                      />
-                      <InfoRow
-                        label="Airbag beyanı"
-                        value={formatAirbagClaim(declaration.airbagClaim)}
-                      />
-                    </View>
-                    <Text style={styles.bodyConditionTitle}>
-                      Boyalı veya değişen parçalar
-                    </Text>
-                    <BodyConditionSelector
-                      value={declaration.bodyParts}
-                      readonly
-                    />
-                  </>
-                )}
-              <View style={styles.warning}>
-                <AppIcon name="warning" size={20} color={colors.primaryDark} />
-                <Text style={styles.warningText}>
-                  Bu bilgiler satıcının beyanıdır. Gerçek vasıta durumu bağımsız
-                  durum raporu sonrasında görünür.
-                </Text>
-              </View>
-              {(myReport?.condition ?? sharedReport?.condition) ? (
-                <View style={{ marginTop: spacing.md }}>
-                  <InspectionComparison
-                    declaration={declaration}
-                    condition={(myReport?.condition ?? sharedReport?.condition)!}
-                    listingMileage={listing.mileage}
-                  />
-                </View>
-              ) : null}
-            </Section>
           </>
         ) : null}
 
@@ -459,7 +484,7 @@ export default function ListingDetailScreen() {
             <Pressable
               accessibilityLabel="Tam sahiplik geçmişini aç"
               style={styles.vehicleProfileLink}
-              onPress={() => router.push(`/vehicle/${listing.vehicleId}`)}
+              onPress={() => go(`/vehicle/${listing.vehicleId}`)}
             >
               <View style={styles.vehicleProfileIcon}>
                 <AppIcon name="verified" size={19} color={colors.brandBlue} />
@@ -511,9 +536,13 @@ export default function ListingDetailScreen() {
                 </Text>
                 <BodyConditionSelector
                   readonly
+                  category={listing.conditionCategory ?? listing.category}
                   value={(() => {
-                    const map = createOriginalBodyCondition();
+                    const map = createOriginalBodyCondition(listing.conditionCategory ?? listing.category);
                     const mutable = map as Record<string, string>;
+                    sharedReport.condition.localPaintedParts?.forEach((partId) => {
+                      mutable[partId] = "local_paint";
+                    });
                     sharedReport.condition.paintedParts.forEach((partId) => {
                       mutable[partId] = "painted";
                     });
@@ -542,6 +571,10 @@ export default function ListingDetailScreen() {
                     value={`%${sharedReport.condition.bodyPercent}`}
                   />
                   <InfoRow
+                    label="Lokal boyalı parça"
+                    value={`${sharedReport.condition.localPaintedParts?.length ?? 0}`}
+                  />
+                  <InfoRow
                     label="Boyalı parça"
                     value={`${sharedReport.condition.paintedParts.length}`}
                   />
@@ -568,6 +601,12 @@ export default function ListingDetailScreen() {
                     }
                   />
                 </View>
+                {(sharedReport.condition as any).scrapNote && (
+                  <View style={[styles.securityNote, { borderColor: '#E8BABA', backgroundColor: '#FFF5F5', marginTop: spacing.lg }]}>
+                    <AppIcon name="warning" size={18} color={colors.danger} />
+                    <Text style={[styles.securityText, { color: colors.danger, fontWeight: '700' }]}>{(sharedReport.condition as any).scrapNote}</Text>
+                  </View>
+                )}
               </>
             ) : listing.isConsignment ? (
               <Text style={[styles.description, { marginTop: spacing.sm }]}>
@@ -605,32 +644,55 @@ export default function ListingDetailScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`${listing.seller} satıcı profilini aç`}
-              disabled={listing.sellerId === "system-market"}
-              onPress={() => router.push(`/player/${listing.sellerId}`)}
+              disabled={listing.sellerType === "system" || !listing.sellerId || listing.sellerId.startsWith("system-")}
+              onPress={() => go(`/player/${listing.sellerId}`)}
               style={({ pressed }) => [
                 styles.sellerProfile,
+                listing.galleryTier === 3 && { borderColor: '#FFE4B5', borderWidth: 2, backgroundColor: '#FFFAF0' },
+                listing.galleryTier === 2 && { borderColor: '#B0E0E6', borderWidth: 2, backgroundColor: '#F4FAFF' },
                 pressed && styles.sellerPressed,
               ]}
             >
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>
-                  {listing.seller.slice(0, 2).toUpperCase()}
-                </Text>
-              </View>
+              {listing.sellerType === "system" || !listing.sellerId || listing.sellerId.startsWith("system-") ? (
+                <View style={styles.avatar}>
+                  <Text style={styles.avatarText}>
+                    {listing.seller.slice(0, 2).toUpperCase()}
+                  </Text>
+                </View>
+              ) : (
+                <PlayerAvatar
+                  style={sellerProfile?.avatarStyle}
+                  frame={sellerProfile?.profileFrame}
+                  size={48}
+                />
+              )}
               <View style={styles.sellerCopy}>
-                <Text style={styles.sellerName}>{listing.seller}</Text>
+                <View style={styles.sellerNameRow}>
+                  <Text style={styles.sellerName}>{listing.seller}</Text>
+                  <BadgeChip badgeId={sellerProfile?.equippedBadgeId} />
+                </View>
+
+                {listing.galleryTier === 2 && (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#F0F8FF', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, alignSelf: 'flex-start', marginBottom: 4, borderWidth: 1, borderColor: '#B0E0E6' }}>
+                    <Text style={{ color: '#4682B4', fontSize: 8, fontWeight: '900' }}>PRO GALERİ</Text>
+                  </View>
+                )}
                 <Text style={styles.sellerRating}>
-                  ★ {listing.sellerRating} · Kimliği doğrulanmış satıcı
+                  ★ {listing.sellerRating} ·{" "}
+                  {listing.sellerType === "system" || !listing.sellerId || listing.sellerId.startsWith("system-") ? "Resmi sistem satıcısı" : listing.galleryName ? `Galeri: ${listing.galleryName}` : "Oyuncu satıcı"}
                 </Text>
                 <Text style={styles.sellerMeta}>
-                  Üyelik: 2024 · {listing.location.split(",")[0]}
+                  {sellerProfile?.memberSince ? `Üyelik: ${sellerProfile.memberSince} · ` : ""}
+                  {sellerProfile?.city ?? listing.location.split(",")[0]}
                 </Text>
               </View>
-              {listing.sellerId !== "system-market" && (
+              {listing.sellerType !== "system" && listing.sellerId && !listing.sellerId.startsWith("system-") && (
                 <AppIcon name="right" size={17} color={colors.subtle} />
               )}
             </Pressable>
-            <FollowButton playerId={listing.sellerId} />
+            {listing.sellerType !== "system" && listing.sellerId && !listing.sellerId.startsWith("system-") && sellerProfile?.role === "player" && (
+              <FollowButton playerId={listing.sellerId} />
+            )}
           </View>
           <View style={styles.safety}>
             <AppIcon name="shield" size={18} color={colors.success} />
@@ -642,7 +704,7 @@ export default function ListingDetailScreen() {
               </Text>
             </View>
           </View>
-          {listing.sellerId !== playerId ? (
+          {listing.sellerType !== "system" && listing.sellerId && !listing.sellerId.startsWith("system-") && listing.sellerId !== playerId && sellerProfile?.role === "player" ? (
             <ReportButton
               listingGameId={listing.id}
               style={styles.reportRow}
@@ -677,11 +739,9 @@ export default function ListingDetailScreen() {
           <Pressable
             accessibilityLabel="İlan için mesaj gönder"
             onPress={() =>
-              router.push(
-                listing.sellerId === playerId
-                  ? "/messages"
-                  : `/conversation/${listing.id}`,
-              )
+              listing.sellerId === playerId
+                ? router.push("/messages")
+                : router.push({ pathname: '/conversation/[id]', params: { id: listing.sellerId, listingId: listing.id } })
             }
             style={styles.offerButton}
           >
@@ -957,7 +1017,7 @@ function ImageSlider({ urls }: { urls: string[] }) {
         {urls.map((url, i) => (
           <Image
             key={i}
-            source={{ uri: url }}
+            source={{ uri: localAsset(url) }}
             resizeMode="cover"
             style={{ width: viewportWidth, height: "100%" }}
           />
@@ -985,10 +1045,22 @@ function ImageSlider({ urls }: { urls: string[] }) {
         </Pressable>
       )}
 
-      <View style={styles.mediaCount}>
-        <AppIcon name="document" size={12} color={colors.surface} />
-        <Text style={styles.mediaCountText}>{urls.length} FOTOĞRAF</Text>
-      </View>
+      {urls.length > 1 ? (
+        <View style={styles.thumbStrip} pointerEvents="box-none">
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStripContent}>
+            {urls.map((url, i) => (
+              <Pressable
+                key={i}
+                accessibilityLabel={`${i + 1}. fotoğrafa git`}
+                onPress={() => { scrollRef.current?.scrollTo({ x: i * viewportWidth, animated: true }); setIndex(i); }}
+                style={[styles.thumb, i === index && styles.thumbActive]}
+              >
+                <Image source={{ uri: localAsset(url) }} resizeMode="cover" style={styles.thumbImg} />
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
       <View style={styles.photoIndex}>
         <Text style={styles.photoIndexText}>
           {index + 1} / {urls.length}
@@ -1002,7 +1074,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { paddingBottom: 110 },
   media: { position: "relative", height: 260, backgroundColor: colors.border },
-  view3dButton: { position: "absolute", right: 12, bottom: 12, flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 12, height: 34, backgroundColor: "rgba(0,0,0,0.72)", borderRadius: 4 },
+  view3dButton: { position: "absolute", left: 12, top: 12, flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 12, height: 34, backgroundColor: "rgba(0,0,0,0.72)", borderRadius: 4 },
   view3dText: { color: colors.surface, fontSize: 9, fontWeight: "900", letterSpacing: 0.5 },
   mediaCount: {
     position: "absolute",
@@ -1024,12 +1096,17 @@ const styles = StyleSheet.create({
   photoIndex: {
     position: "absolute",
     right: spacing.md,
-    bottom: spacing.md,
+    top: spacing.md,
     paddingHorizontal: 8,
     paddingVertical: 6,
     backgroundColor: "rgba(20,20,20,0.78)",
   },
   photoIndexText: { color: colors.surface, fontSize: 8, fontWeight: "800" },
+  thumbStrip: { position: "absolute", left: 0, right: 0, bottom: 8 },
+  thumbStripContent: { paddingHorizontal: 8, gap: 6 },
+  thumb: { width: 50, height: 38, borderRadius: 4, overflow: "hidden", borderWidth: 2, borderColor: "rgba(255,255,255,0.55)", opacity: 0.7 },
+  thumbActive: { borderColor: colors.primary, opacity: 1 },
+  thumbImg: { width: "100%", height: "100%" },
   navButton: {
     position: "absolute",
     top: "50%",
@@ -1183,6 +1260,10 @@ const styles = StyleSheet.create({
   activeTab: { backgroundColor: colors.primary },
   tabText: { color: colors.text, fontSize: 10, fontWeight: "600" },
   activeTabText: { color: colors.ink, fontSize: 10, fontWeight: "800" },
+  emptyState: { alignItems: 'center', justifyContent: 'center', padding: spacing.xl, backgroundColor: '#F8FAFC', borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
+  emptyIcon: { fontSize: 32, marginBottom: spacing.md },
+  emptyTitle: { fontSize: 16, fontWeight: '800', color: colors.ink, marginBottom: spacing.xs },
+  emptyDesc: { fontSize: 12, color: colors.muted, textAlign: 'center', lineHeight: 18 },
   infoTable: { backgroundColor: colors.surface, paddingHorizontal: spacing.lg },
   infoRow: {
     minHeight: 46,
@@ -1304,6 +1385,8 @@ const styles = StyleSheet.create({
   avatarText: { color: colors.brandBlue, fontSize: 11, fontWeight: "700" },
   sellerCopy: { flex: 1, marginLeft: spacing.md },
   sellerName: { color: colors.text, fontSize: 13, fontWeight: "900" },
+  sellerNameRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
+  sellerBadge: { color: "#9A6E00", fontSize: 8, fontWeight: "900", backgroundColor: "#FFF4D6", borderWidth: 1, borderColor: "#E4C766", borderRadius: 5, paddingHorizontal: 5, paddingVertical: 2, overflow: "hidden" },
   sellerRating: {
     color: colors.success,
     fontSize: 10,
@@ -1353,6 +1436,8 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   reportText: { color: colors.danger, fontSize: 9, fontWeight: "800" },
+  securityNote: { flexDirection: 'row', alignItems: 'flex-start', padding: spacing.md, backgroundColor: '#EAF1F8', borderWidth: 1, borderColor: '#C7D5DC', borderRadius: radius.md, gap: spacing.sm },
+  securityText: { flex: 1, color: '#194F70', fontSize: 11, lineHeight: 16 },
   historyIntro: { color: colors.muted, fontSize: 10, lineHeight: 16 },
   historyFacts: {
     marginTop: spacing.md,

@@ -10,7 +10,7 @@ import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { ScreenState } from '@/components/ui/ScreenState';
 import { colors, spacing } from '@/constants/theme';
-import { usePlayerGalleriesState } from '@/hooks/api';
+import { usePlayerGalleriesState, usePreviousGarageContestWinner } from '@/hooks/api';
 
 const themeStyle: Record<string, { bg: string; fg: string }> = {
   official: { bg: colors.brandBlue, fg: colors.surface },
@@ -21,7 +21,8 @@ const themeStyle: Record<string, { bg: string; fg: string }> = {
 export default function GalleriesScreen() {
   const router = useRouter();
   const galleryState = usePlayerGalleriesState();
-  const galleries = galleryState.items;
+  const galleries = galleryState.items ?? [];
+  const champion = usePreviousGarageContestWinner();
   const [query, setQuery] = useState('');
   const filtered = useMemo(() => {
     const q = query.trim().toLocaleLowerCase(runtimeLocaleTag());
@@ -43,6 +44,8 @@ export default function GalleriesScreen() {
         initialNumToRender={10}
         maxToRenderPerBatch={8}
         windowSize={7}
+        onEndReached={() => { if (galleryState.canLoadMore && !galleryState.isLoadingMore) galleryState.loadMore(); }}
+        onEndReachedThreshold={0.35}
         ListHeaderComponent={
           <View>
             <Pressable
@@ -65,9 +68,9 @@ export default function GalleriesScreen() {
           const t = themeStyle[g.theme] ?? themeStyle.official;
           return (
             <Pressable accessibilityLabel={`${g.name} galerisini aç`} onPress={() => router.push(`/gallery/${g.ownerId}`)} style={styles.card}>
-              <View style={[styles.logo, { backgroundColor: t.bg }]}><Text style={[styles.logoText, { color: t.fg }]}>{g.logoText ?? 'SS'}</Text></View>
+              <View style={[styles.logo, { backgroundColor: t.bg }]}><Text style={[styles.logoText, { color: t.fg }]}>{g.logoText ?? 'SA'}</Text></View>
               <View style={styles.copy}>
-                <View style={styles.nameRow}><Text style={styles.name}>{g.name}</Text>{g.verified ? <AppIcon name="verified" size={13} color={colors.success} /> : null}</View>
+                <View style={styles.nameRow}>{champion && g.ownerId === champion.winnerPlayerId ? <Text style={styles.champion}>♛</Text> : null}<Text style={styles.name}>{g.name}</Text>{g.verified ? <AppIcon name="verified" size={13} color={colors.success} /> : null}</View>
                 <Text style={styles.owner}>{g.ownerName} · @{g.username} · {g.city}</Text>
                 <Text style={styles.stats}>Tier {g.tier} · Güven {g.trustScore} · ★ {g.rating.toFixed(1)} · {g.followerCount} takipçi</Text>
               </View>
@@ -75,6 +78,7 @@ export default function GalleriesScreen() {
             </Pressable>
           );
         }}
+        ListFooterComponent={galleryState.isLoadingMore ? <ScreenState kind="loading" compact title="Daha fazla galeri yükleniyor" description="Keşif listesi genişletiliyor." /> : null}
         ListEmptyComponent={galleryState.isLoading ? <ScreenState kind="loading" compact title="Galeriler yükleniyor" description="Galeri profilleri hazırlanıyor." /> : <View style={styles.empty}><AppIcon name="shield" size={30} color={colors.subtle} /><Text style={styles.emptyTitle}>Galeri bulunamadı</Text><Text style={styles.emptyText}>Seviye 10 oyuncular galeri kurduğunda burada listelenir.</Text></View>}
       />
     </View>
@@ -97,6 +101,7 @@ const styles = StyleSheet.create({
   copy: { flex: 1, marginLeft: spacing.md },
   name: { color: colors.ink, fontSize: 12, fontWeight: '900' },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  champion: { color: '#C69A2E', fontSize: 13, fontWeight: '900' },
   owner: { color: colors.muted, fontSize: 8, marginTop: 3 },
   stats: { color: colors.brandBlue, fontSize: 8, fontWeight: '700', marginTop: 4 },
   empty: { alignItems: 'center', padding: spacing.xxxl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },

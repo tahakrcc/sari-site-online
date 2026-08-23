@@ -1,8 +1,8 @@
 import { Suspense } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
-import { Canvas } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { Canvas } from '@react-three/fiber/native';
+import { OrbitControls } from '@react-three/drei/native';
 import { StudioEnvironment } from '@/components/3d/StudioEnvironment';
 import { GalleryBuilding } from '../3d/GalleryBuilding';
 import { colors, spacing } from '@/constants/theme';
@@ -27,7 +27,7 @@ export function GalleryTiersPreview({ currentTier }: { currentTier: number }) {
           return (
             <View key={tier.level} style={[styles.card, isCurrent && styles.cardActive]}>
               <View style={styles.canvasContainer}>
-                <Canvas frameloop="demand" dpr={1} camera={{ position: [-11, 7, 14], fov: 48 }}>
+                <Canvas frameloop="demand" camera={{ position: [-11, 7, 14], fov: 48 }}>
                   <color attach="background" args={['#DDE3E7']} />
                   <ambientLight intensity={1.15} />
                   <directionalLight position={[5, 10, 8]} intensity={2.2} />

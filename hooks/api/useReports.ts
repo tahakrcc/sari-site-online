@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from 'convex/react';
+import { useMutation, useQuery, usePaginatedQuery } from 'convex/react';
 
 import { api } from '@/convex/_generated/api';
 
@@ -7,8 +7,17 @@ export function useOpenReports() {
 }
 
 export function useMyModerationReports() {
-  const items = useQuery(api.reports.myReports);
-  return { items: items ?? [], isLoading: items === undefined };
+  const listing = usePaginatedQuery(api.reports.myListingReportsPaged, {}, { initialNumItems: 20 });
+  const content = usePaginatedQuery(api.reports.myContentReportsPaged, {}, { initialNumItems: 20 });
+  return {
+    items: [...listing.results, ...content.results].sort((a, b) => b.createdAt - a.createdAt),
+    isLoading: listing.status === 'LoadingFirstPage' || content.status === 'LoadingFirstPage',
+    canLoadMore: listing.status === 'CanLoadMore' || content.status === 'CanLoadMore',
+    loadMore: () => {
+      if (listing.status === 'CanLoadMore') listing.loadMore(20);
+      if (content.status === 'CanLoadMore') content.loadMore(20);
+    },
+  };
 }
 
 export function useDidReport(listingGameId?: string) {
@@ -22,6 +31,7 @@ export function useDidReportContent(targetType: 'profile' | 'gallery', targetPla
 export function useReportMutations() {
   const submitReport = useMutation(api.reports.submit);
   const submitContentReport = useMutation(api.reports.submitContent);
-  const markReportReviewed = useMutation(api.reports.markReviewed);
-  return { submitReport, submitContentReport, markReportReviewed };
+  const markListingReportReviewed = useMutation(api.reports.markListingReviewed);
+  const markContentReportReviewed = useMutation(api.reports.markContentReviewed);
+  return { submitReport, submitContentReport, markListingReportReviewed, markContentReportReviewed };
 }

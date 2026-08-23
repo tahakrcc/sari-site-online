@@ -1,8 +1,8 @@
-import { useConvex, useMutation } from 'convex/react';
+import { useAction, useConvex, useMutation } from 'convex/react';
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
-import { captureRef } from 'react-native-view-shot';
+import { captureRefSafe as captureRef } from '@/lib/viewShot';
 
 import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
 import { colors, spacing } from '@/constants/theme';
@@ -11,10 +11,10 @@ import { Id } from '@/convex/_generated/dataModel';
 
 // Her model için 4 sabit ilan açısı (ön-3/4, sağ yan, arka-3/4, ön).
 const CAMERA_POSES: [number, number, number][] = [
-  [-5, 2.6, 6],
-  [6.5, 2.6, 0.5],
-  [5, 2.6, -6],
-  [0.5, 3.2, 7],
+  [-3.8, 2.2, 4.5],
+  [4.9, 2.2, 0.4],
+  [3.8, 2.2, -4.5],
+  [0.4, 2.6, 5.2],
 ];
 
 type Model = { id: string; brand: string; model: string; model3d: string; photoCount: number };
@@ -24,6 +24,7 @@ export type ModelPhotoResult = { modelCount: number; photoCount: number };
 export type ModelPhotoGeneratorHandle = {
   generateMissing: () => Promise<ModelPhotoResult>;
   regenerateAll: () => Promise<ModelPhotoResult>;
+  generateForModel: (catalogId: string) => Promise<ModelPhotoResult>;
 };
 
 const waitForScene = () => new Promise<void>((resolve) => setTimeout(resolve, 750));
@@ -31,6 +32,7 @@ const waitForScene = () => new Promise<void>((resolve) => setTimeout(resolve, 75
 export const ModelPhotoGenerator = forwardRef<ModelPhotoGeneratorHandle>(function ModelPhotoGenerator(_, ref) {
   const convex = useConvex();
   const generateUploadUrl = useMutation(api.vehicleModels.adminGenerateUploadUrl);
+  const verifyAdminImage = useAction(api.imageProcessing.verifyAdminImage);
   const setPhotos = useMutation(api.catalog.setPhotos);
   const sceneRef = useRef<View>(null);
   const runningRef = useRef(false);
@@ -38,13 +40,18 @@ export const ModelPhotoGenerator = forwardRef<ModelPhotoGeneratorHandle>(functio
   const [completed, setCompleted] = useState(0);
   const [total, setTotal] = useState(0);
 
-  const generate = async (onlyMissing: boolean): Promise<ModelPhotoResult> => {
+  const generate = async (filter: { onlyMissing: boolean } | { catalogId: string }): Promise<ModelPhotoResult> => {
     if (runningRef.current) throw new Error('Fotoğraf üretimi zaten sürüyor.');
     runningRef.current = true;
     setCompleted(0);
     let totalPhotos = 0;
     try {
-      const models = (await convex.query(api.catalog.listForPhotos, { onlyMissing })).filter((m) => m.model3d) as Model[];
+      let models = (await convex.query(api.catalog.listForPhotos, 'onlyMissing' in filter ? { onlyMissing: filter.onlyMissing } : {})) as Model[];
+      if ('catalogId' in filter) {
+        models = models.filter((m) => m.id === filter.catalogId);
+      }
+      models = models.filter((m) => m.model3d);
+      
       setTotal(models.length);
       for (let mi = 0; mi < models.length; mi += 1) {
         const model = models[mi];
@@ -54,15 +61,17 @@ export const ModelPhotoGenerator = forwardRef<ModelPhotoGeneratorHandle>(functio
           await waitForScene();
           if (!sceneRef.current) throw new Error('3D sahne hazırlanamadı.');
           const uri = await captureRef(sceneRef, {
-            format: 'jpg', quality: 0.86, width: 960, height: 540,
+            format: 'jpg', quality: 0.95, width: 1280, height: 720,
             result: Platform.OS === 'web' ? 'data-uri' : 'tmpfile',
           });
           const blob = await fetch(uri).then((r) => r.blob());
-          const uploadUrl = await generateUploadUrl({});
+          const { uploadUrl, token } = await generateUploadUrl({ purpose: 'catalog_photo', targetKey: String(model.id) });
           const uploadRes = await fetch(uploadUrl, { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg' }, body: blob });
           if (!uploadRes.ok) throw new Error(`${model.brand} ${model.model} fotoğrafı yüklenemedi.`);
           const payload = await uploadRes.json();
-          storageIds.push(payload.storageId as Id<'_storage'>);
+          const storageId = payload.storageId as Id<'_storage'>;
+          await verifyAdminImage({ token, storageId, purpose: 'catalog_photo', targetKey: String(model.id) });
+          storageIds.push(storageId);
           totalPhotos += 1;
         }
         await setPhotos({ id: model.id as Id<'vehicleCatalog'>, storageIds });
@@ -76,8 +85,9 @@ export const ModelPhotoGenerator = forwardRef<ModelPhotoGeneratorHandle>(functio
   };
 
   useImperativeHandle(ref, () => ({
-    generateMissing: () => generate(true),
-    regenerateAll: () => generate(false),
+    generateMissing: () => generate({ onlyMissing: true }),
+    regenerateAll: () => generate({ onlyMissing: false }),
+    generateForModel: (catalogId: string) => generate({ catalogId }),
   }));
 
   if (!active) return null;

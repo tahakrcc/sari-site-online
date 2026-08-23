@@ -1,26 +1,39 @@
 import { v } from 'convex/values';
-import { action, internalQuery, mutation, query } from './_generated/server';
+import { paginationOptsValidator } from 'convex/server';
+import { action, internalMutation, internalQuery, mutation, query } from './_generated/server';
+import type { MutationCtx } from './_generated/server';
 import { internal } from './_generated/api';
-import { getAuthUserId, retrieveAccount, modifyAccountCredentials } from '@convex-dev/auth/server';
-import { currentPlayer, requirePlayer } from './lib/players';
+import { getAuthSessionId, getAuthUserId, retrieveAccount, modifyAccountCredentials } from '@convex-dev/auth/server';
+import { currentPlayer, currentPlayerIncludingDeletion, requirePlayer } from './lib/players';
+import { incrementMarketCount, setListingStatus } from "./lib/aggregations";
 import { levelFromXp, levelTitleFor, nextLevelXpFor, unlockedFramesForLevel } from './lib/leveling';
 import { checkAchievements } from './lib/achievements';
 import { availableBalance } from './lib/balance';
+import { isSystemUsername } from './lib/systemAccounts';
+import { galleryWeeklyUpkeep } from './lib/economy';
 import { galleryTier, galleryTrustScore, inventorySlots, activeConsignmentLimit, maxCommissionRate, showcaseSlots } from './lib/gallery';
 import { isAvatarStyle, mergeAvatarUnlocks, unlockedAvatarsForLevel } from '../lib/avatarProgression';
 import { galleryCustomizationById } from '../data/galleryCustomizations';
-import { rejectActiveOffers } from './lib/listingLifecycle';
+import { earnedBadgeIds } from '../data/badges';
 import { blockedPlayerIds } from './lib/blocks';
 import { LEGAL_DOCUMENT_VERSION } from '../lib/legal';
 import { checkRateLimit } from './lib/rateLimit';
+import { syncListingGalleryFields } from './lib/galleryDenorm';
+import { changePasswordPolicyError } from '../shared/passwordPolicy';
+import { GALLERY_CREATION_COST, STARTING_BALANCE } from '../shared/economyConfig';
+import { MAX_SHOWCASE_VEHICLES, clampShowcaseVehicleIds } from '../shared/showcase';
+import { normalizeUsername, usernamePolicyError } from '../shared/usernamePolicy';
+import { isAdminRole } from '../shared/roles';
+import type { Id } from './_generated/dataModel';
+import { rejectActiveOffers } from './lib/listingLifecycle';
 
-const STARTING_BALANCE = 2_500_000;
 // Reaktif oyuncu listelerinde (rehber, takipçi listeleri) istemciye gönderilen azami kayıt.
 const DIRECTORY_LIMIT = 250;
-export const GALLERY_COST = 750_000;
+export const GALLERY_COST = GALLERY_CREATION_COST;
 
-function toClientPlayer(player: NonNullable<Awaited<ReturnType<typeof currentPlayer>>>, earnedAvatarStyles: string[] = []) {
-  const unlockedAvatarStyles = mergeAvatarUnlocks(player.unlockedAvatarStyles, unlockedAvatarsForLevel(player.level), player.gallery ? ['dealer'] : [], earnedAvatarStyles);
+function toClientPlayer(player: NonNullable<Awaited<ReturnType<typeof currentPlayer>>>, earnedAvatarStyles: string[] = [], followingPlayerIds = player.followingPlayerIds) {
+  const adminUnlocks = isAdminRole(player.role) ? ['admin'] : [];
+  const unlockedAvatarStyles = mergeAvatarUnlocks(player.unlockedAvatarStyles, unlockedAvatarsForLevel(player.level), player.gallery ? ['dealer'] : [], earnedAvatarStyles, adminUnlocks);
   return {
     id: player._id,
     role: player.role,
@@ -31,7 +44,6 @@ function toClientPlayer(player: NonNullable<Awaited<ReturnType<typeof currentPla
     unlockedAvatarStyles,
     city: player.city,
     balance: player.balance,
-    reservedBalance: player.reservedBalance ?? 0,
     availableBalance: availableBalance(player),
     level: player.level,
     xp: player.xp,
@@ -46,11 +58,14 @@ function toClientPlayer(player: NonNullable<Awaited<ReturnType<typeof currentPla
       totalProfit: player.totalProfit,
     },
     followerCount: player.followerCount,
-    followingPlayerIds: player.followingPlayerIds,
+    followingPlayerIds,
     achievements: player.achievements,
     profileFrame: player.profileFrame,
-    unlockedProfileFrames: player.unlockedProfileFrames,
-    showcaseVehicleIds: player.showcaseVehicleIds,
+    unlockedProfileFrames: isAdminRole(player.role) && !(player.unlockedProfileFrames ?? []).includes('admin') ? [...(player.unlockedProfileFrames ?? []), 'admin'] : player.unlockedProfileFrames,
+    equippedBadgeId: player.equippedBadgeId,
+    temporaryBadgeId: player.temporaryBadgeId,
+    temporaryBadgeExpiresAt: player.temporaryBadgeExpiresAt,
+    showcaseVehicleIds: clampShowcaseVehicleIds(player.showcaseVehicleIds),
     locale: player.locale ?? 'tr',
     tutorialVersion: player.tutorialVersion,
     tutorialCompletedSteps: player.tutorialCompletedSteps ?? [],
@@ -64,7 +79,7 @@ function toClientPlayer(player: NonNullable<Awaited<ReturnType<typeof currentPla
           foundedAt: new Date(player.gallery.foundedAt).toISOString(),
           theme: player.gallery.theme,
           plateText: player.gallery.plateText,
-          logoText: player.gallery.logoText ?? 'SS',
+          logoText: player.gallery.logoText ?? 'SA',
           announcement: player.gallery.announcement,
           ownedCustomizationIds: player.gallery.ownedCustomizationIds ?? [],
           equippedCustomizationIds: player.gallery.equippedCustomizationIds ?? [],
@@ -90,6 +105,8 @@ function toClientPlayer(player: NonNullable<Awaited<ReturnType<typeof currentPla
       amount: e.amount,
       createdAt: new Date(e.createdAt).toISOString(),
     })),
+    deletionRequestedAt: player.deletionRequestedAt,
+    deletionDeadlineAt: player.deletionDeadlineAt,
   };
 }
 
@@ -97,185 +114,429 @@ function toClientPlayer(player: NonNullable<Awaited<ReturnType<typeof currentPla
 export const me = query({
   args: {},
   handler: async (ctx) => {
-    const player = await currentPlayer(ctx);
+    const player = await currentPlayerIncludingDeletion(ctx);
     if (!player) return null;
-    const owned = await ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', player._id)).collect();
+    const owned = await ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', player._id)).take(200);
+    const follows = await ctx.db.query('playerFollows').withIndex('by_follower', (q) => q.eq('followerId', player._id)).take(DIRECTORY_LIMIT);
+    const followingPlayerIds = follows.length > 0 ? follows.map((follow) => follow.followedId) : player.followingPlayerIds;
     const specialUnlocks = owned.filter((vehicle) => vehicle.rarity !== 'standard').flatMap((vehicle) => ['collector', `vehicle:${vehicle.gameId}`]);
-    return toClientPlayer(player, specialUnlocks);
+    return toClientPlayer(player, specialUnlocks, followingPlayerIds);
   },
 });
 
-export const deleteAccount = mutation({
-  args: {},
+const DELETION_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
+// Ürün kuralları tek oyuncunun aktif ilan/garaj sayısını bunun altında tutar;
+// beklenmedik eski/import verileri için sıfır gecikmeli devam işi yine çalışır.
+const ACCOUNT_ARCHIVE_BATCH = 100;
+
+async function archiveAccountBatch(ctx: MutationCtx, playerId: Id<'players'>, requestedAt: number, deadlineAt: number) {
+  const playerIdString = playerId as string;
+  const listings = await ctx.db.query('listings').withIndex('by_seller_status', (q) => q.eq('sellerId', playerIdString).eq('status', 'active')).take(ACCOUNT_ARCHIVE_BATCH);
+  for (const listing of listings) {
+    await rejectActiveOffers(ctx, listing.gameId);
+    await setListingStatus(ctx, listing._id, 'closed');
+  }
+  const consignedListings = await ctx.db.query('listings').withIndex('by_consignor_status', (q) => q.eq('consignedById', playerId).eq('status', 'active')).take(ACCOUNT_ARCHIVE_BATCH);
+  for (const listing of consignedListings) {
+    if (listing.status !== 'active') continue;
+    await rejectActiveOffers(ctx, listing.gameId);
+    await setListingStatus(ctx, listing._id, 'closed');
+  }
+  const vehicles = await ctx.db.query('vehicles').withIndex('by_owner_deletionArchiveState', (q) => q.eq('ownerId', playerIdString).eq('deletionArchiveState', undefined)).take(ACCOUNT_ARCHIVE_BATCH);
+  for (const vehicle of vehicles) {
+    await ctx.db.patch(vehicle._id, {
+      deletionArchiveState: 'grace',
+      deletionArchivedAt: requestedAt,
+      deletionDeadlineAt: deadlineAt,
+      eligibleForReplenishment: false,
+    });
+  }
+  return listings.length === ACCOUNT_ARCHIVE_BATCH || consignedListings.length === ACCOUNT_ARCHIVE_BATCH || vehicles.length === ACCOUNT_ARCHIVE_BATCH;
+}
+
+async function restoreVehicleBatch(ctx: MutationCtx, playerId: Id<'players'>) {
+  const archived = await ctx.db.query('vehicles').withIndex('by_owner_deletionArchiveState', (q) => q.eq('ownerId', playerId).eq('deletionArchiveState', 'grace')).take(ACCOUNT_ARCHIVE_BATCH);
+  for (const vehicle of archived) await ctx.db.patch(vehicle._id, { deletionArchiveState: undefined, deletionArchivedAt: undefined, deletionDeadlineAt: undefined, deletionTombstoneId: undefined, eligibleForReplenishment: undefined });
+  return archived.length === ACCOUNT_ARCHIVE_BATCH;
+}
+
+export const continueAccountArchive = internalMutation({
+  args: { playerId: v.id('players'), requestedAt: v.number(), deadlineAt: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const player = await ctx.db.get(args.playerId);
+    if (!player || player.deletionRequestedAt !== args.requestedAt || player.accountStatus === 'deleted') return null;
+    if (await archiveAccountBatch(ctx, args.playerId, args.requestedAt, args.deadlineAt)) {
+      await ctx.scheduler.runAfter(0, internal.players.continueAccountArchive, args);
+    }
+    return null;
+  },
+});
+
+export const continueAccountRestore = internalMutation({
+  args: { playerId: v.id('players'), lifecycleToken: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const player = await ctx.db.get(args.playerId);
+    if (!player || player.accountStatus !== 'active' || player.accountLifecycleToken !== args.lifecycleToken) return null;
+    if (await restoreVehicleBatch(ctx, args.playerId)) {
+      await ctx.scheduler.runAfter(0, internal.players.continueAccountRestore, args);
+    } else {
+      await ctx.db.patch(args.playerId, { accountLifecycleToken: undefined });
+    }
+    return null;
+  },
+});
+
+export const requestAccountDeletion = mutation({
+  args: { confirm: v.literal('HESABIMI SİL') },
+  returns: v.object({ requestedAt: v.number(), deadlineAt: v.number() }),
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error('Oturum bulunamadı.');
     const player = await ctx.db.query('players').withIndex('by_user', (q) => q.eq('userId', userId)).unique();
+    if (!player || player.accountStatus === 'deleted') throw new Error('Oyuncu profili bulunamadı.');
+    if (player.deletionRequestedAt) {
+      return { requestedAt: player.deletionRequestedAt, deadlineAt: player.deletionDeadlineAt ?? player.deletionRequestedAt + DELETION_GRACE_MS };
+    }
+    const requestedAt = Date.now();
+    const deadlineAt = requestedAt + DELETION_GRACE_MS;
+    await ctx.db.patch(player._id, { deletionRequestedAt: requestedAt, deletionDeadlineAt: deadlineAt, accountStatus: 'deletion_pending', accountLifecycleToken: undefined, pushTokens: undefined });
+    const pushRegistrations = await ctx.db.query('pushTokenRegistrations').withIndex('by_player', (q) => q.eq('playerId', player._id)).take(100);
+    for (const registration of pushRegistrations) await ctx.db.delete(registration._id);
+    await ctx.db.insert('accountLifecycleEvents', { playerId: player._id, action: 'deletion_requested', occurredAt: requestedAt, deadlineAt });
+    if (await archiveAccountBatch(ctx, player._id, requestedAt, deadlineAt)) {
+      await ctx.scheduler.runAfter(0, internal.players.continueAccountArchive, { playerId: player._id, requestedAt, deadlineAt });
+    }
+    return { requestedAt, deadlineAt };
+  },
+});
 
-    if (player) {
-      const playerId = player._id;
-      const playerIdString = playerId as string;
-      const deletedName = 'Silinmiş Oyuncu';
+export const restoreAccount = mutation({
+  args: { confirm: v.literal('ONAYLIYORUM') },
+  returns: v.object({ restored: v.boolean() }),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error('Oturum bulunamadı.');
+    const player = await ctx.db.query('players').withIndex('by_user', (q) => q.eq('userId', userId)).unique();
+    if (!player || player.accountStatus === 'deleted') throw new Error('Bu hesap kalıcı olarak silinmiş ve geri açılamaz.');
+    if (!player.deletionRequestedAt) return { restored: false };
+    const deadlineAt = player.deletionDeadlineAt ?? player.deletionRequestedAt + DELETION_GRACE_MS;
+    if (Date.now() >= deadlineAt) throw new Error('30 günlük hesap kurtarma süresi sona erdi.');
+    const authSessionId = await getAuthSessionId(ctx);
+    const authSession = authSessionId ? await ctx.db.get(authSessionId) : null;
+    if (!authSession || authSession.userId !== userId || authSession._creationTime <= player.deletionRequestedAt) {
+      throw new Error('ACCOUNT_RELOGIN_REQUIRED: Hesabı geri açmak için çıkış yapıp yeniden giriş yapmalısınız.');
+    }
+    const lifecycleToken = crypto.randomUUID();
+    await ctx.db.patch(player._id, { deletionRequestedAt: undefined, deletionDeadlineAt: undefined, accountStatus: 'active', accountLifecycleToken: lifecycleToken });
+    if (await restoreVehicleBatch(ctx, player._id)) await ctx.scheduler.runAfter(0, internal.players.continueAccountRestore, { playerId: player._id, lifecycleToken });
+    else await ctx.db.patch(player._id, { accountLifecycleToken: undefined });
+    await ctx.db.insert('accountLifecycleEvents', { playerId: player._id, action: 'restored', occurredAt: Date.now() });
+    return { restored: true };
+  },
+});
 
-      const listings = await ctx.db.query('listings').withIndex('by_seller', (q) => q.eq('sellerId', playerIdString)).collect();
-      for (const listing of listings) {
-        if (listing.status === 'active') await rejectActiveOffers(ctx, listing.gameId);
-        await ctx.db.patch(listing._id, { status: 'closed', sellerName: deletedName });
+export const processSoftDeletions = internalMutation({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx) => {
+    const now = Date.now();
+    const playersToHardDelete = await ctx.db
+      .query('players')
+      .withIndex('by_deletionDeadlineAt', (q) => q.gte('deletionDeadlineAt', 0).lt('deletionDeadlineAt', now))
+      .take(25);
+      
+    for (const player of playersToHardDelete) {
+      const existingJob = await ctx.db
+        .query('accountDeletionJobs')
+        .withIndex('by_user', (q) => q.eq('userId', player.userId))
+        .order('desc')
+        .first();
+        
+      if (existingJob && existingJob.status !== 'completed') continue;
+      
+      const tombstoneId = `deleted:${crypto.randomUUID()}`;
+      const jobId = await ctx.db.insert('accountDeletionJobs', {
+        userId: player.userId,
+        playerId: player._id,
+        status: 'queued',
+        createdAt: now,
+        updatedAt: now,
+        tombstoneId,
+      });
+      await ctx.db.insert('accountDeletionTombstones', { tombstoneId, deletedAt: now, transactionsPreserved: false, messagesAnonymized: false, vehiclesArchived: false });
+      await ctx.scheduler.runAfter(0, internal.players.processAccountDeletion, { jobId });
+    }
+    return playersToHardDelete.length;
+  }
+});
+
+export const processAccountDeletion = internalMutation({
+  args: { jobId: v.id('accountDeletionJobs') },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const job = await ctx.db.get(args.jobId);
+    if (!job || job.status === 'completed') return true;
+    const playerId = job.playerId;
+    const playerIdString = playerId as string | undefined;
+    const tombstone = job.tombstoneId ?? `deleted:${job._id}`;
+    const deletedName = 'Hesap kaldırıldı';
+    const phase = job.phase ?? 'listings';
+    const BATCH = 50;
+    const phases = [
+      'listings', 'mediaUploads', 'uploadIntents', 'adminUploadIntents', 'vehicles', 'txBuyer', 'txSeller', 'txGallery',
+      'promotions', 'favorites', 'priceAlerts', 'weeklyMissionClaims',
+      'dailyRewards', 'notifications', 'pushDeliveries', 'pushRegistrations', 'weeklyStats', 'weeklyRewards', 'inspections', 'reports',
+      'contentReporter', 'contentSubject', 'offersBuyer', 'offersSeller', 'threadsP1', 'threadsP2',
+      'support', 'dealsGallery', 'dealsSeller', 'buyRequests', 'reviewsReviewer', 'reviewsReviewee',
+      'blocksOut', 'blocksIn', 'legacyFollows', 'followsOut', 'followsIn', 'playersScan',
+      'contestEntries', 'contestVotes', 'contestResults', 'listingStats', 'rateLimits', 'legal',
+      'mfaCredentials', 'mfaEnrollments', 'mfaSessions', 'mfaRateLimits', 'auth', 'final',
+    ] as const;
+    type Phase = (typeof phases)[number];
+    const advance = async () => {
+      const next = phases[phases.indexOf(phase as Phase) + 1] ?? 'final';
+      await ctx.db.patch(job._id, { status: 'running', phase: next, cursor: undefined, updatedAt: Date.now() });
+      await ctx.scheduler.runAfter(0, internal.players.processAccountDeletion, { jobId: job._id });
+      return false;
+    };
+    const repeat = async (cursor?: string) => {
+      await ctx.db.patch(job._id, { status: 'running', phase, cursor, updatedAt: Date.now() });
+      await ctx.scheduler.runAfter(0, internal.players.processAccountDeletion, { jobId: job._id });
+      return false;
+    };
+    const finishBatch = async (count: number) => count === BATCH ? repeat() : advance();
+    if (!playerId || !playerIdString) {
+      if (phase !== 'auth' && phase !== 'final') return advance();
+    }
+
+    if (phase === 'listings') {
+      const docs = await ctx.db.query('listings').withIndex('by_seller', (q) => q.eq('sellerId', playerIdString!)).take(BATCH);
+      for (const doc of docs) {
+        for (const storageId of doc.mediaStorageIds ?? []) await ctx.storage.delete(storageId);
+        await setListingStatus(ctx, doc._id, 'closed');
+        await ctx.db.patch(doc._id, { sellerId: tombstone, sellerName: deletedName, description: undefined, sellerDeclaration: undefined, mediaStorageIds: undefined, mediaCount: 0 });
       }
-
-      const vehicles = await ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', playerIdString)).collect();
-      for (const vehicle of vehicles) {
-        await ctx.db.patch(vehicle._id, { ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı', ownershipHistory: vehicle.ownershipHistory.map((record) => record.ownerId === playerIdString ? { ...record, ownerName: deletedName } : record) });
+      return finishBatch(docs.length);
+    }
+    if (phase === 'mediaUploads') {
+      const docs = await ctx.db.query('listingMediaUploads').withIndex('by_player', (q) => q.eq('playerId', playerId!)).take(BATCH);
+      for (const doc of docs) { await ctx.storage.delete(doc.storageId); await ctx.db.delete(doc._id); }
+      return finishBatch(docs.length);
+    }
+    if (phase === 'uploadIntents') {
+      const docs = await ctx.db.query('listingUploadIntents').withIndex('by_player', (q) => q.eq('playerId', playerId!)).take(BATCH);
+      for (const doc of docs) await ctx.db.delete(doc._id);
+      return finishBatch(docs.length);
+    }
+    if (phase === 'adminUploadIntents') {
+      const docs = await ctx.db.query('adminUploadIntents').withIndex('by_adminId_and_expiresAt', (q) => q.eq('adminId', playerId!)).take(BATCH);
+      for (const doc of docs) {
+        if (doc.storageId && !doc.consumedAt) await ctx.storage.delete(doc.storageId).catch(() => undefined);
+        await ctx.db.delete(doc._id);
       }
-
-      // İşlem defteri oyun ekonomisinin bütünlüğü için tutulur; kişisel görünen adlar anonimleştirilir.
-      const transactions = [
-        ...(await ctx.db.query('transactions').withIndex('by_buyer', (q) => q.eq('buyerId', playerIdString)).collect()),
-        ...(await ctx.db.query('transactions').withIndex('by_seller', (q) => q.eq('sellerId', playerIdString)).collect()),
-        ...(await ctx.db.query('transactions').withIndex('by_gallery', (q) => q.eq('galleryId', playerIdString)).collect()),
-      ];
-      for (const transaction of new Map(transactions.map((item) => [item._id, item])).values()) {
-        await ctx.db.patch(transaction._id, {
-          buyerName: transaction.buyerId === playerIdString ? deletedName : transaction.buyerName,
-          sellerName: transaction.sellerId === playerIdString ? deletedName : transaction.sellerName,
+      return finishBatch(docs.length);
+    }
+    if (phase === 'vehicles') {
+      const docs = await ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', playerIdString!)).take(BATCH);
+      for (const doc of docs) await ctx.db.patch(doc._id, {
+        ownerType: 'system',
+        ownerId: 'deletion-archive',
+        ownerName: deletedName,
+        deletionArchiveState: 'pool',
+        deletionArchivedAt: Date.now(),
+        deletionDeadlineAt: undefined,
+        deletionTombstoneId: tombstone,
+        eligibleForReplenishment: true,
+        ownershipHistory: doc.ownershipHistory.map((record) => record.ownerId === playerIdString ? { ...record, ownerId: tombstone, ownerName: deletedName } : record),
+      });
+      return finishBatch(docs.length);
+    }
+    if (phase === 'txBuyer' || phase === 'txSeller' || phase === 'txGallery') {
+      const docs = phase === 'txBuyer'
+        ? await ctx.db.query('transactions').withIndex('by_buyer', (q) => q.eq('buyerId', playerIdString!)).take(BATCH)
+        : phase === 'txSeller'
+          ? await ctx.db.query('transactions').withIndex('by_seller', (q) => q.eq('sellerId', playerIdString!)).take(BATCH)
+          : await ctx.db.query('transactions').withIndex('by_gallery', (q) => q.eq('galleryId', playerIdString!)).take(BATCH);
+      for (const doc of docs) await ctx.db.patch(doc._id, phase === 'txBuyer'
+        ? { buyerId: tombstone, buyerName: deletedName }
+        : phase === 'txSeller' ? { sellerId: tombstone, sellerName: deletedName } : { galleryId: tombstone });
+      return finishBatch(docs.length);
+    }
+    const deletePhases: Partial<Record<Phase, { table: string; index: string; field: string; value: unknown }>> = playerId ? {
+      promotions: { table: 'promotions', index: 'by_player', field: 'playerId', value: playerId },
+      favorites: { table: 'favorites', index: 'by_player', field: 'playerId', value: playerId },
+      priceAlerts: { table: 'priceAlerts', index: 'by_player', field: 'playerId', value: playerId },
+      weeklyMissionClaims: { table: 'weeklyMissionClaims', index: 'by_player', field: 'playerId', value: playerId },
+      dailyRewards: { table: 'dailyRewards', index: 'by_player', field: 'playerId', value: playerId },
+      notifications: { table: 'notifications', index: 'by_player', field: 'playerId', value: playerId },
+      pushDeliveries: { table: 'pushDeliveries', index: 'by_player', field: 'playerId', value: playerId },
+      pushRegistrations: { table: 'pushTokenRegistrations', index: 'by_player', field: 'playerId', value: playerId },
+      weeklyStats: { table: 'weeklyLeaderboardStats', index: 'by_playerId', field: 'playerId', value: playerId },
+      weeklyRewards: { table: 'weeklyLeaderboardRewards', index: 'by_playerId_and_weekKey', field: 'playerId', value: playerId },
+      inspections: { table: 'inspections', index: 'by_requester', field: 'requestedBy', value: playerId },
+      reports: { table: 'reports', index: 'by_reporter', field: 'reporterId', value: playerId },
+      contentReporter: { table: 'contentReports', index: 'by_reporter', field: 'reporterId', value: playerId },
+      contentSubject: { table: 'contentReports', index: 'by_subject', field: 'targetPlayerId', value: playerId },
+      offersBuyer: { table: 'offers', index: 'by_buyer', field: 'buyerId', value: playerId },
+      offersSeller: { table: 'offers', index: 'by_seller', field: 'sellerId', value: playerIdString },
+      dealsGallery: { table: 'galleryDeals', index: 'by_gallery', field: 'galleryOwnerId', value: playerId },
+      dealsSeller: { table: 'galleryDeals', index: 'by_seller', field: 'sellerId', value: playerId },
+      buyRequests: { table: 'buyRequests', index: 'by_gallery', field: 'galleryOwnerId', value: playerId },
+      blocksOut: { table: 'playerBlocks', index: 'by_blocker', field: 'blockerId', value: playerId },
+      blocksIn: { table: 'playerBlocks', index: 'by_blocked', field: 'blockedId', value: playerId },
+      contestVotes: { table: 'contestVotes', index: 'by_voter', field: 'voterId', value: playerId },
+    } : {};
+    const deletion = deletePhases[phase as Phase];
+    if (deletion) {
+      const db = ctx.db as any;
+      const docs = await db.query(deletion.table).withIndex(deletion.index, (q: any) => q.eq(deletion.field, deletion.value)).take(BATCH);
+      for (const doc of docs) await ctx.db.delete(doc._id);
+      return finishBatch(docs.length);
+    }
+    if (phase === 'threadsP1' || phase === 'threadsP2') {
+      const docs = phase === 'threadsP1'
+        ? await ctx.db.query('messageThreads').withIndex('by_p1_updatedAt', (q) => q.eq('participant1Id', playerIdString!)).take(BATCH)
+        : await ctx.db.query('messageThreads').withIndex('by_p2_updatedAt', (q) => q.eq('participant2Id', playerIdString!)).take(BATCH);
+      for (const doc of docs) {
+        const isP1 = phase === 'threadsP1';
+        await ctx.db.patch(doc._id, {
+          ...(isP1 ? { participant1Id: tombstone, participant1Name: deletedName } : { participant2Id: tombstone, participant2Name: deletedName }),
+          hiddenForIds: doc.hiddenForIds?.map((id) => id === playerIdString ? tombstone : id),
+          messages: doc.messages.map((message) => message.senderId === playerIdString
+            ? { ...message, senderId: tombstone, senderName: deletedName, readByIds: message.readByIds.map((id) => id === playerIdString ? tombstone : id) }
+            : { ...message, readByIds: message.readByIds.map((id) => id === playerIdString ? tombstone : id) }),
         });
       }
-
-      // Açık artırma geçmişi de sonuç doğruluğu korunarak anonimleştirilir.
-      const auctions = await ctx.db.query('auctions').collect();
-      for (const auction of auctions) {
-        const sellerDeleted = auction.sellerId === playerIdString;
-        const highestBid = [...auction.bids].sort((a, b) => b.amount - a.amount || a.placedAt - b.placedAt)[0];
-        const deletedPlayerIsLeader = highestBid?.bidderId === playerId;
-        const bids = auction.bids.map((bid) => bid.bidderId === playerId ? { ...bid, bidderName: deletedName } : bid);
-        const winnerDeleted = auction.winnerId === playerIdString;
-        if (auction.status !== 'ended' && (sellerDeleted || deletedPlayerIsLeader)) {
-          if (highestBid && highestBid.bidderId !== playerId) {
-            const bidder = await ctx.db.get(highestBid.bidderId);
-            if (bidder) await ctx.db.patch(bidder._id, { reservedBalance: Math.max(0, (bidder.reservedBalance ?? 0) - highestBid.amount) });
-          }
-          await ctx.db.patch(auction._id, {
-            status: 'ended', settledAt: Date.now(), winnerId: undefined, winnerName: undefined,
-            winningPrice: undefined, sellerName: sellerDeleted ? deletedName : auction.sellerName, bids,
-          });
-          continue;
-        }
-        if (sellerDeleted || winnerDeleted || bids.some((bid, index) => bid.bidderName !== auction.bids[index]?.bidderName)) {
-          await ctx.db.patch(auction._id, {
-            sellerName: sellerDeleted ? deletedName : auction.sellerName,
-            winnerName: winnerDeleted ? deletedName : auction.winnerName,
-            bids,
-          });
-        }
-      }
-
-      const deleteByPlayer = async (table: 'promotions' | 'favorites' | 'priceAlerts' | 'weeklyMissionClaims' | 'dailyRewards' | 'notifications') => {
-        const docs = await ctx.db.query(table).withIndex('by_player', (q) => q.eq('playerId', playerId)).collect();
-        for (const doc of docs) await ctx.db.delete(doc._id);
-      };
-      for (const table of ['promotions', 'favorites', 'priceAlerts', 'weeklyMissionClaims', 'dailyRewards', 'notifications'] as const) await deleteByPlayer(table);
-
-      const inspections = await ctx.db.query('inspections').withIndex('by_requester', (q) => q.eq('requestedBy', playerId)).collect();
-      for (const doc of inspections) await ctx.db.delete(doc._id);
-      const reports = await ctx.db.query('reports').withIndex('by_reporter', (q) => q.eq('reporterId', playerId)).collect();
-      for (const doc of reports) await ctx.db.delete(doc._id);
-      const contentReports = [
-        ...(await ctx.db.query('contentReports').withIndex('by_reporter', (q) => q.eq('reporterId', playerId)).collect()),
-        ...(await ctx.db.query('contentReports').withIndex('by_subject', (q) => q.eq('targetPlayerId', playerId)).collect()),
-      ];
-      for (const doc of new Map(contentReports.map((item) => [item._id, item])).values()) await ctx.db.delete(doc._id);
-
-      const offers = [
-        ...(await ctx.db.query('offers').withIndex('by_buyer', (q) => q.eq('buyerId', playerId)).collect()),
-        ...(await ctx.db.query('offers').withIndex('by_seller', (q) => q.eq('sellerId', playerIdString)).collect()),
-      ];
-      for (const doc of new Map(offers.map((item) => [item._id, item])).values()) await ctx.db.delete(doc._id);
-
-      const threads = [
-        ...(await ctx.db.query('messageThreads').withIndex('by_buyer', (q) => q.eq('buyerId', playerId)).collect()),
-        ...(await ctx.db.query('messageThreads').withIndex('by_seller', (q) => q.eq('sellerId', playerIdString)).collect()),
-      ];
-      for (const doc of new Map(threads.map((item) => [item._id, item])).values()) await ctx.db.delete(doc._id);
-
-      const deals = [
-        ...(await ctx.db.query('galleryDeals').withIndex('by_gallery', (q) => q.eq('galleryOwnerId', playerId)).collect()),
-        ...(await ctx.db.query('galleryDeals').withIndex('by_seller', (q) => q.eq('sellerId', playerId)).collect()),
-      ];
-      for (const doc of new Map(deals.map((item) => [item._id, item])).values()) await ctx.db.delete(doc._id);
-      const requests = await ctx.db.query('buyRequests').withIndex('by_gallery', (q) => q.eq('galleryOwnerId', playerId)).collect();
-      for (const doc of requests) await ctx.db.delete(doc._id);
-
-      const reviews = [
-        ...(await ctx.db.query('reviews').withIndex('by_reviewer', (q) => q.eq('reviewerId', playerId)).collect()),
-        ...(await ctx.db.query('reviews').withIndex('by_reviewee', (q) => q.eq('revieweeId', playerId)).collect()),
-      ];
-      const affectedRevieweeIds = [...new Set(reviews.filter((review) => review.revieweeId !== playerId).map((review) => review.revieweeId))];
-      for (const doc of new Map(reviews.map((item) => [item._id, item])).values()) await ctx.db.delete(doc._id);
-      for (const revieweeId of affectedRevieweeIds) {
-        const reviewee = await ctx.db.get(revieweeId);
-        if (!reviewee) continue;
-        const remaining = await ctx.db.query('reviews').withIndex('by_reviewee', (q) => q.eq('revieweeId', revieweeId)).collect();
+      return finishBatch(docs.length);
+    }
+    if (phase === 'support') {
+      const thread = await ctx.db.query('supportThreads').withIndex('by_player', (q) => q.eq('playerId', playerId!)).first();
+      if (!thread) return advance();
+      const messages = await ctx.db.query('supportMessages').withIndex('by_thread', (q) => q.eq('threadId', thread._id)).take(BATCH);
+      for (const message of messages) await ctx.db.delete(message._id);
+      if (messages.length < BATCH) await ctx.db.delete(thread._id);
+      return repeat();
+    }
+    if (phase === 'reviewsReviewer' || phase === 'reviewsReviewee') {
+      const docs = phase === 'reviewsReviewer'
+        ? await ctx.db.query('reviews').withIndex('by_reviewer', (q) => q.eq('reviewerId', playerId!)).take(BATCH)
+        : await ctx.db.query('reviews').withIndex('by_reviewee', (q) => q.eq('revieweeId', playerId!)).take(BATCH);
+      const affected = [...new Set(docs.filter((review) => review.revieweeId !== playerId).map((review) => review.revieweeId))];
+      for (const doc of docs) await ctx.db.delete(doc._id);
+      for (const revieweeId of affected) {
+        const remaining = await ctx.db.query('reviews').withIndex('by_reviewee', (q) => q.eq('revieweeId', revieweeId)).take(500);
         const average = remaining.length ? remaining.reduce((sum, review) => sum + review.rating, 0) / remaining.length : 0;
         await ctx.db.patch(revieweeId, { reputationReviewCount: remaining.length, reputationRating: Math.round(average * 10) / 10 });
       }
-
-      const blocks = [
-        ...(await ctx.db.query('playerBlocks').withIndex('by_blocker', (q) => q.eq('blockerId', playerId)).collect()),
-        ...(await ctx.db.query('playerBlocks').withIndex('by_blocked', (q) => q.eq('blockedId', playerId)).collect()),
-      ];
-      for (const doc of new Map(blocks.map((item) => [item._id, item])).values()) await ctx.db.delete(doc._id);
-      for (const followedId of player.followingPlayerIds) {
+      return finishBatch(docs.length);
+    }
+    if (phase === 'legacyFollows') {
+      const player = await ctx.db.get(playerId!);
+      for (const followedId of player?.followingPlayerIds ?? []) {
         const followed = await ctx.db.get(followedId);
         if (followed) await ctx.db.patch(followed._id, { followerCount: Math.max(0, followed.followerCount - 1) });
       }
-      const players = await ctx.db.query('players').collect();
-      for (const other of players) {
-        if (other._id !== playerId && other.followingPlayerIds.includes(playerId)) {
-          await ctx.db.patch(other._id, { followingPlayerIds: other.followingPlayerIds.filter((id) => id !== playerId) });
+      return advance();
+    }
+    if (phase === 'followsOut' || phase === 'followsIn') {
+      const docs = phase === 'followsOut'
+        ? await ctx.db.query('playerFollows').withIndex('by_follower', (q) => q.eq('followerId', playerId!)).take(BATCH)
+        : await ctx.db.query('playerFollows').withIndex('by_followed', (q) => q.eq('followedId', playerId!)).take(BATCH);
+      for (const follow of docs) {
+        if (phase === 'followsOut') {
+          const followed = await ctx.db.get(follow.followedId);
+          if (followed) await ctx.db.patch(followed._id, { followerCount: Math.max(0, followed.followerCount - 1) });
+        }
+        await ctx.db.delete(follow._id);
+      }
+      return finishBatch(docs.length);
+    }
+    if (phase === 'playersScan' || phase === 'listingStats' || phase === 'rateLimits') {
+      const db = ctx.db as any;
+      const table = phase === 'playersScan' ? 'players' : phase === 'listingStats' ? 'listingStats' : 'rateLimits';
+      const page = await db.query(table).paginate({ cursor: job.cursor ?? null, numItems: 100 });
+      for (const doc of page.page) {
+        if (phase === 'playersScan' && doc._id !== playerId && doc.followingPlayerIds.includes(playerId)) await ctx.db.patch(doc._id, { followingPlayerIds: doc.followingPlayerIds.filter((id: Id<'players'>) => id !== playerId) });
+        if (phase === 'listingStats' && doc.recentViewerIds?.includes(playerId)) await ctx.db.patch(doc._id, { recentViewerIds: doc.recentViewerIds.filter((id: Id<'players'>) => id !== playerId) });
+        if (phase === 'rateLimits' && doc.key.startsWith(`${playerIdString}:`)) await ctx.db.delete(doc._id);
+      }
+      return page.isDone ? advance() : repeat(page.continueCursor);
+    }
+    if (phase === 'contestEntries') {
+      const entry = await ctx.db.query('contestEntries').withIndex('by_player', (q) => q.eq('playerId', playerId!)).first();
+      if (!entry) return advance();
+      const votes = await ctx.db.query('contestVotes').withIndex('by_entryId', (q) => q.eq('entryId', entry._id)).take(BATCH);
+      for (const vote of votes) await ctx.db.delete(vote._id);
+      if (votes.length < BATCH) await ctx.db.delete(entry._id);
+      return repeat();
+    }
+    if (phase === 'contestResults') {
+      const docs = await ctx.db.query('contestResults').withIndex('by_winner', (q) => q.eq('winnerPlayerId', playerId!)).take(BATCH);
+      for (const doc of docs) await ctx.db.patch(doc._id, { winnerName: deletedName, galleryName: deletedName, winnerPlayerId: undefined });
+      return finishBatch(docs.length);
+    }
+    if (phase === 'legal') {
+      const docs = await ctx.db.query('legalAcceptances').withIndex('by_user', (q) => q.eq('userId', job.userId)).take(BATCH);
+      for (const doc of docs) await ctx.db.delete(doc._id);
+      return finishBatch(docs.length);
+    }
+    if (phase === 'mfaCredentials' || phase === 'mfaEnrollments' || phase === 'mfaSessions' || phase === 'mfaRateLimits') {
+      const docs = phase === 'mfaCredentials'
+        ? await ctx.db.query('adminMfaCredentials').withIndex('by_player', (q) => q.eq('playerId', playerId!)).take(BATCH)
+        : phase === 'mfaEnrollments'
+          ? await ctx.db.query('adminMfaEnrollments').withIndex('by_player', (q) => q.eq('playerId', playerId!)).take(BATCH)
+          : phase === 'mfaSessions'
+            ? await ctx.db.query('adminMfaSessions').withIndex('by_player', (q) => q.eq('playerId', playerId!)).take(BATCH)
+            : await ctx.db.query('adminMfaRateLimits').withIndex('by_player', (q) => q.eq('playerId', playerId!)).take(BATCH);
+      for (const doc of docs) await ctx.db.delete(doc._id);
+      return finishBatch(docs.length);
+    }
+    if (phase === 'auth') {
+      const session = await ctx.db.query('authSessions').withIndex('userId', (q) => q.eq('userId', job.userId)).first();
+      if (session) {
+        const tokens = await ctx.db.query('authRefreshTokens').withIndex('sessionId', (q) => q.eq('sessionId', session._id)).take(100);
+        for (const token of tokens) await ctx.db.delete(token._id);
+        if (tokens.length < 100) {
+          const verifiers = await ctx.db.query('authVerifiers').take(500);
+          for (const verifier of verifiers) if (verifier.sessionId === session._id) await ctx.db.delete(verifier._id);
+          await ctx.db.delete(session._id);
+        }
+        return repeat();
+      }
+      const account = await ctx.db.query('authAccounts').withIndex('userIdAndProvider', (q) => q.eq('userId', job.userId)).first();
+      if (account) {
+        const codes = await ctx.db.query('authVerificationCodes').withIndex('accountId', (q) => q.eq('accountId', account._id)).take(100);
+        for (const code of codes) await ctx.db.delete(code._id);
+        if (codes.length < 100) await ctx.db.delete(account._id);
+        return repeat();
+      }
+      return advance();
+    }
+    if (phase === 'final') {
+      const completedAt = Date.now();
+      const existingTombstone = await ctx.db.query('accountDeletionTombstones').withIndex('by_tombstoneId', (q) => q.eq('tombstoneId', tombstone)).unique();
+      if (existingTombstone) await ctx.db.patch(existingTombstone._id, { deletedAt: completedAt, transactionsPreserved: true, messagesAnonymized: true, vehiclesArchived: true });
+      else await ctx.db.insert('accountDeletionTombstones', { tombstoneId: tombstone, deletedAt: completedAt, transactionsPreserved: true, messagesAnonymized: true, vehiclesArchived: true });
+      if (playerId) {
+        const player = await ctx.db.get(playerId);
+        if (player) {
+          await ctx.db.patch(playerId, {
+            role: 'player', accountStatus: 'deleted', deletionRequestedAt: undefined, deletionDeadlineAt: undefined, accountLifecycleToken: undefined,
+            displayName: deletedName, username: `deleted-${String(playerId).slice(-12)}`, avatarInitials: 'HK', avatarStyle: 'driver', unlockedAvatarStyles: [], city: '',
+            balance: 0, reputationRating: 0, reputationReviewCount: 0, followerCount: 0, followingPlayerIds: [], achievements: [], profileFrame: 'default', unlockedProfileFrames: [],
+            equippedBadgeId: undefined, temporaryBadgeId: undefined, temporaryBadgeExpiresAt: undefined, showcaseVehicleIds: [], pushTokens: undefined, iapAccountToken: undefined,
+            gallery: undefined, garageContestAwards: undefined, xpEvents: undefined, banReason: undefined, bannedUntil: undefined,
+          });
+          await ctx.db.insert('accountLifecycleEvents', { playerId, action: 'permanently_deleted', occurredAt: completedAt });
         }
       }
-
-      const contestEntries = await ctx.db.query('contestEntries').withIndex('by_player', (q) => q.eq('playerId', playerId)).collect();
-      for (const entry of contestEntries) {
-        const votes = await ctx.db.query('contestVotes').withIndex('by_week', (q) => q.eq('weekKey', entry.weekKey)).collect();
-        for (const vote of votes) if (vote.entryId === entry._id) await ctx.db.delete(vote._id);
-        await ctx.db.delete(entry._id);
-      }
-      const contestVotes = await ctx.db.query('contestVotes').withIndex('by_voter', (q) => q.eq('voterId', playerId)).collect();
-      for (const vote of contestVotes) await ctx.db.delete(vote._id);
-      const contestResults = await ctx.db.query('contestResults').withIndex('by_winner', (q) => q.eq('winnerPlayerId', playerId)).collect();
-      for (const result of contestResults) await ctx.db.patch(result._id, { winnerName: deletedName, galleryName: deletedName });
-
-      const listingStats = await ctx.db.query('listingStats').collect();
-      for (const stats of listingStats) {
-        if (stats.recentViewerIds?.includes(playerId)) {
-          await ctx.db.patch(stats._id, { recentViewerIds: stats.recentViewerIds.filter((id) => id !== playerId) });
-        }
-      }
-      const rateLimits = await ctx.db.query('rateLimits').collect();
-      for (const limit of rateLimits) if (limit.key.startsWith(`${playerIdString}:`)) await ctx.db.delete(limit._id);
-
-      const legal = await ctx.db.query('legalAcceptances').withIndex('by_user', (q) => q.eq('userId', userId)).collect();
-      for (const doc of legal) await ctx.db.delete(doc._id);
-      await ctx.db.delete(playerId);
+      if (await ctx.db.get(job.userId)) await ctx.db.delete(job.userId);
+      await ctx.db.patch(job._id, { status: 'completed', phase: 'final', cursor: undefined, updatedAt: completedAt, completedAt, tombstoneId: tombstone });
+      return true;
     }
-
-    const sessions = await ctx.db.query('authSessions').withIndex('userId', (q) => q.eq('userId', userId)).collect();
-    for (const session of sessions) {
-      const refreshTokens = await ctx.db.query('authRefreshTokens').withIndex('sessionId', (q) => q.eq('sessionId', session._id)).collect();
-      for (const token of refreshTokens) await ctx.db.delete(token._id);
-      const verifiers = await ctx.db.query('authVerifiers').collect();
-      for (const verifier of verifiers) if (verifier.sessionId === session._id) await ctx.db.delete(verifier._id);
-      await ctx.db.delete(session._id);
-    }
-    const accounts = await ctx.db.query('authAccounts').withIndex('userIdAndProvider', (q) => q.eq('userId', userId)).collect();
-    for (const account of accounts) {
-      const codes = await ctx.db.query('authVerificationCodes').withIndex('accountId', (q) => q.eq('accountId', account._id)).collect();
-      for (const code of codes) await ctx.db.delete(code._id);
-      await ctx.db.delete(account._id);
-    }
-    await ctx.db.delete(userId);
-    return true;
+    return advance();
   },
 });
 
@@ -287,7 +548,8 @@ export const syncAchievements = mutation({
     await checkAchievements(ctx, player._id);
     const owned = await ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', player._id)).collect();
     const specialUnlocks = owned.filter((vehicle) => vehicle.rarity !== 'standard').flatMap((vehicle) => ['collector', `vehicle:${vehicle.gameId}`]);
-    const unlockedAvatarStyles = mergeAvatarUnlocks(player.unlockedAvatarStyles, unlockedAvatarsForLevel(player.level), player.gallery ? ['dealer'] : [], specialUnlocks);
+    const adminUnlocks = isAdminRole(player.role) ? ['admin'] : [];
+    const unlockedAvatarStyles = mergeAvatarUnlocks(player.unlockedAvatarStyles, unlockedAvatarsForLevel(player.level), player.gallery ? ['dealer'] : [], specialUnlocks, adminUnlocks);
     const avatarStyle = unlockedAvatarStyles.includes((player.avatarStyle ?? 'driver') as any) ? (player.avatarStyle ?? 'driver') : 'driver';
     if (unlockedAvatarStyles.length !== (player.unlockedAvatarStyles ?? []).length || avatarStyle !== player.avatarStyle) await ctx.db.patch(player._id, { unlockedAvatarStyles, avatarStyle });
   },
@@ -300,18 +562,7 @@ function initialsOf(name: string) {
       .filter(Boolean)
       .slice(0, 2)
       .map((part) => part[0]?.toLocaleUpperCase('tr-TR') ?? '')
-      .join('') || 'SS'
-  );
-}
-
-function slugifyUsername(name: string) {
-  return (
-    name
-      .toLocaleLowerCase('tr-TR')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '')
-      .slice(0, 20) || 'oyuncu'
+      .join('') || 'SA'
   );
 }
 
@@ -319,13 +570,13 @@ function slugifyUsername(name: string) {
 export const ensureProfile = mutation({
   args: {
     displayName: v.string(),
-    username: v.optional(v.string()),
     city: v.optional(v.string()),
     locale: v.union(v.literal('tr'), v.literal('en')),
     termsAccepted: v.boolean(),
     privacyNoticeAcknowledged: v.boolean(),
     avatarStyle: v.optional(v.string()),
   },
+  returns: v.id('players'),
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error('Oturum bulunamadı.');
@@ -338,45 +589,16 @@ export const ensureProfile = mutation({
     const authUser = await ctx.db.get(userId);
 
     const displayName = args.displayName.trim().slice(0, 30) || 'Yeni Oyuncu';
-    let username: string;
-    if (args.username && args.username.trim()) {
-      // Kullanıcının seçtiği ad: format + benzersizlik kontrolü.
-      const candidate = args.username.trim().toLocaleLowerCase('en-US');
-      if (!/^[a-z0-9_]{3,20}$/.test(candidate)) {
-        throw new Error('Kullanıcı adı 3-20 karakter olmalı; yalnızca harf, rakam ve alt çizgi (_) içerebilir.');
-      }
-      const taken = await ctx.db
-        .query('players')
-        .withIndex('by_username', (q) => q.eq('username', candidate))
-        .unique();
-      if (taken) throw new Error('Bu kullanıcı adı alınmış, başka bir tane dene.');
-      username = candidate;
-    } else {
-      // Verilmediyse görünen addan türet, benzersiz olana kadar sayı ekle.
-      username = slugifyUsername(displayName);
-      let suffix = 0;
-      while (
-        await ctx.db
-          .query('players')
-          .withIndex('by_username', (q) => q.eq('username', suffix ? `${username}${suffix}` : username))
-          .unique()
-      ) {
-        suffix += 1;
-      }
-      if (suffix) username = `${username}${suffix}`;
-    }
+    const username = normalizeUsername(authUser?.email ?? '');
+    const usernameError = usernamePolicyError(username);
+    if (usernameError || isSystemUsername(username)) throw new Error('Oturumdaki kullanıcı adı geçersiz.');
+    const taken = await ctx.db.query('players').withIndex('by_username', (q) => q.eq('username', username)).unique();
+    if (taken) throw new Error('Bu kullanıcı adı başka bir hesaba ait.');
 
     const level = levelFromXp(0);
-    const adminEmails = new Set(
-      (process.env.ADMIN_EMAILS ?? '')
-        .split(',')
-        .map((email) => email.trim().toLocaleLowerCase('tr-TR'))
-        .filter(Boolean),
-    );
-    const role = authUser?.email && adminEmails.has(authUser.email.toLocaleLowerCase('tr-TR')) ? 'admin' : 'player';
     const playerId = await ctx.db.insert('players', {
       userId,
-      role,
+      role: 'player',
       displayName,
       username,
       avatarInitials: initialsOf(displayName),
@@ -384,7 +606,6 @@ export const ensureProfile = mutation({
       unlockedAvatarStyles: ['driver'],
       city: args.city?.trim().slice(0, 40) || 'İstanbul',
       balance: STARTING_BALANCE,
-      reservedBalance: 0,
       xp: 0,
       level,
       levelTitle: levelTitleFor(level),
@@ -437,33 +658,24 @@ export const updatePreferences = mutation({
   },
 });
 
-// Kullanıcı adı → giriş e-postası çözümleyici. Oyuncu, e-posta yerine kullanıcı adıyla
+// Password sağlayıcısının hesap kimliği (uygulamada kullanıcı adı).
 // giriş yapmak istediğinde istemci önce bunu çağırır, dönen e-postayla oturum açar.
-// Kullanıcı adları uygulamada zaten herkese açık (@kullaniciadi) ve benzersizdir.
-// Bulunamazsa null döner (istemci genel "giriş başarısız" gösterir).
-export const emailForUsername = query({
-  args: { username: v.string() },
-  handler: async (ctx, args) => {
-    const username = args.username.trim().toLocaleLowerCase('en-US');
-    if (!/^[a-z0-9_]{3,20}$/.test(username)) return null;
-    const player = await ctx.db
-      .query('players')
-      .withIndex('by_username', (q) => q.eq('username', username))
-      .unique();
-    if (!player) return null;
-    const user = await ctx.db.get(player.userId);
-    return user?.email ?? null;
-  },
-});
-
-// Girişli kullanıcının giriş e-postası (yalnızca changePassword action'ı için).
-export const currentEmail = internalQuery({
+export const currentPasswordIdentifier = internalQuery({
   args: {},
+  returns: v.union(v.string(), v.null()),
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) return null;
     const user = await ctx.db.get(userId);
-    return user?.email ?? null;
+    if (!user || !user.email) return null;
+    
+    // Check if the user actually has a 'password' provider account
+    const accounts = await ctx.db.query('authAccounts')
+      .withIndex('userIdAndProvider', (q) => q.eq('userId', userId).eq('provider', 'password'))
+      .collect();
+      
+    if (accounts.length === 0) return null;
+    return user.email;
   },
 });
 
@@ -471,18 +683,23 @@ export const currentEmail = internalQuery({
 // hesap yardımcıları ActionCtx gerektirdiği için action'dır. Oturum geçerli kalır.
 export const changePassword = action({
   args: { currentPassword: v.string(), newPassword: v.string() },
+  returns: v.union(
+    v.object({ ok: v.literal(true) }),
+    v.object({ ok: v.literal(false), error: v.string() }),
+  ),
   handler: async (ctx, args) => {
-    if (args.newPassword.length < 6) throw new Error('Yeni şifre en az 6 karakter olmalı.');
-    if (args.newPassword === args.currentPassword) throw new Error('Yeni şifre mevcut şifreyle aynı olamaz.');
-    const email = await ctx.runQuery(internal.players.currentEmail, {});
-    if (!email) throw new Error('Oturum bulunamadı.');
+    const passwordError = changePasswordPolicyError(args.currentPassword, args.newPassword);
+    if (passwordError) return { ok: false as const, error: passwordError };
+    const identifier = await ctx.runQuery(internal.players.currentPasswordIdentifier, {});
+    if (!identifier) return { ok: false as const, error: 'Oturum bulunamadı.' };
     // Mevcut şifreyi doğrula (yanlışsa retrieveAccount fırlatır).
     try {
-      await retrieveAccount(ctx, { provider: 'password', account: { id: email, secret: args.currentPassword } });
+      await retrieveAccount(ctx, { provider: 'password', account: { id: identifier, secret: args.currentPassword } });
     } catch {
-      throw new Error('Mevcut şifre yanlış.');
+      return { ok: false as const, error: 'Mevcut şifre yanlış.' };
     }
-    await modifyAccountCredentials(ctx, { provider: 'password', account: { id: email, secret: args.newPassword } });
+    await modifyAccountCredentials(ctx, { provider: 'password', account: { id: identifier, secret: args.newPassword } });
+    return { ok: true as const };
   },
 });
 
@@ -515,12 +732,30 @@ export const updateProfile = mutation({
     const player = await requirePlayer(ctx);
     const displayName = args.displayName.trim().slice(0, 30);
     if (displayName.length < 2) throw new Error('Görünen ad en az 2 karakter olmalıdır.');
-    const username = args.username.trim().toLocaleLowerCase('en-US');
-    if (!/^[a-z0-9_]{3,20}$/.test(username)) throw new Error('Kullanıcı adı 3–20 karakter olmalı; yalnızca harf, rakam ve alt çizgi içermelidir.');
+    const username = normalizeUsername(args.username);
+    const usernameError = usernamePolicyError(username);
+    if (usernameError) throw new Error(usernameError);
+    if (isSystemUsername(username)) throw new Error('Bu kullanıcı adı kullanılamaz.');
     const usernameOwner = await ctx.db.query('players').withIndex('by_username', (q) => q.eq('username', username)).unique();
     if (usernameOwner && usernameOwner._id !== player._id) throw new Error('Bu kullanıcı adı daha önce alınmış.');
+    if (username !== player.username) {
+      const account = await ctx.db
+        .query('authAccounts')
+        .withIndex('userIdAndProvider', (q) => q.eq('userId', player.userId).eq('provider', 'password'))
+        .unique();
+      if (account) {
+        const identifierOwner = await ctx.db
+          .query('authAccounts')
+          .withIndex('providerAndAccountId', (q) => q.eq('provider', 'password').eq('providerAccountId', username))
+          .unique();
+        if (identifierOwner && identifierOwner._id !== account._id) throw new Error('Bu kullanıcı adı daha önce alınmış.');
+        await ctx.db.patch(account._id, { providerAccountId: username, emailVerified: undefined });
+        await ctx.db.patch(player.userId, { email: username, emailVerificationTime: undefined });
+      }
+    }
     const owned = await ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', player._id)).collect();
-    const unlockedAvatarStyles = mergeAvatarUnlocks(player.unlockedAvatarStyles, unlockedAvatarsForLevel(player.level), player.gallery ? ['dealer'] : [], owned.some((vehicle) => vehicle.rarity !== 'standard') ? ['collector'] : []);
+    const adminUnlocks = isAdminRole(player.role) ? ['admin'] : [];
+    const unlockedAvatarStyles = mergeAvatarUnlocks(player.unlockedAvatarStyles, unlockedAvatarsForLevel(player.level), player.gallery ? ['dealer'] : [], owned.some((vehicle) => vehicle.rarity !== 'standard') ? ['collector'] : [], adminUnlocks);
     const requestedAvatar = args.avatarStyle ?? player.avatarStyle ?? 'driver';
     if (!isAvatarStyle(requestedAvatar) || !unlockedAvatarStyles.includes(requestedAvatar)) throw new Error('Bu avatarın kilidi henüz açılmadı.');
     await ctx.db.patch(player._id, {
@@ -546,6 +781,7 @@ export const selectAvatar = mutation({
       unlockedAvatarsForLevel(player.level),
       player.gallery ? ['dealer'] : [],
       owned.some((vehicle) => vehicle.rarity !== 'standard') ? ['collector'] : [],
+      isAdminRole(player.role) ? ['admin'] : [],
     );
     const requested = args.avatarStyle;
     if (!isAvatarStyle(requested) || !unlockedAvatarStyles.includes(requested)) {
@@ -565,12 +801,12 @@ export const toggleShowcase = mutation({
       .unique();
     if (!owns || owns.ownerId !== player._id) throw new Error('Yalnızca sahip olduğunuz aracı vitrine koyabilirsiniz.');
     const selected = player.showcaseVehicleIds.includes(args.vehicleGameId);
-    const limit = (player.gallery ? showcaseSlots(player.level) : 1) + (player.extraShowcaseSlots ?? 0);
-    if (!selected && player.showcaseVehicleIds.length >= limit) throw new Error(`Vitrinde en fazla ${limit} araç olabilir. Mağazadan vitrin slotu satın alabilirsin.`);
+    const current = clampShowcaseVehicleIds(player.showcaseVehicleIds);
+    if (!selected && current.length >= MAX_SHOWCASE_VEHICLES) throw new Error(`Vitrinde en fazla ${MAX_SHOWCASE_VEHICLES} araç olabilir.`);
     await ctx.db.patch(player._id, {
       showcaseVehicleIds: selected
-        ? player.showcaseVehicleIds.filter((id) => id !== args.vehicleGameId)
-        : [...player.showcaseVehicleIds, args.vehicleGameId],
+        ? current.filter((id) => id !== args.vehicleGameId)
+        : [...current, args.vehicleGameId],
     });
     if (!selected) await checkAchievements(ctx, player._id);
     return !selected;
@@ -584,13 +820,30 @@ export const showcaseCapacity = query({
   handler: async (ctx) => {
     const player = await currentPlayer(ctx);
     if (!player) return null;
-    const base = player.gallery ? showcaseSlots(player.level) : 1;
-    const extra = player.extraShowcaseSlots ?? 0;
     return {
-      used: player.showcaseVehicleIds.length,
-      limit: base + extra,
-      extra,
+      used: clampShowcaseVehicleIds(player.showcaseVehicleIds).length,
+      limit: MAX_SHOWCASE_VEHICLES,
+      extra: 0,
     };
+  },
+});
+
+// Eski tier/slot düzeninden kalan 3'ten büyük vitrinleri küçük partilerle düzeltir.
+export const trimShowcases = internalMutation({
+  args: { cursor: v.optional(v.string()) },
+  returns: v.object({ trimmed: v.number(), completed: v.boolean() }),
+  handler: async (ctx, args) => {
+    const page = await ctx.db.query('players').paginate({ cursor: args.cursor ?? null, numItems: 100 });
+    let trimmed = 0;
+    for (const player of page.page) {
+      const next = clampShowcaseVehicleIds(player.showcaseVehicleIds);
+      if (next.length !== player.showcaseVehicleIds.length) {
+        await ctx.db.patch(player._id, { showcaseVehicleIds: next });
+        trimmed += 1;
+      }
+    }
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.players.trimShowcases, { cursor: page.continueCursor });
+    return { trimmed, completed: page.isDone };
   },
 });
 
@@ -607,11 +860,17 @@ export const toggleFollow = mutation({
       ctx.db.query('playerBlocks').withIndex('by_pair', (q) => q.eq('blockerId', target._id).eq('blockedId', player._id)).unique(),
     ]);
     if (blockedByMe || blockedByTarget) throw new Error('Engellenen oyuncular takip edilemez.');
-    const following = player.followingPlayerIds.includes(args.targetPlayerId);
+    const relation = await ctx.db.query('playerFollows').withIndex('by_pair', (q) => q.eq('followerId', player._id).eq('followedId', target._id)).unique();
+    const following = Boolean(relation) || player.followingPlayerIds.includes(args.targetPlayerId);
+    if (relation) await ctx.db.delete(relation._id);
+    else if (!following) await ctx.db.insert('playerFollows', { followerId: player._id, followedId: target._id, createdAt: Date.now() });
+    // Geçiş önbelleği eski istemciler için sınırlı tutulur; asıl kaynak playerFollows tablosudur.
     await ctx.db.patch(player._id, {
       followingPlayerIds: following
         ? player.followingPlayerIds.filter((id) => id !== args.targetPlayerId)
-        : [...player.followingPlayerIds, args.targetPlayerId],
+        : player.followingPlayerIds.length < DIRECTORY_LIMIT
+          ? [...player.followingPlayerIds, args.targetPlayerId]
+          : player.followingPlayerIds,
     });
     await ctx.db.patch(target._id, { followerCount: Math.max(0, target.followerCount + (following ? -1 : 1)) });
     return !following;
@@ -634,13 +893,17 @@ export const toggleBlock = mutation({
       return false;
     }
     await ctx.db.insert('playerBlocks', { blockerId: player._id, blockedId: target._id, createdAt: Date.now() });
-    const playerFollowedTarget = player.followingPlayerIds.includes(target._id);
-    const targetFollowedPlayer = target.followingPlayerIds.includes(player._id);
+    const playerFollow = await ctx.db.query('playerFollows').withIndex('by_pair', (q) => q.eq('followerId', player._id).eq('followedId', target._id)).unique();
+    const targetFollow = await ctx.db.query('playerFollows').withIndex('by_pair', (q) => q.eq('followerId', target._id).eq('followedId', player._id)).unique();
+    const playerFollowedTarget = Boolean(playerFollow) || player.followingPlayerIds.includes(target._id);
+    const targetFollowedPlayer = Boolean(targetFollow) || target.followingPlayerIds.includes(player._id);
     if (playerFollowedTarget) {
+      if (playerFollow) await ctx.db.delete(playerFollow._id);
       await ctx.db.patch(player._id, { followingPlayerIds: player.followingPlayerIds.filter((id) => id !== target._id) });
       await ctx.db.patch(target._id, { followerCount: Math.max(0, target.followerCount - 1) });
     }
     if (targetFollowedPlayer) {
+      if (targetFollow) await ctx.db.delete(targetFollow._id);
       await ctx.db.patch(target._id, { followingPlayerIds: target.followingPlayerIds.filter((id) => id !== player._id) });
       await ctx.db.patch(player._id, { followerCount: Math.max(0, player.followerCount - 1) });
     }
@@ -663,8 +926,30 @@ export const selectFrame = mutation({
   args: { frame: v.string() },
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
-    if (!player.unlockedProfileFrames.includes(args.frame)) throw new Error('Bu çerçeve henüz açılmadı.');
-    await ctx.db.patch(player._id, { profileFrame: args.frame });
+    const isAdminSelect = isAdminRole(player.role) && args.frame === 'admin';
+    if (!player.unlockedProfileFrames.includes(args.frame) && !isAdminSelect) throw new Error('Bu çerçeve henüz açılmadı.');
+    await ctx.db.patch(player._id, { profileFrame: args.frame as any });
+  },
+});
+
+// Profilde gösterilecek rozeti seçer (boş string = rozeti kaldır). Yalnızca kazanılan
+// rozet takılabilir (data/badges.ts kurallarına göre doğrulanır).
+export const selectBadge = mutation({
+  args: { badgeId: v.string() },
+  handler: async (ctx, args) => {
+    const player = await requirePlayer(ctx);
+    const badgeId = args.badgeId.trim();
+    if (!badgeId) {
+      await ctx.db.patch(player._id, { equippedBadgeId: undefined });
+      return;
+    }
+    const everChampion = (player.garageContestAwards ?? []).some((award) => award.rank === 1);
+    const activeTemporaryBadge = player.temporaryBadgeExpiresAt && player.temporaryBadgeExpiresAt > Date.now()
+      ? player.temporaryBadgeId
+      : undefined;
+    const earned = earnedBadgeIds(player.achievements.map((a) => a.id), everChampion, activeTemporaryBadge);
+    if (!earned.includes(badgeId)) throw new Error('Bu rozet henüz açılmadı.');
+    await ctx.db.patch(player._id, { equippedBadgeId: badgeId });
   },
 });
 
@@ -688,40 +973,43 @@ export const createGallery = mutation({
         foundedAt: Date.now(),
         theme: args.theme,
         plateText: args.plateText?.trim() || name.substring(0, 8).toUpperCase(),
-        logoText: args.logoText?.trim().slice(0, 2).toLocaleUpperCase('tr-TR') || 'SS',
+        logoText: args.logoText?.trim().slice(0, 2).toLocaleUpperCase('tr-TR') || 'SA',
         ownedCustomizationIds: [],
         equippedCustomizationIds: [],
       },
     });
+    // Galerisiz dönemde açılmış aktif ilanlara galeri markasını işle.
+    await syncListingGalleryFields(ctx, player._id);
     // Galeri kurma başarımı anında açılsın (bir sonraki oturumu beklemeden).
     await checkAchievements(ctx, player._id);
   },
 });
 
-// Galeri kuran tüm oyuncular (arama/keşif için).
-export const galleries = query({
-  args: {},
-  handler: async (ctx) => {
+// Galeri keşfi oyuncu tablosunu küçük sayfalar halinde tarar. Böylece ilk 100
+// oyuncuya denk gelmeyen galeriler kaybolmaz ve istemci yalnızca ihtiyaç oldukça okur.
+export const galleriesPaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
     const me = await currentPlayer(ctx);
     const blockedIds = me ? await blockedPlayerIds(ctx, me._id) : new Set<string>();
-    const players = (await ctx.db.query('players').take(100)).filter((player) => player.gallery && !blockedIds.has(player._id) && player.role !== 'admin');
+    const result = await ctx.db.query('players').paginate(args.paginationOpts);
+    const players = result.page.filter((player) => player.gallery && !blockedIds.has(player._id) && !isAdminRole(player.role) && !isSystemUsername(player.username));
     const ranked = await Promise.all(players.map(async (player) => {
       const [listings, deals] = await Promise.all([
-        ctx.db.query('listings').withIndex('by_seller', (q) => q.eq('sellerId', player._id)).collect(),
-        ctx.db.query('galleryDeals').withIndex('by_gallery', (q) => q.eq('galleryOwnerId', player._id)).collect(),
+        ctx.db.query('listings').withIndex('by_seller_status', (q) => q.eq('sellerId', player._id).eq('status', 'active')).take(100),
+        ctx.db.query('galleryDeals').withIndex('by_gallery', (q) => q.eq('galleryOwnerId', player._id)).order('desc').take(100),
       ]);
-      const active = listings.filter((listing) => listing.status === 'active');
       const trustScore = galleryTrustScore({
         rating: player.reputationRating,
         successfulSales: player.successfulSaleCount,
         totalSales: player.saleCount,
-        inspectionShareRate: active.length ? active.filter((listing) => listing.inspectionShared).length / active.length : 0,
+        inspectionShareRate: listings.length ? listings.filter((listing) => listing.inspectionShared).length / listings.length : 0,
         acceptedDeals: deals.filter((deal) => deal.status === 'accepted').length,
         cancelledDeals: deals.filter((deal) => deal.status === 'cancelled' || deal.status === 'rejected').length,
       });
       return { player, trustScore };
     }));
-    return ranked
+    const page = ranked
       .sort((a, b) => b.trustScore - a.trustScore || b.player.followerCount - a.player.followerCount)
       .map(({ player: p, trustScore }) => ({
         ownerId: p._id,
@@ -737,10 +1025,11 @@ export const galleries = query({
         followerCount: p.followerCount,
         showcaseCount: p.showcaseVehicleIds.length,
         tier: galleryTier(p.level),
-        logoText: p.gallery!.logoText ?? 'SS',
+        logoText: p.gallery!.logoText ?? 'SA',
         trustScore,
         verified: trustScore >= 80 && p.successfulSaleCount >= 5,
       }));
+    return { ...result, page };
   },
 });
 
@@ -752,8 +1041,10 @@ export const updateGallery = mutation({
     const name = args.name.trim();
     if (name.length < 3 || name.length > 30) throw new Error('Galeri adı 3–30 karakter olmalıdır.');
     await ctx.db.patch(player._id, {
-      gallery: { ...player.gallery, name, slug: slugify(name), description: args.description.trim().slice(0, 120), theme: args.theme, plateText: args.plateText?.trim() || player.gallery.plateText, logoText: args.logoText?.trim().slice(0, 2).toLocaleUpperCase('tr-TR') || player.gallery.logoText || 'SS' },
+      gallery: { ...player.gallery, name, slug: slugify(name), description: args.description.trim().slice(0, 120), theme: args.theme, plateText: args.plateText?.trim() || player.gallery.plateText, logoText: args.logoText?.trim().slice(0, 2).toLocaleUpperCase('tr-TR') || player.gallery.logoText || 'SA' },
     });
+    // Ad/plaka ilanlara denormalize edildiği için aktif ilanlar tazelenir.
+    await syncListingGalleryFields(ctx, player._id);
   },
 });
 
@@ -811,19 +1102,22 @@ export const toggleGalleryCustomization = mutation({
   },
 });
 
-// Tüm gerçek oyuncular (kendisi hariç) — takip durumu ile.
-export const directory = query({
-  args: {},
-  handler: async (ctx) => {
+// Oyuncu rehberinin mobil liste için sayfalı sürümü. Her sayfa kendi içinde
+// seviye/takipçi önceliğine göre sıralanır; istemci yeni sayfaları sona ekler.
+export const directoryPaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
     const me = await currentPlayer(ctx);
     const blockedIds = me ? await blockedPlayerIds(ctx, me._id) : new Set<string>();
-    // Tam tablo taraması yapma: reaktif listede istemciye gönderilen oyuncu sayısı sınırlı.
-    const players = await ctx.db.query('players').take(DIRECTORY_LIMIT);
-    return players
-      // Admin (personel) hesapları oyuncu rehberinde görünmez.
-      .filter((p) => (!me || p._id !== me._id) && !blockedIds.has(p._id) && p.role !== 'admin')
-      .sort((a, b) => b.level - a.level || b.followerCount - a.followerCount)
-      .map((p) => ({
+    const result = await ctx.db.query('players').paginate(args.paginationOpts);
+    const visible = result.page
+      .filter((p) => (!me || p._id !== me._id) && !blockedIds.has(p._id) && !isAdminRole(p.role) && !isSystemUsername(p.username))
+      .sort((a, b) => b.level - a.level || b.followerCount - a.followerCount);
+    const rows = await Promise.all(visible.map(async (p) => {
+      const relation = me
+        ? await ctx.db.query('playerFollows').withIndex('by_pair', (q) => q.eq('followerId', me._id).eq('followedId', p._id)).unique()
+        : null;
+      return {
         id: p._id,
         displayName: p.displayName,
         username: p.username,
@@ -838,10 +1132,12 @@ export const directory = query({
         successfulSaleCount: p.successfulSaleCount,
         followerCount: p.followerCount,
         profileFrame: p.profileFrame,
-        showcaseVehicleIds: p.showcaseVehicleIds,
+        showcaseVehicleIds: clampShowcaseVehicleIds(p.showcaseVehicleIds),
         gallery: p.gallery ? { name: p.gallery.name, slug: p.gallery.slug } : undefined,
-        isFollowing: me ? me.followingPlayerIds.includes(p._id) : false,
-      }));
+        isFollowing: Boolean(relation) || Boolean(me?.followingPlayerIds.includes(p._id)),
+      };
+    }));
+    return { ...result, page: rows };
   },
 });
 
@@ -850,50 +1146,72 @@ export const directory = query({
 export const connections = query({
   args: { playerId: v.id('players') },
   handler: async (ctx, args) => {
+    const me = await currentPlayer(ctx);
+    // Gizlilik: takipçi/takip listesi yalnızca kişinin KENDİ profilinde görünür.
+    // Başkasının bağlantı listesine (doğrudan link ile bile) erişilemez.
+    if (!me || me._id !== args.playerId) return null;
     const target = await ctx.db.get(args.playerId);
     if (!target) return null;
-    const me = await currentPlayer(ctx);
-    const blockedIds = me ? await blockedPlayerIds(ctx, me._id) : new Set<string>();
-    if (blockedIds.has(target._id)) return null;
-    const players = await ctx.db.query('players').take(DIRECTORY_LIMIT);
-    const visible = players.filter((player) => !blockedIds.has(player._id));
-    const summarize = (player: (typeof players)[number]) => ({
-      id: player._id,
-      displayName: player.displayName,
-      username: player.username,
-      avatarStyle: player.avatarStyle ?? 'driver',
-      profileFrame: player.profileFrame,
-      city: player.city,
-      level: player.level,
-      levelTitle: player.levelTitle,
-      followerCount: player.followerCount,
-      galleryName: player.gallery?.name,
-    });
     return {
       playerId: target._id,
       displayName: target.displayName,
-      followers: visible
-        .filter((player) => player.followingPlayerIds.includes(target._id))
-        .map(summarize),
-      following: visible
-        .filter((player) => target.followingPlayerIds.includes(player._id))
-        .map(summarize),
+      followerCount: target.followerCount,
+      followingCount: target.followingPlayerIds.length,
     };
   },
 });
 
-// Girişli oyuncunun engellediği oyuncular (kaldırma ekranı için).
-export const myBlockedPlayers = query({
-  args: {},
-  handler: async (ctx) => {
+export const connectionsPaged = query({
+  args: {
+    playerId: v.id('players'),
+    direction: v.union(v.literal('followers'), v.literal('following')),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, args) => {
     const me = await currentPlayer(ctx);
-    if (!me) return [];
-    const blocks = await ctx.db
+    if (!me || me._id !== args.playerId) {
+      return { page: [], isDone: true, continueCursor: '' };
+    }
+    const target = await ctx.db.get(args.playerId);
+    if (!target) return { page: [], isDone: true, continueCursor: '' };
+    const blockedIds = await blockedPlayerIds(ctx, me._id);
+    const result = args.direction === 'followers'
+      ? await ctx.db.query('playerFollows').withIndex('by_followed', (q) => q.eq('followedId', target._id)).paginate(args.paginationOpts)
+      : await ctx.db.query('playerFollows').withIndex('by_follower', (q) => q.eq('followerId', target._id)).paginate(args.paginationOpts);
+    const people = await Promise.all(result.page.map((follow) => ctx.db.get(
+      args.direction === 'followers' ? follow.followerId : follow.followedId,
+    )));
+    const page = people
+      .filter((player): player is NonNullable<typeof player> => Boolean(player) && !blockedIds.has(player!._id) && !isAdminRole(player!.role) && !isSystemUsername(player!.username))
+      .map((player) => ({
+        id: player._id,
+        displayName: player.displayName,
+        username: player.username,
+        avatarStyle: player.avatarStyle ?? 'driver',
+        profileFrame: player.profileFrame,
+        city: player.city,
+        level: player.level,
+        levelTitle: player.levelTitle,
+        followerCount: player.followerCount,
+        galleryName: player.gallery?.name,
+      }));
+    return { ...result, page };
+  },
+});
+
+// Girişli oyuncunun engellediği oyuncular (kaldırma ekranı için).
+export const myBlockedPlayersPaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
+    const me = await currentPlayer(ctx);
+    if (!me) return { page: [], isDone: true, continueCursor: '' };
+    const result = await ctx.db
       .query('playerBlocks')
-      .withIndex('by_blocker', (q) => q.eq('blockerId', me._id))
-      .collect();
+      .withIndex('by_blocker_createdAt', (q) => q.eq('blockerId', me._id))
+      .order('desc')
+      .paginate(args.paginationOpts);
     const rows = await Promise.all(
-      blocks.map(async (block) => {
+      result.page.map(async (block) => {
         const p = await ctx.db.get(block.blockedId);
         if (!p) return null;
         return {
@@ -910,9 +1228,7 @@ export const myBlockedPlayers = query({
         };
       }),
     );
-    return rows
-      .filter((row): row is NonNullable<typeof row> => row !== null)
-      .sort((a, b) => b.blockedAt - a.blockedAt);
+    return { ...result, page: rows.filter((row): row is NonNullable<typeof row> => row !== null) };
   },
 });
 
@@ -922,6 +1238,8 @@ export const publicProfile = query({
   handler: async (ctx, args) => {
     const player = await ctx.db.get(args.playerId);
     if (!player) return null;
+    // Sistem görünümlü hesaplar profil olarak açılamaz (gezilemez/gizli).
+    if (isSystemUsername(player.username)) return null;
     const me = await currentPlayer(ctx);
     const block = me
       ? await ctx.db.query('playerBlocks').withIndex('by_pair', (q) => q.eq('blockerId', me._id).eq('blockedId', player._id)).unique()
@@ -933,12 +1251,11 @@ export const publicProfile = query({
     let galleryStanding: { trustScore: number; verified: boolean } | undefined;
     if (player.gallery) {
       const [listings, deals] = await Promise.all([
-        ctx.db.query('listings').withIndex('by_seller', (q) => q.eq('sellerId', player._id)).collect(),
-        ctx.db.query('galleryDeals').withIndex('by_gallery', (q) => q.eq('galleryOwnerId', player._id)).collect(),
+        ctx.db.query('listings').withIndex('by_seller_status', (q) => q.eq('sellerId', player._id).eq('status', 'active')).take(120),
+        ctx.db.query('galleryDeals').withIndex('by_gallery_updatedAt', (q) => q.eq('galleryOwnerId', player._id)).order('desc').take(250),
       ]);
-      const activeListings = listings.filter((listing) => listing.status === 'active');
-      const inspectionShareRate = activeListings.length
-        ? activeListings.filter((listing) => listing.inspectionShared).length / activeListings.length
+      const inspectionShareRate = listings.length
+        ? listings.filter((listing) => listing.inspectionShared).length / listings.length
         : 0;
       const trustScore = galleryTrustScore({
         rating: player.reputationRating,
@@ -952,6 +1269,7 @@ export const publicProfile = query({
     }
     return {
       id: player._id,
+      role: player.role,
       displayName: contentHidden ? 'Gizli Profil' : player.displayName,
       username: contentHidden ? '' : player.username,
       avatarInitials: player.avatarInitials,
@@ -965,7 +1283,9 @@ export const publicProfile = query({
       successfulSaleCount: player.successfulSaleCount,
       followerCount: player.followerCount,
       followingCount: player.followingPlayerIds.length,
+      memberSince: new Date(player.createdAt).getFullYear(),
       profileFrame: player.profileFrame,
+      equippedBadgeId: contentHidden ? undefined : player.equippedBadgeId,
       showcaseVehicleIds: contentHidden ? [] : player.showcaseVehicleIds,
       gallery: !contentHidden && player.gallery ? {
         name: player.gallery.name,
@@ -973,7 +1293,7 @@ export const publicProfile = query({
         description: player.gallery.description,
         theme: player.gallery.theme,
         plateText: player.gallery.plateText,
-        logoText: player.gallery.logoText ?? 'SS',
+        logoText: player.gallery.logoText ?? 'SA',
         announcement: player.gallery.announcement,
         ownedCustomizationIds: player.gallery.ownedCustomizationIds ?? [],
         equippedCustomizationIds: player.gallery.equippedCustomizationIds ?? [],
@@ -991,5 +1311,94 @@ export const publicProfile = query({
       blockedByProfile: Boolean(blockedByProfile),
       isSelf: me ? me._id === player._id : false,
     };
+  },
+});
+
+// Oyuncunun cihaz push token'ını kaydeder (yinelenenleri birleştirir, son 5 cihaz).
+export const registerPushToken = mutation({
+  args: { token: v.string(), previousToken: v.optional(v.string()) },
+  returns: v.object({ registered: v.boolean() }),
+  handler: async (ctx, args) => {
+    const player = await requirePlayer(ctx);
+    await checkRateLimit(ctx, player._id, 'registerPushToken', 10, 60_000);
+    const token = args.token.trim();
+    if (token.length > 200 || !/^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]{8,180}\]$/.test(token)) {
+      throw new Error('Geçersiz push token.');
+    }
+    const now = Date.now();
+    const registration = await ctx.db.query('pushTokenRegistrations').withIndex('by_token', (q) => q.eq('token', token)).unique();
+    if (registration?.playerId !== player._id) {
+      if (registration) {
+        const previousOwner = await ctx.db.get(registration.playerId);
+        if (previousOwner) await ctx.db.patch(previousOwner._id, { pushTokens: (previousOwner.pushTokens ?? []).filter((value) => value !== token) });
+        await ctx.db.patch(registration._id, { playerId: player._id, updatedAt: now });
+      } else {
+        await ctx.db.insert('pushTokenRegistrations', { token, playerId: player._id, createdAt: now, updatedAt: now });
+      }
+    } else {
+      await ctx.db.patch(registration._id, { updatedAt: now });
+    }
+    const previousToken = args.previousToken;
+    if (previousToken && previousToken !== token) {
+      const previous = await ctx.db.query('pushTokenRegistrations').withIndex('by_token', (q) => q.eq('token', previousToken)).unique();
+      if (previous?.playerId === player._id) await ctx.db.delete(previous._id);
+    }
+    const registrations = await ctx.db.query('pushTokenRegistrations').withIndex('by_player', (q) => q.eq('playerId', player._id)).order('desc').take(6);
+    for (const stale of registrations.slice(5)) await ctx.db.delete(stale._id);
+    const next = registrations.slice(0, 5).map((item) => item.token);
+    await ctx.db.patch(player._id, { pushTokens: next });
+    return { registered: true };
+  },
+});
+
+export const unregisterPushToken = mutation({
+  args: { token: v.string() },
+  returns: v.object({ removed: v.boolean() }),
+  handler: async (ctx, args) => {
+    const player = await requirePlayer(ctx);
+    await checkRateLimit(ctx, player._id, 'unregisterPushToken', 10, 60_000);
+    const registration = await ctx.db.query('pushTokenRegistrations').withIndex('by_token', (q) => q.eq('token', args.token)).unique();
+    const removed = registration?.playerId === player._id;
+    if (removed) await ctx.db.delete(registration._id);
+    const current = player.pushTokens ?? [];
+    const next = current.filter((token) => token !== args.token);
+    if (next.length !== current.length) await ctx.db.patch(player._id, { pushTokens: next });
+    return { removed };
+  },
+});
+
+// Haftalık galeri işletme gideri (ekonomi sink'i). Cron ile çalışır. Gideri yalnızca
+// kullanılabilir bakiyeden keser ve bakiyeyi asla eksiye düşürmez.
+export const chargeGalleryUpkeep = internalMutation({
+  args: { cursor: v.optional(v.string()) },
+  returns: v.object({ processed: v.number(), charged: v.number(), isDone: v.boolean() }),
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const page = await ctx.db.query('players').paginate({
+      cursor: args.cursor ?? null,
+      numItems: 100,
+    });
+    const owners = page.page.filter((p) => p.gallery);
+    let charged = 0;
+    for (const owner of owners) {
+      const fee = Math.min(galleryWeeklyUpkeep(owner.level), Math.max(0, availableBalance(owner)));
+      if (fee <= 0) continue;
+      await ctx.db.patch(owner._id, { balance: owner.balance - fee });
+      await ctx.db.insert('notifications', {
+        playerId: owner._id,
+        type: 'gallery_upkeep',
+        title: 'Galeri işletme gideri',
+        message: `${new Intl.NumberFormat('tr-TR').format(fee)} ₺ haftalık galeri işletme gideri hesabından düşüldü.`,
+        read: false,
+        createdAt: now,
+      });
+      charged += 1;
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.players.chargeGalleryUpkeep, {
+        cursor: page.continueCursor,
+      });
+    }
+    return { processed: page.page.length, charged, isDone: page.isDone };
   },
 });

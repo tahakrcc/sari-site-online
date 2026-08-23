@@ -1,6 +1,6 @@
 export type MarketActivityItem = {
   id: string;
-  type: 'sale' | 'listing' | 'auction';
+  type: 'sale' | 'listing';
   accent: string;
   text: string;
   price: number;

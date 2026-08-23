@@ -31,7 +31,14 @@ const departments = [
     monogram: "VA",
     route: "/listings",
   },
-] as const;
+  {
+    id: "scrap",
+    label: "Hurdalık",
+    description: "Tamir edilmeyi bekleyen hasarlı araçlar",
+    monogram: "HA",
+    route: { pathname: "/listings", params: { category: "scrap" } },
+  },
+];
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -62,20 +69,23 @@ export default function HomeScreen() {
           price: listing.price,
           path: `/listing/${listing.id}` as const,
         }));
-  const vehicleShowcase = [
-    ...listings.filter((listing) => listing.featured),
-    ...listings.filter((listing) => !listing.featured),
-  ]
-    .filter(
-      (listing, index, all) =>
-        all.findIndex((item) => item.id === listing.id) === index,
-    )
+  const vehicleShowcase = listings
+    .filter((listing) => listing.featured)
     .slice(0, 8);
   const mixedShowcase: MixedShowcaseItem[] = vehicleShowcase.map((listing) => ({
     kind: "vehicle",
     id: `vehicle-${listing.id}`,
     listing,
   }));
+  const scrapShowcase = listings
+    .filter((listing) => listing.category === "scrap")
+    .slice(0, 8);
+  const mixedScrapShowcase: MixedShowcaseItem[] = scrapShowcase.map((listing) => ({
+    kind: "vehicle",
+    id: `scrap-${listing.id}`,
+    listing,
+  }));
+
   const drawerGroups = [
     {
       id: "vehicle",
@@ -93,8 +103,13 @@ export default function HomeScreen() {
       })),
     },
   ];
-  const openSearch = () =>
-    router.push({ pathname: "/search", params: { q: searchQuery } });
+  const openSearch = () => {
+    if (searchQuery.trim().toUpperCase().startsWith('SSO-')) {
+      router.push({ pathname: "/vehicle/search", params: { q: searchQuery.trim().toUpperCase() } });
+    } else {
+      router.push({ pathname: "/search", params: { q: searchQuery } });
+    }
+  };
   const navigateFromDrawer = (route: any) => {
     setCategoryDrawerOpen(false);
     router.push(route);
@@ -165,20 +180,52 @@ export default function HomeScreen() {
           onAction={() => router.push("/listings")}
           style={styles.sectionHeader}
         />
-        <View style={styles.showcaseGrid}>
-          {mixedShowcase.map((item) => (
-            <View key={item.id} style={styles.showcaseItem}>
-              <MixedShowcaseCard
-                item={item}
-                onPress={() => router.push(`/listing/${item.listing.id}`)}
-              />
-            </View>
-          ))}
-        </View>
+        {mixedShowcase.length > 0 ? (
+          <View style={styles.showcaseGrid}>
+            {mixedShowcase.map((item) => (
+              <View key={item.id} style={styles.showcaseItem}>
+                <MixedShowcaseCard
+                  item={item}
+                  onPress={() => router.push(`/listing/${item.listing.id}`)}
+                />
+              </View>
+            ))}
+          </View>
+        ) : (
+          <View style={[styles.intro, { marginTop: 0, marginHorizontal: spacing.lg }]}>
+            <Text style={styles.introText}>Şu an öne çıkan satılık ilan bulunmuyor.</Text>
+          </View>
+        )}
+
+        <SectionHeading
+          title="Hurdalıktaki Araçlar"
+          subtitle="Tamir edilmeyi bekleyen ucuz hasarlı araçlar"
+          actionLabel="Tümünü Gör"
+          onAction={() => router.push({ pathname: "/listings", params: { category: "scrap" } })}
+          style={styles.sectionHeader}
+        />
+        {mixedScrapShowcase.length > 0 ? (
+          <View style={styles.showcaseGrid}>
+            {mixedScrapShowcase.map((item) => (
+              <View key={item.id} style={styles.showcaseItem}>
+                <MixedShowcaseCard
+                  item={item}
+                  onPress={() => router.push(`/listing/${item.listing.id}`)}
+                />
+              </View>
+            ))}
+          </View>
+        ) : (
+          <View style={[styles.intro, { marginTop: 0, marginHorizontal: spacing.lg }]}>
+            <Text style={styles.introText}>Şu an hurdalıkta satılık araç bulunmuyor.</Text>
+          </View>
+        )}
 
         <SectionHeading
           title="Vasıta Pazarı"
           subtitle="Kategori seçerek ilanları daralt"
+          actionLabel="Tümünü Gör"
+          onAction={() => router.push("/listings")}
           style={styles.sectionHeader}
         />
         <View style={styles.departmentGrid}>
@@ -186,7 +233,7 @@ export default function HomeScreen() {
             <Pressable
               accessibilityLabel={`${department.label} bölümünü aç`}
               key={department.id}
-              onPress={() => router.push(department.route)}
+              onPress={() => router.push(department.route as any)}
               style={styles.department}
             >
               <View style={styles.departmentMark}>
@@ -206,15 +253,6 @@ export default function HomeScreen() {
         </View>
 
         <View style={styles.quickLinks}>
-          <Pressable
-            accessibilityLabel="Canlı açık artırmaları aç"
-            onPress={() => router.push("/auctions")}
-            style={styles.quickLink}
-          >
-            <Text style={styles.quickLinkIcon}>⚡</Text>
-            <Text style={styles.quickLinkTitle}>Açık Artırmalar</Text>
-            <Text style={styles.quickLinkMeta}>Canlı ihaleler</Text>
-          </Pressable>
           <Pressable
             accessibilityLabel="Nadir araç koleksiyonunu aç"
             onPress={() => router.push("/collections")}
@@ -714,4 +752,6 @@ const styles = StyleSheet.create({
   },
   drawerAllText: { color: colors.ink, fontWeight: "900" },
   drawerItemCount: { color: colors.subtle, fontSize: 7 },
+  intro: { padding: spacing.lg, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 8, minHeight: 64 },
+  introText: { color: colors.muted, fontSize: 11, textAlign: 'center' as const },
 });

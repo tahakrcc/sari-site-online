@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { useAuthActions } from '@convex-dev/auth/react';
+import { normalizeUsername, usernamePolicyError } from '../../../shared/usernamePolicy';
 
 // Admin girişi (/admin/login). Uygulamayla aynı Convex Auth hesapları; içeri yalnızca
 // admin rolü alınır (rol kontrolü App/AdminGate'te). Ayrı domain + ayrı giriş ekranı.
 export function Login() {
   const { signIn } = useAuthActions();
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -15,9 +16,11 @@ export function Login() {
     setError('');
     setBusy(true);
     try {
-      await signIn('password', { email: email.trim(), password, flow: 'signIn' });
+      const policyError = usernamePolicyError(username);
+      if (policyError) throw new Error(policyError);
+      await signIn('password', { username: normalizeUsername(username), password, flow: 'signIn' });
     } catch {
-      setError('Giriş başarısız. E-posta/şifreyi kontrol et.');
+      setError('Giriş başarısız. Kullanıcı adı veya şifreyi kontrol et.');
     } finally {
       setBusy(false);
     }
@@ -28,9 +31,9 @@ export function Login() {
       <form className="card login" onSubmit={submit}>
         <div className="brand">SS</div>
         <h1>Admin Paneli</h1>
-        <p className="muted">Sarı Site Online yönetim girişi</p>
-        <label>E-POSTA</label>
-        <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" autoComplete="username" placeholder="admin@ornek.com" />
+        <p className="muted">Sarı Araba yönetim girişi</p>
+        <label>KULLANICI ADI</label>
+        <input value={username} onChange={(e) => setUsername(e.target.value)} autoCapitalize="none" autoComplete="username" placeholder="admin" />
         <label>ŞİFRE</label>
         <input value={password} onChange={(e) => setPassword(e.target.value)} type="password" autoComplete="current-password" placeholder="••••••••" />
         {error ? <div className="error">{error}</div> : null}

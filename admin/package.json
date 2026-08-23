@@ -1,5 +1,5 @@
 {
-  "name": "sari-site-admin",
+  "name": "sari-araba-admin",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.95",
+    "@google/model-viewer": "^4.2.0",
     "convex": "^1.43.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

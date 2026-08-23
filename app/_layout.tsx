@@ -1,4 +1,6 @@
+import '@/lib/threeNativePolyfill';
 import { useEffect } from 'react';
+import { LogBox } from 'react-native';
 import { DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
@@ -14,6 +16,9 @@ import { LocaleProvider } from '@/providers/LocaleProvider';
 import { AppAlertHost } from '@/components/ui/AppAlertHost';
 import { AppErrorBoundary } from '@/components/ui/AppErrorBoundary';
 import { InspectionWatcher } from '@/components/InspectionWatcher';
+import { PushRegistrar } from '@/components/PushRegistrar';
+
+import { OfflineNotice } from '@/components/OfflineNotice';
 import { GuideTargetProvider } from '@/components/tutorial/GuideTargets';
 import { GuideOverlay } from '@/components/tutorial/GuideOverlay';
 
@@ -28,6 +33,10 @@ const navigationTheme = {
     border: colors.border,
   },
 };
+
+// Native'de glb texture yüklemesi (Expo Go) 'Image' hatası verir; 3D zaten
+// güvenli fallback'e düşer. Dev LogBox'ı bu gürültüyle kirletme.
+LogBox.ignoreLogs(["Property 'Image' doesn't exist", /Could not load .*\.glb/]);
 
 export const unstable_settings = { initialRouteName: '(tabs)' };
 
@@ -57,6 +66,7 @@ export default function RootLayout() {
           <Stack.Screen name="price-alert/[id]" />
           <Stack.Screen name="watchlist" />
           <Stack.Screen name="rewards" />
+          <Stack.Screen name="store" />
           <Stack.Screen name="missions" />
           <Stack.Screen name="notifications" />
           <Stack.Screen name="activity" />
@@ -72,8 +82,6 @@ export default function RootLayout() {
           <Stack.Screen name="reviews" />
           <Stack.Screen name="review/[id]" />
           <Stack.Screen name="collections" />
-          <Stack.Screen name="auctions" />
-          <Stack.Screen name="auction/[id]" />
           <Stack.Screen name="gallery/manage" />
           <Stack.Screen name="gallery/dashboard" />
           <Stack.Screen name="gallery/[id]" />
@@ -84,16 +92,17 @@ export default function RootLayout() {
           <Stack.Screen name="garage-contest" />
           <Stack.Screen name="promote-listing" />
           <Stack.Screen name="legal" />
-              <Stack.Screen name="admin/seed" />
+          <Stack.Screen name="leaderboard" />
+          <Stack.Screen name="settings" />
               <Stack.Screen name="admin/generate" />
               <Stack.Screen name="admin/model-photos" />
               <Stack.Screen name="admin/moderation" />
-              <Stack.Screen name="admin/auction/new" />
               <Stack.Screen name="my-listings" />
               <Stack.Screen name="inventory" />
               <Stack.Screen name="galleries" />
               <Stack.Screen name="admin/vehicles/new" />
               <Stack.Screen name="admin/index" />
+              <Stack.Screen name="admin/mfa" />
               <Stack.Screen name="admin/players" />
               <Stack.Screen name="admin/player/[id]" />
               <Stack.Screen name="admin/broadcast" />
@@ -101,6 +110,9 @@ export default function RootLayout() {
               <Stack.Screen name="admin/audit" />
             </Stack>
             <InspectionWatcher />
+            <PushRegistrar />
+
+            <OfflineNotice />
             <GuideOverlay />
           </AuthGate></GuideTargetProvider>
         </ThemeProvider>

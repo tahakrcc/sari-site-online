@@ -1,8 +1,8 @@
-import { useQuery, useMutation } from 'convex/react';
+import { useQuery, useMutation, usePaginatedQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 
 export function useMyReports() {
-  return useQuery(api.inspections.myReports) ?? [];
+  return usePaginatedQuery(api.inspections.myReportsPaged, {}, { initialNumItems: 50 }).results;
 }
 
 export function useSharedReport(listingGameId?: string) {

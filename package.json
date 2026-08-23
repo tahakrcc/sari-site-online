@@ -1,7 +1,7 @@
 {
   "name": "sahibinden-oyun",
   "main": "expo-router/entry",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "dependencies": {
     "@apple/app-store-server-library": "^3.1.0",
     "@convex-dev/auth": "^0.0.95",

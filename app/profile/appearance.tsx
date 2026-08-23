@@ -6,12 +6,14 @@ import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { PlayerAvatar } from '@/components/ui/PlayerAvatar';
 import { AppIcon } from '@/components/ui/AppIcon';
+import { BadgeGlyph } from '@/components/ui/BadgeChip';
 import { colors, spacing } from '@/constants/theme';
 import { avatarOptions } from '@/data/avatars';
 import { profileFrameUnlocks } from '@/data/levels';
-import { useSelectAvatarMutation, useSelectFrameMutation } from '@/hooks/api';
+import { BADGES, earnedBadgeIds } from '@/data/badges';
+import { useSelectAvatarMutation, useSelectBadgeMutation, useSelectFrameMutation } from '@/hooks/api';
 import { usePlayerStore } from '@/store/player';
-import { useAllVehicles } from '@/hooks/useMarketData';
+import { useMySpecialVehicles } from '@/hooks/useMarketData';
 import type { AvatarStyle, ProfileFrame } from '@/types/player';
 import { notifyActionError } from '@/lib/errors';
 
@@ -21,11 +23,27 @@ export default function AppearanceScreen() {
   const player = usePlayerStore((state) => state.player);
   const selectAvatar = useSelectAvatarMutation();
   const selectFrame = useSelectFrameMutation();
-  const vehicles = useAllVehicles();
+  const selectBadge = useSelectBadgeMutation();
+  const vehicles = useMySpecialVehicles();
 
   // Anında geri bildirim için yerel seçim; hata olursa oyuncunun mevcut değerine döner.
   const [avatarStyle, setAvatarStyle] = useState<AvatarStyle>(player.avatarStyle);
   const [frame, setFrame] = useState<ProfileFrame>(player.profileFrame);
+  const [badgeId, setBadgeId] = useState<string | undefined>(player.equippedBadgeId);
+
+  const everChampion = player.garageContestAwards.some((award) => award.rank === 1);
+  const earnedBadges = earnedBadgeIds(player.achievements.map((a) => a.id), everChampion, player.temporaryBadgeId, player.role !== 'player');
+
+  const chooseBadge = (id: string) => {
+    // Takılıya tekrar dokunmak rozeti kaldırır (boş string).
+    const next = badgeId === id ? '' : id;
+    const previous = badgeId;
+    setBadgeId(next || undefined);
+    selectBadge({ badgeId: next }).catch((error) => {
+      setBadgeId(previous);
+      notifyActionError('Rozet seçilemedi', error);
+    });
+  };
 
   const specialAvatarOptions = vehicles
     .filter((vehicle) => vehicle.rarity !== 'standard')
@@ -34,7 +52,9 @@ export default function AppearanceScreen() {
       label: vehicle.specialName ?? `${vehicle.brand} ${vehicle.model}`,
       requirement: `${vehicle.brand} ${vehicle.model} sahibi ol`,
     }));
-  const availableAvatarOptions = [...avatarOptions, ...specialAvatarOptions];
+  const availableAvatarOptions = [...avatarOptions, ...specialAvatarOptions].filter(
+    (o) => o.id !== 'admin' || player.role !== 'player'
+  );
 
   const chooseAvatar = (id: AvatarStyle) => {
     if (id === avatarStyle) return;
@@ -91,7 +111,7 @@ export default function AppearanceScreen() {
 
         <Text style={styles.sectionTitle}>Profil Çerçevesi</Text>
         <View style={styles.frames}>
-          {profileFrameUnlocks.map((unlock) => {
+          {profileFrameUnlocks.filter((u) => u.frame !== 'admin' || player.role !== 'player').map((unlock) => {
             const unlocked = player.unlockedProfileFrames.includes(unlock.frame);
             const selected = frame === unlock.frame;
             return (
@@ -107,6 +127,32 @@ export default function AppearanceScreen() {
                 <View style={styles.frameCopy}>
                   <Text style={styles.frameTitle}>{unlock.label}</Text>
                   <Text style={styles.frameMeta}>Seviye {unlock.level} itibarıyla açılır</Text>
+                </View>
+                {selected ? <Text style={styles.selectedText}>KULLANILIYOR</Text> : <AppIcon name={unlocked ? 'right' : 'lock'} size={14} color={unlocked ? colors.brandBlue : colors.subtle} />}
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Text style={styles.sectionTitle}>Rozet</Text>
+        <Text style={styles.note}>Kazandığın rozetlerden birini profilinde gösterebilirsin. Takılı rozete tekrar dokunursan kaldırılır.</Text>
+        <View style={styles.frames}>
+          {BADGES.filter((b) => !b.hidden || (b.id === 'system-admin' && player.role !== 'player')).map((b) => {
+            const unlocked = earnedBadges.includes(b.id);
+            const selected = badgeId === b.id;
+            return (
+              <Pressable
+                key={b.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${b.label}${unlocked ? (selected ? ' rozetini kaldır' : ' rozetini tak') : ' kilitli'}`}
+                disabled={!unlocked}
+                onPress={() => chooseBadge(b.id)}
+                style={[styles.frameRow, selected && styles.selectedFrame, !unlocked && styles.lockedFrame]}
+              >
+                <View style={styles.badgeIcon}><BadgeGlyph badge={b} size={20} /></View>
+                <View style={styles.frameCopy}>
+                  <Text style={styles.frameTitle}>{b.label}</Text>
+                  <Text style={styles.frameMeta}>{unlocked ? 'Açık — takmak için dokun' : b.description}</Text>
                 </View>
                 {selected ? <Text style={styles.selectedText}>KULLANILIYOR</Text> : <AppIcon name={unlocked ? 'right' : 'lock'} size={14} color={unlocked ? colors.brandBlue : colors.subtle} />}
               </Pressable>
@@ -143,4 +189,6 @@ const styles = StyleSheet.create({
   frameTitle: { color: colors.ink, fontSize: 10, fontWeight: '700' },
   frameMeta: { color: colors.muted, fontSize: 8, marginTop: 3 },
   selectedText: { color: colors.brandBlue, fontSize: 7, fontWeight: '900' },
+  badgeIcon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFF4D6', borderWidth: 1, borderColor: '#E4C766' },
+  badgeIconText: { fontSize: 20 },
 });

@@ -49,7 +49,12 @@ export default function AdminBroadcastScreen() {
               xp: xpAmount > 0 ? xpAmount : undefined,
             })
               .then((result) => {
-                Alert.alert('Duyuru gönderildi', `${result.reached} oyuncuya ulaştı.`);
+                Alert.alert(
+                  'Duyuru sıraya alındı',
+                  result.queued
+                    ? 'Duyuru ve varsa ödüller tüm oyunculara güvenli partiler halinde gönderilecek.'
+                    : `${result.reached} oyuncuya ulaştı.`,
+                );
                 setTitle(''); setMessage(''); setCash(''); setXp('');
               })
               .catch((error) => Alert.alert('Gönderilemedi', error instanceof Error ? error.message : 'Hata oluştu.'))

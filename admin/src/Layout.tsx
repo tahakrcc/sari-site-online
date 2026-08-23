@@ -10,11 +10,12 @@ const NAV: { to: string; label: string; icon: string; end?: boolean; group?: str
   { to: '/listings/new', label: 'İlan Oluştur', icon: '＋' },
   { to: '/listings/generate', label: 'Toplu Üretici', icon: '🎲' },
   { to: '/players', label: 'Oyuncular', icon: '☺', group: 'Yönetim' },
+  { to: '/transactions', label: 'İşlem Geçmişi', icon: '₺' },
   { to: '/moderation', label: 'Moderasyon', icon: '⚑' },
-  { to: '/auctions', label: 'Açık Artırma', icon: '⏱' },
   { to: '/announcements', label: 'Duyuru / Anket', icon: '◈' },
   { to: '/broadcast', label: 'Toplu Bildirim', icon: '✉' },
   { to: '/audit', label: 'Denetim Günlüğü', icon: '≣', group: 'Sistem' },
+  { to: '/health', label: 'Operasyon Sağlığı', icon: '♥' },
 ];
 
 const TITLES: Record<string, string> = {
@@ -23,11 +24,12 @@ const TITLES: Record<string, string> = {
   '/listings/new': 'İlan Oluştur',
   '/listings/generate': 'Toplu Rastgele Üretici',
   '/players': 'Oyuncular',
+  '/transactions': 'İşlem Geçmişi',
   '/moderation': 'Moderasyon',
-  '/auctions': 'Açık Artırma',
   '/announcements': 'Duyuru / Anket',
   '/broadcast': 'Toplu Bildirim',
   '/audit': 'Denetim Günlüğü',
+  '/health': 'Operasyon Sağlığı',
 };
 
 export function Layout() {
@@ -38,7 +40,7 @@ export function Layout() {
   return (
     <div className="admin">
       <aside className="sidebar">
-        <div className="side-brand"><div className="brand small">SS</div><span>Sarı Site<br /><small>Yönetim</small></span></div>
+        <div className="side-brand"><div className="brand small">SS</div><span>Sarı Araba<br /><small>Yönetim</small></span></div>
         <nav className="side-nav">
           {NAV.map((n) => (
             <div key={n.to}>

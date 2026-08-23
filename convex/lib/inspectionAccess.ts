@@ -6,11 +6,16 @@ export async function hasInspectionAccess(
   listingGameId: string,
   playerId: Id<'players'>,
 ) {
+  const EXPIRATION_MS = 24 * 60 * 60 * 1000;
+
   const inspection = await ctx.db
     .query('inspections')
     .withIndex('by_listing_requester', (q) => q.eq('listingGameId', listingGameId).eq('requestedBy', playerId))
     .unique();
-  if (inspection) return true;
+
+  if (inspection && inspection.inspectedAt + EXPIRATION_MS > Date.now()) {
+    return true;
+  }
 
   const listing = await ctx.db
     .query('listings')

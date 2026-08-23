@@ -1,4 +1,4 @@
-import { Text } from '@react-three/drei';
+import { Text } from '@react-three/drei/native';
 
 type Props = {
   tier: 1 | 2 | 3;

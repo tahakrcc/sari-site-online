@@ -1,9 +1,9 @@
 import { convexTest } from 'convex-test';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import schema from '../schema';
 import { Id } from '../_generated/dataModel';
-import { api } from '../_generated/api';
+import { api, internal } from '../_generated/api';
 import { modules } from '../test.setup';
 import { assertVehicleAvailable } from './vehicleAvailability';
 import { hasInspectionAccess } from './inspectionAccess';
@@ -11,11 +11,11 @@ import { levelFromXp, unlockedFramesForLevel, xpRequiredForLevel } from './level
 import { assertAmount } from './validate';
 import { xpPatch } from './xp';
 import { settleDirectSale, settleSale } from './trade';
+import { galleryWeeklyUpkeep } from './economy';
 import { galleryTrustScore, galleryTier, showcaseSlots } from './gallery';
 import { GALLERY_CONTEST_REWARDS, getContestWeek } from './contest';
 import { LISTING_FREE_QUOTA, listingFeeFor } from '../listings';
 import { ACHIEVEMENTS } from './achievements';
-import { settleAuctionDoc } from './auctionSettle';
 import { assertBuyRequestCriteria, buyRequestExpiry } from '../buyRequests';
 
 describe('vehicle availability', () => {
@@ -69,11 +69,11 @@ describe('economy and leveling rules', () => {
 });
 
 describe('gallery progression rules', () => {
-  it('unlocks larger showcases without changing tier boundaries', () => {
+  it('keeps showcase capacity fixed at three across gallery tiers', () => {
     expect(galleryTier(8)).toBe(1);
     expect(galleryTier(15)).toBe(2);
     expect(galleryTier(25)).toBe(3);
-    expect([showcaseSlots(8), showcaseSlots(15), showcaseSlots(25)]).toEqual([3, 6, 10]);
+    expect([showcaseSlots(8), showcaseSlots(15), showcaseSlots(25)]).toEqual([3, 3, 3]);
   });
 
   it('rewards completed sales, inspections and reliable deals in trust score', () => {
@@ -271,72 +271,93 @@ describe('offer state transitions', () => {
   });
 });
 
-describe('auction settlement safeguards', () => {
-  it('rechecks gallery inventory capacity before transferring the winning vehicle', async () => {
+describe('account deletion integrity', () => {
+  it('closes listings immediately, blocks normal APIs and restores garage without reopening listings', async () => {
     const t = convexTest(schema, modules);
-
+    let userId!: Id<'users'>;
+    let playerId!: Id<'players'>;
+    let listingId!: Id<'listings'>;
+    let vehicleId!: Id<'vehicles'>;
     await t.run(async (ctx) => {
-      const winnerUserId = await ctx.db.insert('users', { email: 'full-gallery@example.com' });
-      const winnerId = await ctx.db.insert('players', {
-        ...playerDocument(winnerUserId, 'Full Gallery'),
-        level: 8,
-        gallery: {
-          id: 'gallery-full', name: 'Full Gallery', slug: 'full-gallery', description: '',
-          foundedAt: Date.now(), theme: 'classic',
-        },
-        reservedBalance: 800_000,
+      userId = await ctx.db.insert('users', { email: 'lifecycle@example.com' });
+      playerId = await ctx.db.insert('players', { ...playerDocument(userId, 'Lifecycle'), profileFrame: 'gold', equippedBadgeId: 'founder' });
+      vehicleId = await ctx.db.insert('vehicles', {
+        gameId: 'lifecycle-vehicle', brand: 'Test', model: 'Keep', trim: 'Base', year: 2025, mileage: 1,
+        color: 'yellow', colorName: 'Sarı', fuel: 'Benzin', transmission: 'Otomatik', marketValue: 1_000,
+        lastSalePrice: 900, rarity: 'standard', ownerType: 'player', ownerId: playerId, ownerName: 'Lifecycle',
+        ownershipHistory: [{ id: 'own-life', ownerType: 'player', ownerId: playerId, ownerName: 'Lifecycle', acquiredAt: Date.now(), acquiredPrice: 900 }], createdAt: Date.now(),
       });
-      const now = Date.now();
-      for (let index = 0; index < 12; index += 1) {
-        await ctx.db.insert('vehicles', {
-          gameId: `gallery-owned-${index}`, brand: 'Auron', model: 'A5', trim: 'Prime', year: 2024,
-          mileage: index, color: 'blue', colorName: 'Mavi', fuel: 'Benzin', transmission: 'Otomatik',
-          marketValue: 500_000, lastSalePrice: 500_000, rarity: 'standard', ownerType: 'player',
-          ownerId: winnerId, ownerName: 'Full Gallery', ownershipHistory: [], createdAt: now,
-        });
-      }
-      const auctionVehicleId = await ctx.db.insert('vehicles', {
-        gameId: 'auction-capacity-car', brand: 'Nord', model: 'XR', trim: 'GT', year: 2026,
-        mileage: 0, color: 'black', colorName: 'Siyah', fuel: 'Hibrit', transmission: 'Otomatik',
-        marketValue: 800_000, lastSalePrice: 700_000, rarity: 'rare', ownerType: 'system',
-        ownerId: 'system-market', ownerName: 'Sistem Pazarı', ownershipHistory: [], createdAt: now,
+      listingId = await ctx.db.insert('listings', {
+        gameId: 'lifecycle-listing', vehicleGameId: 'lifecycle-vehicle', brand: 'Test', model: 'Keep', trim: 'Base', year: 2025,
+        mileage: 1, price: 1_000, location: 'İstanbul', sellerType: 'player', sellerId: playerId, sellerName: 'Lifecycle',
+        sellerRating: 5, status: 'active', fuel: 'Benzin', transmission: 'Otomatik', color: 'yellow', searchTokens: 'test keep', postedAtLabel: 'Şimdi', publishedAt: Date.now(),
       });
-      const auctionId = await ctx.db.insert('auctions', {
-        gameId: 'auction-capacity', vehicleGameId: 'auction-capacity-car', sellerType: 'system',
-        sellerId: 'system-market', sellerName: 'Sistem Pazarı', startingPrice: 700_000,
-        minimumIncrement: 10_000, startsAt: now - 10_000, endsAt: now - 1,
-        status: 'active', bids: [{ id: 'bid-capacity', bidderId: winnerId, bidderName: 'Full Gallery', amount: 800_000, placedAt: now - 5_000 }],
-      });
-
-      const auction = (await ctx.db.get(auctionId))!;
-      await settleAuctionDoc(ctx, auction, now);
-
-      expect((await ctx.db.get(auctionId))?.status).toBe('ended');
-      expect((await ctx.db.get(auctionId))?.winnerId).toBeUndefined();
-      expect((await ctx.db.get(auctionVehicleId))?.ownerId).toBe('system-market');
-      expect((await ctx.db.get(winnerId))?.reservedBalance).toBe(0);
+    });
+    const client = t.withIdentity({ subject: userId });
+    const request = await client.mutation(api.players.requestAccountDeletion, { confirm: 'HESABIMI SİL' });
+    expect(request.deadlineAt - request.requestedAt).toBe(30 * 24 * 60 * 60 * 1000);
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(listingId))?.status).toBe('closed');
+      expect((await ctx.db.get(vehicleId))?.deletionArchiveState).toBe('grace');
+    });
+    await expect(client.mutation(api.players.updatePreferences, { locale: 'en' })).rejects.toThrow('ACCOUNT_CLOSED');
+    await expect(client.query(api.listings.searchGlobal, { query: 'test' })).resolves.toEqual([]);
+    await expect(client.mutation(api.players.restoreAccount, { confirm: 'ONAYLIYORUM' })).rejects.toThrow('ACCOUNT_RELOGIN_REQUIRED');
+    const restoreSessionId = await t.run((ctx) => ctx.db.insert('authSessions', { userId, expirationTime: Date.now() + 100_000 }));
+    const reloggedClient = t.withIdentity({ subject: `${userId}|${restoreSessionId}` });
+    await expect(reloggedClient.mutation(api.players.restoreAccount, { confirm: 'ONAYLIYORUM' })).resolves.toEqual({ restored: true });
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(listingId))?.status).toBe('closed');
+      expect((await ctx.db.get(vehicleId))?.deletionArchiveState).toBeUndefined();
+      expect((await ctx.db.get(playerId))?.profileFrame).toBe('gold');
+      expect((await ctx.db.get(playerId))?.equippedBadgeId).toBe('founder');
     });
   });
-});
 
-describe('account deletion integrity', () => {
-  it('cleans social counters, reputation aggregates and active auction holds', async () => {
+  it('refuses restore after the server deadline', async () => {
+    const t = convexTest(schema, modules);
+    let userId!: Id<'users'>;
+    let playerId!: Id<'players'>;
+    await t.run(async (ctx) => {
+      userId = await ctx.db.insert('users', { email: 'expired-lifecycle@example.com' });
+      playerId = await ctx.db.insert('players', playerDocument(userId, 'Expired'));
+    });
+    const client = t.withIdentity({ subject: userId });
+    await client.mutation(api.players.requestAccountDeletion, { confirm: 'HESABIMI SİL' });
+    await t.run(async (ctx) => ctx.db.patch(playerId, { deletionDeadlineAt: Date.now() - 1 }));
+    const restoreSessionId = await t.run((ctx) => ctx.db.insert('authSessions', { userId, expirationTime: Date.now() + 100_000 }));
+    await expect(t.withIdentity({ subject: `${userId}|${restoreSessionId}` }).mutation(api.players.restoreAccount, { confirm: 'ONAYLIYORUM' })).rejects.toThrow('süresi sona erdi');
+  });
+
+  it('cleans social counters, reputation aggregates and private account data', async () => {
     const t = convexTest(schema, modules);
     let deletedUserId!: Id<'users'>;
     let deletedPlayerId!: Id<'players'>;
     let followedPlayerId!: Id<'players'>;
-    let bidderId!: Id<'players'>;
-    let auctionId!: Id<'auctions'>;
+    let personalListingId!: Id<'listings'>;
+    let transactionId!: Id<'transactions'>;
+    let vehicleId!: Id<'vehicles'>;
+    let messageThreadId!: Id<'messageThreads'>;
+    let authSessionId!: Id<'authSessions'>;
 
     await t.run(async (ctx) => {
       deletedUserId = await ctx.db.insert('users', { email: 'delete-me@example.com' });
       const followedUserId = await ctx.db.insert('users', { email: 'followed@example.com' });
-      const bidderUserId = await ctx.db.insert('users', { email: 'held-bidder@example.com' });
       followedPlayerId = await ctx.db.insert('players', { ...playerDocument(followedUserId, 'Followed'), followerCount: 1, reputationRating: 5, reputationReviewCount: 1 });
-      bidderId = await ctx.db.insert('players', { ...playerDocument(bidderUserId, 'Held Bidder'), reservedBalance: 500_000 });
       deletedPlayerId = await ctx.db.insert('players', { ...playerDocument(deletedUserId, 'Delete Me'), followingPlayerIds: [followedPlayerId] });
       await ctx.db.patch(followedPlayerId, { followingPlayerIds: [deletedPlayerId] });
-      const transactionId = await ctx.db.insert('transactions', {
+      personalListingId = await ctx.db.insert('listings', {
+        gameId: 'personal-delete-listing', vehicleGameId: 'personal-delete-vehicle', brand: 'Test', model: 'Privacy', trim: 'Base',
+        year: 2025, mileage: 1, price: 1_000_000, location: 'İstanbul', sellerType: 'player', sellerId: deletedPlayerId,
+        sellerName: 'Delete Me', sellerRating: 5, status: 'active', fuel: 'Benzin', transmission: 'Otomatik', color: 'Sarı',
+        description: 'Kişisel telefon bilgisi', mediaCount: 1, postedAtLabel: 'Şimdi', publishedAt: Date.now(),
+      });
+      await ctx.db.insert('supportThreads', {
+        playerId: deletedPlayerId, playerName: 'Delete Me', status: 'open',
+        messages: [{ id: 'support-private', text: 'Kişisel destek içeriği', senderRole: 'player', sentAt: Date.now(), readByAdmin: false, readByPlayer: true }],
+        createdAt: Date.now(), updatedAt: Date.now(),
+      });
+      transactionId = await ctx.db.insert('transactions', {
         listingGameId: 'deleted-review-listing', vehicleGameId: 'deleted-review-vehicle',
         buyerType: 'player', buyerId: followedPlayerId, buyerName: 'Followed', sellerType: 'player',
         sellerId: deletedPlayerId, sellerName: 'Delete Me', price: 500_000, source: 'listing', completedAt: Date.now(),
@@ -346,26 +367,55 @@ describe('account deletion integrity', () => {
         reviewerName: 'Delete Me', revieweeId: followedPlayerId, revieweeName: 'Followed',
         rating: 5, tagIds: [], createdAt: Date.now(),
       });
-      auctionId = await ctx.db.insert('auctions', {
-        gameId: 'deleted-seller-auction', vehicleGameId: 'deleted-auction-vehicle', sellerType: 'player',
-        sellerId: deletedPlayerId, sellerName: 'Delete Me', startingPrice: 400_000, minimumIncrement: 10_000,
-        startsAt: Date.now() - 1_000, endsAt: Date.now() + 10_000, status: 'active',
-        bids: [{ id: 'held-bid', bidderId, bidderName: 'Held Bidder', amount: 500_000, placedAt: Date.now() }],
-      });
       await ctx.db.insert('rateLimits', { key: `${deletedPlayerId}:submitOffer`, count: 2, windowStart: Date.now() });
+      vehicleId = await ctx.db.insert('vehicles', {
+        gameId: 'delete-archive-vehicle', brand: 'Test', model: 'Archive', trim: 'Base', year: 2024, mileage: 2,
+        color: 'black', colorName: 'Siyah', fuel: 'Benzin', transmission: 'Otomatik', marketValue: 500_000,
+        lastSalePrice: 450_000, rarity: 'standard', ownerType: 'player', ownerId: deletedPlayerId, ownerName: 'Delete Me',
+        ownershipHistory: [{ id: 'delete-own', ownerType: 'player', ownerId: deletedPlayerId, ownerName: 'Delete Me', acquiredAt: Date.now(), acquiredPrice: 450_000 }], createdAt: Date.now(),
+      });
+      messageThreadId = await ctx.db.insert('messageThreads', {
+        participant1Id: deletedPlayerId, participant2Id: followedPlayerId, participant1Name: 'Delete Me', participant2Name: 'Followed',
+        messages: [{ id: 'kept-message', presetId: 'hello', text: 'Merhaba', senderId: deletedPlayerId, senderName: 'Delete Me', sentAt: Date.now(), readByIds: [deletedPlayerId, followedPlayerId] }],
+        createdAt: Date.now(), updatedAt: Date.now(),
+      });
+      authSessionId = await ctx.db.insert('authSessions', { userId: deletedUserId, expirationTime: Date.now() + 100_000 });
+      await ctx.db.insert('adminMfaCredentials', { playerId: deletedPlayerId, encryptedSecret: 'encrypted', recoveryCodeHashes: ['hash'], enabledAt: Date.now(), updatedAt: Date.now() });
+      await ctx.db.insert('adminMfaSessions', { playerId: deletedPlayerId, authSessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 100_000, method: 'totp' });
     });
 
-    await t.withIdentity({ subject: deletedUserId }).mutation(api.players.deleteAccount, {});
+    await t.withIdentity({ subject: deletedUserId }).mutation(api.players.requestAccountDeletion, { confirm: 'HESABIMI SİL' });
+    await t.run(async (ctx) => ctx.db.patch(deletedPlayerId, { deletionDeadlineAt: Date.now() - 1 }));
+    await t.mutation(internal.players.processSoftDeletions, {});
+    await t.finishAllScheduledFunctions(() => {});
+    await t.finishAllScheduledFunctions(() => {});
+    await t.finishAllScheduledFunctions(() => {});
+    const completedJobId = await t.run(async (ctx) => (await ctx.db.query('accountDeletionJobs').withIndex('by_user', (q) => q.eq('userId', deletedUserId)).unique())!._id);
+    await expect(t.mutation(internal.players.processAccountDeletion, { jobId: completedJobId })).resolves.toBe(true);
 
     await t.run(async (ctx) => {
-      expect(await ctx.db.get(deletedPlayerId)).toBeNull();
+      expect((await ctx.db.get(deletedPlayerId))?.accountStatus).toBe('deleted');
+      expect((await ctx.db.get(deletedPlayerId))?.displayName).toBe('Hesap kaldırıldı');
       expect((await ctx.db.get(followedPlayerId))?.followerCount).toBe(0);
       expect((await ctx.db.get(followedPlayerId))?.followingPlayerIds).toEqual([]);
       expect((await ctx.db.get(followedPlayerId))?.reputationReviewCount).toBe(0);
       expect((await ctx.db.get(followedPlayerId))?.reputationRating).toBe(0);
-      expect((await ctx.db.get(bidderId))?.reservedBalance).toBe(0);
-      expect((await ctx.db.get(auctionId))?.status).toBe('ended');
+      expect((await ctx.db.get(personalListingId))?.description).toBeUndefined();
+      expect((await ctx.db.get(personalListingId))?.mediaCount).toBe(0);
+      expect(await ctx.db.query('supportThreads').collect()).toEqual([]);
       expect(await ctx.db.query('rateLimits').collect()).toEqual([]);
+      const transaction = await ctx.db.get(transactionId);
+      expect(transaction?.price).toBe(500_000);
+      expect(transaction?.sellerName).toBe('Hesap kaldırıldı');
+      const thread = await ctx.db.get(messageThreadId);
+      expect(thread?.messages[0]?.text).toBe('Merhaba');
+      expect(thread?.participant1Name).toBe('Hesap kaldırıldı');
+      expect(thread?.messages[0]?.senderName).toBe('Hesap kaldırıldı');
+      expect((await ctx.db.get(vehicleId))?.deletionArchiveState).toBe('pool');
+      expect((await ctx.db.get(vehicleId))?.eligibleForReplenishment).toBe(true);
+      expect(await ctx.db.get(authSessionId)).toBeNull();
+      expect(await ctx.db.query('adminMfaCredentials').withIndex('by_player', (q) => q.eq('playerId', deletedPlayerId)).unique()).toBeNull();
+      expect(await ctx.db.query('accountDeletionTombstones').collect()).toHaveLength(1);
     });
   });
 });
@@ -415,11 +465,11 @@ describe('listing publication fee', () => {
     // Ücretsiz kota dolana kadar bedel alınmaz.
     expect(listingFeeFor(0, 1_000_000)).toBe(0);
     expect(listingFeeFor(LISTING_FREE_QUOTA - 1, 1_000_000)).toBe(0);
-    // Kota dolunca ilk ücretli ilanda fiyatın %1.5'i alınır (3.000.000 ₺ ilan → 45.000 ₺).
-    expect(listingFeeFor(LISTING_FREE_QUOTA, 3_000_000)).toBe(45_000);
-    // Çok ucuz ilanlarda taban bedel (5.000 ₺), çok pahalı ilanlarda mutlak tavan (250.000 ₺) geçerlidir.
-    expect(listingFeeFor(LISTING_FREE_QUOTA, 100_000)).toBe(5_000);
-    expect(listingFeeFor(LISTING_FREE_QUOTA, 900_000_000)).toBe(250_000);
+    // Kota dolunca ilk ücretli ilanda fiyatın %0,75'i alınır (3.000.000 ₺ ilan → 22.500 ₺).
+    expect(listingFeeFor(LISTING_FREE_QUOTA, 3_000_000)).toBe(22_500);
+    // Çok ucuz ilanlarda taban bedel, çok pahalı ilanlarda mutlak tavan geçerlidir.
+    expect(listingFeeFor(LISTING_FREE_QUOTA, 100_000)).toBe(2_500);
+    expect(listingFeeFor(LISTING_FREE_QUOTA, 900_000_000)).toBe(100_000);
   });
 });
 
@@ -433,6 +483,15 @@ describe('buy request criteria', () => {
   });
 });
 
+
+describe('economy balancing', () => {
+  it('sets weekly gallery upkeep by tier', () => {
+    expect(galleryWeeklyUpkeep(5)).toBe(10_000);  // tier 1
+    expect(galleryWeeklyUpkeep(20)).toBe(25_000); // tier 2
+    expect(galleryWeeklyUpkeep(30)).toBe(50_000); // tier 3
+  });
+});
+
 function playerDocument(userId: Id<'users'>, name: string) {
   return {
     userId,
@@ -442,7 +501,6 @@ function playerDocument(userId: Id<'users'>, name: string) {
     avatarInitials: name.slice(0, 2).toUpperCase(),
     city: 'İstanbul',
     balance: 2_500_000,
-    reservedBalance: 0,
     // Testler çekirdek ticaret matematiğini doğrular; seviye atlama nakit ödülü ve
     // başarım ödülü karışmasın diye oyuncular maksimum seviye ve tüm başarımlar açık başlar.
     xp: 6_000_000,
