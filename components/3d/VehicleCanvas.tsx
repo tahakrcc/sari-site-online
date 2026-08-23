@@ -5,7 +5,7 @@ import { Canvas as R3FCanvas, useThree } from '@react-three/fiber/native';
 // Native ve web fiber'ın CanvasProps tipleri farklı; runtime native doğru, tipi gevşetiyoruz.
 const Canvas: any = R3FCanvas;
 import { useIsFocused } from '@/hooks/useIsFocused';
-import { OrbitControls, ContactShadows } from '@react-three/drei/native';
+import { OrbitControls } from '@react-three/drei/native';
 import { StudioEnvironment, StudioScene } from './StudioEnvironment';
 import { VehicleModel } from './VehicleModel';
 import { GalleryBuilding } from './GalleryBuilding';
@@ -151,7 +151,8 @@ export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, 
           {/* Prosedürel stüdyo ortamı — HDR indirmez (environmentPreset yön uyumu için
               kabul edilir ama artık ağ isteği yapmaz). */}
           <StudioEnvironment resolution={quality === 'low' ? 128 : 256} scene={studioScene} />
-          <ContactShadows resolution={qualityProfile.shadowResolution} scale={14} blur={qualityProfile.shadowBlur} opacity={0.4} far={8} color="#000000" />
+          {/* ContactShadows (render-to-texture) expo-gl release'de çökmeye katkı
+              veriyordu; kaldırıldı. Zemin gölgesi yerine sade fill ışık yeterli. */}
         </Suspense>
 
         <CameraRig position={camPos} target={orbitTarget} />

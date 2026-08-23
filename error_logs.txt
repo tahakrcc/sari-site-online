@@ -260,3 +260,5 @@ Validator: v.object({paginationOpts: v.object({cursor: v.union(v.string(), v.nul
 8/24/2026, 1:12:47 AM [CONVEX M(auth:store)] [INFO] '`auth:store` type: refreshSession'
 8/24/2026, 1:13:05 AM [CONVEX M(auth:store)] [INFO] '`auth:store` type: refreshSession'
 8/24/2026, 1:16:00 AM [CONVEX M(auth:store)] [INFO] '`auth:store` type: refreshSession'
+8/24/2026, 2:44:03 AM [CONVEX M(auth:store)] [INFO] '`auth:store` type: refreshSession'
+8/24/2026, 2:44:25 AM [CONVEX M(auth:store)] [INFO] '`auth:store` type: refreshSession'

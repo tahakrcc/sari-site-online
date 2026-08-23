@@ -1,4 +1,3 @@
-import { Environment, Lightformer } from '@react-three/drei/native';
 import { BackSide, DoubleSide } from 'three';
 
 export type StudioScene = 'neutral' | 'white' | 'road' | 'showroom' | 'repair';
@@ -144,14 +143,17 @@ function RepairScene() {
 // bir HDR çekiyordu; CDN 429 verince 3D sahne çöküyordu. Bu sürüm tamamen çevrimdışı
 // çalışır (mağaza için harici bağımlılık yok). frames={1} ile bir kez pişirilir.
 export function StudioEnvironment({ resolution = 256, scene = 'neutral' }: { resolution?: number; scene?: StudioScene }) {
+  // NOT: drei <Environment> (PMREM render-to-texture) expo-gl'de release build'de
+  // JS-fatal çökmeye yol açıyordu (RCTExceptionsManager reportFatal → abort).
+  // Yerine hemisphere + yönlü dolgu ışıkları kullanılıyor: IBL yansıması olmaz ama
+  // modeller görünür ve uygulama çökmez.
+  void resolution;
   return (
     <>
-      <Environment resolution={resolution} frames={1}>
-        <Lightformer intensity={2.2} position={[0, 4, -6]} scale={[12, 6, 1]} color="#ffffff" />
-        <Lightformer intensity={1.1} position={[5, 3, 4]} scale={[6, 6, 1]} color="#eaf3ff" />
-        <Lightformer intensity={1.0} position={[-5, 2, 4]} scale={[6, 6, 1]} color="#dfe8ef" />
-        <Lightformer intensity={0.7} position={[0, -4, 2]} scale={[12, 6, 1]} color="#ffffff" />
-      </Environment>
+      <hemisphereLight args={['#ffffff', '#9098a0', 1.1]} />
+      <directionalLight position={[0, 5, -6]} intensity={1.0} />
+      <directionalLight position={[5, 3, 4]} intensity={0.55} color="#eaf3ff" />
+      <directionalLight position={[-5, 2, 4]} intensity={0.5} color="#dfe8ef" />
       {scene === 'road' ? <RoadScene /> : null}
       {scene === 'showroom' ? <ShowroomScene /> : null}
       {scene === 'repair' ? <RepairScene /> : null}
