@@ -262,3 +262,11 @@ Validator: v.object({paginationOpts: v.object({cursor: v.union(v.string(), v.nul
 8/24/2026, 1:16:00 AM [CONVEX M(auth:store)] [INFO] '`auth:store` type: refreshSession'
 8/24/2026, 2:44:03 AM [CONVEX M(auth:store)] [INFO] '`auth:store` type: refreshSession'
 8/24/2026, 2:44:25 AM [CONVEX M(auth:store)] [INFO] '`auth:store` type: refreshSession'
+8/24/2026, 7:03:38 AM [CONVEX A(storeVerification:reconcileGoogleVoidedPurchases)] Uncaught Error: Google Play servis hesabı yapılandırılmamış.
+
+8/24/2026, 9:36:17 AM [CONVEX M(auth:store)] [INFO] '`auth:store` type: refreshSession'
+8/24/2026, 10:24:10 AM [CONVEX M(auth:store)] [INFO] '`auth:store` type: refreshSession'
+8/24/2026, 10:24:41 AM [CONVEX M(auth:store)] [INFO] '`auth:store` type: refreshSession'
+8/24/2026, 10:33:20 AM [CONVEX M(auth:store)] [INFO] '`auth:store` type: refreshSession'
+8/24/2026, 10:36:10 AM [CONVEX M(auth:store)] [INFO] '`auth:store` type: refreshSession'
+8/24/2026, 10:44:50 AM [CONVEX M(auth:store)] [INFO] '`auth:store` type: refreshSession'

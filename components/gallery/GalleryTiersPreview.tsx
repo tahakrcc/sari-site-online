@@ -1,12 +1,16 @@
 import { Suspense } from 'react';
-import { View, StyleSheet, ScrollView } from 'react-native';
+import { View, StyleSheet, ScrollView, Platform } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { Canvas } from '@react-three/fiber/native';
 import { OrbitControls } from '@react-three/drei/native';
 import { StudioEnvironment } from '@/components/3d/StudioEnvironment';
 import { GalleryBuilding } from '../3d/GalleryBuilding';
 import { ThreeBoundary } from '../3d/ThreeBoundary';
+import { AppIcon } from '@/components/ui/AppIcon';
 import { colors, spacing } from '@/constants/theme';
+
+// 3D (expo-gl) native release'de çöküyor; native'de 3D yerine statik bina ikonu.
+const ENABLE_3D = Platform.OS === 'web';
 
 const TIERS = [
   { level: 1, title: 'Butik Galeri', req: 'Seviye 10-14', perks: ['12 araç envanteri', '15 konsinye', '3 vitrin aracı', 'Analiz paneli'] },
@@ -28,20 +32,26 @@ export function GalleryTiersPreview({ currentTier }: { currentTier: number }) {
           return (
             <View key={tier.level} style={[styles.card, isCurrent && styles.cardActive]}>
               <View style={styles.canvasContainer}>
-                <ThreeBoundary>
-                  <Canvas frameloop="demand" camera={{ position: [-11, 7, 14], fov: 48 }}>
-                    <color attach="background" args={['#DDE3E7']} />
-                    <ambientLight intensity={1.15} />
-                    <directionalLight position={[5, 10, 8]} intensity={2.2} />
+                {ENABLE_3D ? (
+                  <ThreeBoundary>
+                    <Canvas frameloop="demand" camera={{ position: [-11, 7, 14], fov: 48 }}>
+                      <color attach="background" args={['#DDE3E7']} />
+                      <ambientLight intensity={1.15} />
+                      <directionalLight position={[5, 10, 8]} intensity={2.2} />
 
-                    <GalleryBuilding tier={tier.level} name="GALERİ" showSignage={false} />
-                    <Suspense fallback={null}>
-                      <StudioEnvironment />
-                    </Suspense>
+                      <GalleryBuilding tier={tier.level} name="GALERİ" showSignage={false} />
+                      <Suspense fallback={null}>
+                        <StudioEnvironment />
+                      </Suspense>
 
-                    <OrbitControls target={[0, 1.5, -7]} enableZoom={false} enablePan={false} enableRotate={false} maxPolarAngle={Math.PI / 2.1} />
-                  </Canvas>
-                </ThreeBoundary>
+                      <OrbitControls target={[0, 1.5, -7]} enableZoom={false} enablePan={false} enableRotate={false} maxPolarAngle={Math.PI / 2.1} />
+                    </Canvas>
+                  </ThreeBoundary>
+                ) : (
+                  <View style={styles.staticPreview}>
+                    <AppIcon name="building" size={54} color="rgba(0,0,0,0.18)" />
+                  </View>
+                )}
               </View>
               <View style={styles.cardInfo}>
                 <Text style={styles.tierTitle}>{tier.title}</Text>
@@ -95,6 +105,12 @@ const styles = StyleSheet.create({
   },
   canvasContainer: {
     height: 160,
+    backgroundColor: '#DDE3E7',
+  },
+  staticPreview: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: '#DDE3E7',
   },
   cardInfo: {

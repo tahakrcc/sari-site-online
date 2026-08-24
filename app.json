@@ -15,7 +15,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.sariaraba.app",
-      "buildNumber": "11",
+      "buildNumber": "12",
       "privacyManifests": {
         "NSPrivacyAccessedAPITypes": [
           {

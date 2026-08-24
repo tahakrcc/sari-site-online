@@ -129,6 +129,17 @@ export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, 
 
   const effectiveBg = backgroundColor || (studioScene === 'white' ? '#FFFFFF' : studioScene === 'road' ? '#9DAAB5' : studioScene === 'showroom' ? '#161A1F' : studioScene === 'repair' ? '#11161B' : '#E9EBEE');
 
+  // 3D (expo-gl/three) native release build'inde JS-fatal çökmeye yol açıyor
+  // (bkz. memory: 3d-expo-gl-release-crash). Native'de 3D render EDİLMEZ; statik
+  // yer tutucu gösterilir. 3D yalnızca web'de çalışır (admin foto üretimi de web'de).
+  if (Platform.OS !== 'web') {
+    return (
+      <View ref={ref} collapsable={false} style={[styles.container, { backgroundColor: effectiveBg }, style]}>
+        <ThreeFallback backgroundColor={effectiveBg} label={brand ? `${brand} ${model ?? ''}`.trim() : undefined} />
+      </View>
+    );
+  }
+
   return (
     <View ref={ref} collapsable={false} style={[styles.container, { backgroundColor: effectiveBg }, style]}>
       <ThreeBoundary fallback={<ThreeFallback backgroundColor={effectiveBg} label={brand ? `${brand} ${model ?? ''}` : undefined} />}>

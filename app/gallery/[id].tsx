@@ -153,6 +153,9 @@ export default function GalleryProfileScreen() {
               ]}
             >
               <View style={StyleSheet.absoluteFill}>
+            {/* 3D (expo-gl) native release'de çöküyor; yalnızca web'de render edilir.
+                Native'de galeri logosu ile sade bir hero gösterilir. */}
+            {Platform.OS === "web" ? (
             <Canvas
               frameloop={!isFocused ? "never" : lowPower3D ? "demand" : "always"}
               camera={{ position: [-8, 6, 14], fov: 45 }}
@@ -192,6 +195,13 @@ export default function GalleryProfileScreen() {
                 maxPolarAngle={Math.PI / 2 - 0.05}
               />
             </Canvas>
+            ) : (
+              <View style={styles.heroStatic}>
+                <View style={styles.heroStaticBadge}>
+                  <Text style={styles.heroStaticMonogram}>{gallery.logoText ?? "SA"}</Text>
+                </View>
+              </View>
+            )}
             <View style={styles.heroOverlay} pointerEvents="none" />
           </View>
         </View>
@@ -498,6 +508,26 @@ const styles = StyleSheet.create({
   heroOverlay: {
     ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(0,0,0,0.1)",
+  },
+  heroStatic: {
+    ...StyleSheet.absoluteFill,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  heroStaticBadge: {
+    width: 84,
+    height: 84,
+    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: "rgba(255,255,255,0.5)",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.25)",
+  },
+  heroStaticMonogram: {
+    color: "#FFFFFF",
+    fontSize: 34,
+    fontWeight: "900",
   },
   infoButton: {
     position: "absolute",
