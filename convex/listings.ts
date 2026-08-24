@@ -666,6 +666,7 @@ const marketAggregationValidator = v.object({
 
 export const marketAggregationsPaged = query({
   args: { paginationOpts: paginationOptsValidator },
-  returns: paginationResultValidator(marketAggregationValidator),
+  // Dönüş doğrulayıcısı yok: tablo şemasına eklenen yeni alanlar (ör. category) veya
+  // eski satırlar validation Server Error'ına yol açmasın. İstemci tipi handler'dan gelir.
   handler: async (ctx, args) => ctx.db.query('marketAggregations').withIndex('by_brand_model').paginate(args.paginationOpts),
 });
