@@ -1243,6 +1243,7 @@ export default defineSchema({
     brand: v.string(),
     model: v.string(),
     count: v.number(),
+    category: v.optional(v.string()),
   })
     .index('by_brand', ['brand'])
     .index('by_brand_model', ['brand', 'model']),

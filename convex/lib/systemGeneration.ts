@@ -81,7 +81,7 @@ export async function createSystemListingFromModel(
     postedAtLabel: 'Şimdi', publishedAt: now,
     searchTokens: `${model.brand} ${model.model} ${trim} ${categoryLabel} ${location} ${listingGameId}`.toLowerCase(),
   });
-  await incrementMarketCount(ctx, model.brand, model.model, 1);
+  await incrementMarketCount(ctx, model.brand, model.model, 1, model.category);
   return { vehicleGameId, listingGameId };
 }
 
@@ -116,6 +116,6 @@ export async function relistDeletionPoolVehicle(
     sellerDeclaration: declarationFromCondition(vehicle.category, effectiveCondition), usageLabel: vehicle.usageLabel, postedAtLabel: 'Şimdi', publishedAt: now,
     searchTokens: `${vehicle.brand} ${vehicle.model} ${vehicle.trim} ${vehicle.categoryLabel ?? ''} ${location} ${listingGameId}`.toLowerCase(),
   });
-  await incrementMarketCount(ctx, vehicle.brand, vehicle.model, 1);
+  await incrementMarketCount(ctx, vehicle.brand, vehicle.model, 1, vehicle.category);
   return { vehicleGameId: vehicle.gameId, listingGameId };
 }

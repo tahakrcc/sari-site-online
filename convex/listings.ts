@@ -491,7 +491,7 @@ export const create = mutation({
     if (args.inspectionShared) await ensureVehicleCondition(ctx, vehicle);
 
     const gameId = `player-${crypto.randomUUID()}`;
-    await incrementMarketCount(ctx, vehicle.brand, vehicle.model, 1);
+    await incrementMarketCount(ctx, vehicle.brand, vehicle.model, 1, vehicle.category);
     await ctx.db.insert('listings', {
       gameId,
       vehicleGameId: vehicle.gameId,
@@ -626,7 +626,7 @@ export const remove = mutation({
     // İlan sahibi (galeri) veya konsinyede asıl araç sahibi kaldırabilir/geri çekebilir.
     const canRemove = listing.sellerId === player._id || listing.consignedById === player._id;
     if (!canRemove) throw new Error('İlanı yalnızca sahibi kaldırabilir.');
-    await incrementMarketCount(ctx, listing.brand, listing.model, -1);
+    await incrementMarketCount(ctx, listing.brand, listing.model, -1, listing.category);
     await setListingStatus(ctx, listing._id, 'closed');
     await rejectActiveOffers(ctx, listing.gameId);
     return null;
