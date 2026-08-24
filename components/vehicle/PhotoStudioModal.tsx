@@ -4,8 +4,10 @@ import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { captureRefSafe as captureRef } from '@/lib/viewShot';
 import { ActivityIndicator } from 'react-native';
 import { VehicleCanvas } from '../3d/VehicleCanvas';
+import { WebViewVehicleStudio, type StudioHandle } from '../3d/WebViewVehicleStudio';
 import { vehicleModelSlug } from '@/data/catalog';
-import { useVehicleModelSource } from '@/hooks/useVehicleModel';
+import { useVehicleModelSource, useModelUrl } from '@/hooks/useVehicleModel';
+import * as FileSystemLegacy from 'expo-file-system/legacy';
 import { AppIcon } from '../ui/AppIcon';
 import { colors, radius, spacing } from '@/constants/theme';
 
@@ -28,6 +30,8 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
   const [capturing, setCapturing] = useState(false);
   const capturingRef = useRef(false);
   const canvasRef = useRef<View>(null);
+  const studioRef = useRef<StudioHandle>(null);
+  const isWeb = Platform.OS === 'web';
 
   useEffect(() => {
     if (visible) {
@@ -39,27 +43,54 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
 
   // 3D model kaynağı yalnızca modal açıkken çözülür (kapalıyken indirme yok).
   const slug = visible ? vehicleModelSlug(brand, model) : undefined;
-  const modelSource = useVehicleModelSource(slug);
+  const modelSource = useVehicleModelSource(isWeb ? slug : undefined); // web r3f (yerel dosya)
+  const remoteUrl = useModelUrl(!isWeb ? slug : undefined); // native WebView studio (Convex URL)
   const noModel = visible && slug === undefined; // katalogda 3D modeli yok
-  const loadingModel = visible && !noModel && modelSource === undefined;
+  const loadingModel = visible && !noModel && (isWeb ? modelSource === undefined : !remoteUrl);
 
   const takePhoto = async () => {
     if (capturingRef.current || photos.length >= maxPhotos) return;
-    if (!canvasRef.current) return;
 
     capturingRef.current = true;
     setCapturing(true);
+
+    // Native: WebView model-viewer'dan yakala (sonuç handleStudioPhoto'da gelir).
+    if (!isWeb) {
+      studioRef.current?.capture();
+      // Yanıt gelmezse takılı kalmasın:
+      setTimeout(() => {
+        if (capturingRef.current) { capturingRef.current = false; setCapturing(false); }
+      }, 6000);
+      return;
+    }
+
+    if (!canvasRef.current) { capturingRef.current = false; setCapturing(false); return; }
     try {
-      const uri = await captureRef(canvasRef, {
-        format: 'jpg',
-        quality: 0.8,
-        result: Platform.OS === 'web' ? 'data-uri' : 'tmpfile',
-      });
+      const uri = await captureRef(canvasRef, { format: 'jpg', quality: 0.8, result: 'data-uri' });
       setPhotos((current) =>
         current.length >= maxPhotos ? current : [...current, uri].slice(0, maxPhotos),
       );
     } catch (e) {
       console.error('Failed to take photo', e);
+    } finally {
+      capturingRef.current = false;
+      setCapturing(false);
+    }
+  };
+
+  // Native WebView stüdyosundan gelen base64 foto'yu geçici dosyaya yazıp listeye ekler.
+  const handleStudioPhoto = async (dataUri: string) => {
+    try {
+      const base64 = dataUri.split(',')[1];
+      if (base64) {
+        const fileUri = `${FileSystemLegacy.cacheDirectory}studio-${Date.now()}.jpg`;
+        await FileSystemLegacy.writeAsStringAsync(fileUri, base64, { encoding: FileSystemLegacy.EncodingType.Base64 });
+        setPhotos((current) =>
+          current.length >= maxPhotos ? current : [...current, fileUri].slice(0, maxPhotos),
+        );
+      }
+    } catch (e) {
+      console.error('Studio photo save failed', e);
     } finally {
       capturingRef.current = false;
       setCapturing(false);
@@ -98,17 +129,26 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
             ref={canvasRef}
             collapsable={false}
           >
-            <VehicleCanvas 
-              brand={brand}
-              model={model}
-              vehicleId={vehicleId}
-              color={color} 
-              category={category} 
-              autoRotate={false} 
-              cameraPosition={[-6, 3.4, 8]}
-              studioScene={studioScene}
-              preserveDrawingBuffer
-            />
+            {isWeb ? (
+              <VehicleCanvas
+                brand={brand}
+                model={model}
+                vehicleId={vehicleId}
+                color={color}
+                category={category}
+                autoRotate={false}
+                cameraPosition={[-6, 3.4, 8]}
+                studioScene={studioScene}
+                preserveDrawingBuffer
+              />
+            ) : (
+              <WebViewVehicleStudio
+                ref={studioRef}
+                glbUrl={remoteUrl}
+                onPhoto={handleStudioPhoto}
+                backgroundColor={studioScene === 'showroom' ? '#161A1F' : '#FFFFFF'}
+              />
+            )}
           </View>
 
           {loadingModel && (
