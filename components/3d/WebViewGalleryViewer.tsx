@@ -44,12 +44,11 @@ window.addEventListener('unhandledrejection',function(e){window.__report('promis
 <div id="err"></div>
 <canvas id="c"></canvas>
 <script type="module">
-try {
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-
+try {
 const D = ${data};
 const canvas = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
