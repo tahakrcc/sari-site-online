@@ -33,11 +33,18 @@ function buildHtml(
   });
   return `<!doctype html><html><head>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<style>html,body{margin:0;padding:0;height:100%;overflow:hidden;background:${bg}}#c{width:100%;height:100%;display:block}</style>
+<style>html,body{margin:0;padding:0;height:100%;overflow:hidden;background:${bg}}#c{width:100%;height:100%;display:block}#err{position:absolute;top:0;left:0;right:0;color:#f88;font:11px monospace;white-space:pre-wrap;padding:8px;z-index:9}</style>
+<script>
+window.__report=function(m){var d=document.getElementById('err');if(d)d.textContent=String(m);if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage('ERR:'+m);};
+window.addEventListener('error',function(e){window.__report((e&&e.message)||(e&&e.error)||'error');});
+window.addEventListener('unhandledrejection',function(e){window.__report('promise: '+((e&&e.reason&&e.reason.message)||e.reason));});
+</script>
 <script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
 </head><body>
+<div id="err"></div>
 <canvas id="c"></canvas>
 <script type="module">
+try {
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -182,6 +189,7 @@ function resize(){ renderer.setSize(window.innerWidth,window.innerHeight); camer
 window.addEventListener('resize', resize);
 function animate(){ requestAnimationFrame(animate); controls.update(); renderer.render(scene,camera); }
 animate();
+} catch(e){ window.__report((e&&e.message)||e); }
 </script>
 </body></html>`;
 }
