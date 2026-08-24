@@ -202,6 +202,7 @@ export default function GalleryProfileScreen() {
                 galleryName={gallery.name}
                 monogram={gallery.logoText}
                 tier={getGalleryTier((ownerProfile as any).level)}
+                customizationIds={gallery.equippedCustomizationIds ?? []}
               />
             )}
             <View style={styles.heroOverlay} pointerEvents="none" />
