@@ -61,6 +61,19 @@ export function GuideOverlay() {
     } finally { setBusy(false); }
   };
 
+  // Bu sayfadaki rehberin TAMAMINI bitirir (kalan tüm adımları tamamlar), yönlendirme yapmaz.
+  const skipAll = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      for (const s of steps) {
+        if (!completed.has(s.id)) await completeStep({ stepId: s.id });
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : (locale === 'tr' ? 'Rehber kapatılamadı.' : 'Could not dismiss the guide.'));
+    } finally { setBusy(false); }
+  };
+
   const padded = targetRect ? {
     x: Math.max(6, targetRect.x - 6),
     y: Math.max(6, targetRect.y - 6),
@@ -85,10 +98,10 @@ export function GuideOverlay() {
         <Text style={styles.body}>{step.body}</Text>
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         <View style={styles.actions}>
-          <Pressable accessibilityRole="button" disabled={busy} onPress={advance} style={styles.skip}><Text style={styles.skipText}>{t('guide.skipStep')}</Text></Pressable>
+          <Pressable accessibilityRole="button" disabled={busy} onPress={skipAll} style={styles.skip}><Text style={styles.skipText}>{locale === 'tr' ? 'REHBERİ GEÇ' : 'SKIP GUIDE'}</Text></Pressable>
           <Pressable accessibilityRole="button" disabled={busy} onPress={advance} style={styles.next}>{busy ? <ActivityIndicator color={colors.ink} /> : <Text style={styles.nextText}>{index === steps.length - 1 ? t('guide.finish') : t('guide.next')}</Text>}</Pressable>
         </View>
-        <Text style={styles.required}>{locale === 'tr' ? 'Bu adım yalnızca ilk ziyarette gösterilir; istersen tek tek geçebilirsin.' : 'This step appears only on the first visit; you can skip it individually.'}</Text>
+        <Text style={styles.required}>{locale === 'tr' ? 'Rehber yalnızca ilk ziyarette gösterilir. “Rehberi Geç” ile tümünü kapatır, “İleri” ile tek tek gezersin.' : 'The guide appears only on the first visit. “Skip Guide” dismisses all of it; “Next” goes step by step.'}</Text>
       </View>
     </View>
   </Modal>;
