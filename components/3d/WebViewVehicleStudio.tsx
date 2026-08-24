@@ -10,6 +10,7 @@ function studioHtml(glbUrl: string, bg: string): string {
   return `<!doctype html><html><head>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <style>html,body{margin:0;padding:0;height:100%;overflow:hidden;background:${bg}}model-viewer{width:100%;height:100%;--poster-color:transparent}</style>
+<script>window.__BG=${JSON.stringify(bg)};</script>
 <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
 </head><body>
 <model-viewer id="mv"
@@ -43,8 +44,10 @@ export const WebViewVehicleStudio = forwardRef<StudioHandle, Props>(
 
     useImperativeHandle(ref, () => ({
       capture: () => {
+        // model-viewer canvas'ı ŞEFFAF render eder; JPEG'de şeffaf → siyah olur.
+        // Bu yüzden şeffaf PNG'yi stüdyo zemin rengine kompozit edip JPEG'e çeviriyoruz.
         webRef.current?.injectJavaScript(
-          "(function(){try{var mv=document.getElementById('mv');if(!mv){window.ReactNativeWebView.postMessage('ERR:no-viewer');return;}mv.toBlob({mimeType:'image/jpeg',qualityArgument:0.85,idealAspect:false}).then(function(blob){var r=new FileReader();r.onloadend=function(){window.ReactNativeWebView.postMessage(String(r.result));};r.readAsDataURL(blob);}).catch(function(e){window.ReactNativeWebView.postMessage('ERR:'+e);});}catch(e){window.ReactNativeWebView.postMessage('ERR:'+e);}})();true;",
+          "(function(){try{var mv=document.getElementById('mv');if(!mv){window.ReactNativeWebView.postMessage('ERR:no-viewer');return;}var png=mv.toDataURL('image/png');var img=new Image();img.onload=function(){var c=document.createElement('canvas');c.width=img.naturalWidth||img.width;c.height=img.naturalHeight||img.height;var ctx=c.getContext('2d');ctx.fillStyle=window.__BG||'#FFFFFF';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0);window.ReactNativeWebView.postMessage(c.toDataURL('image/jpeg',0.85));};img.onerror=function(){window.ReactNativeWebView.postMessage('ERR:img');};img.src=png;}catch(e){window.ReactNativeWebView.postMessage('ERR:'+e);}})();true;",
         );
       },
     }));
