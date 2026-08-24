@@ -3,7 +3,7 @@ import { Doc } from '../_generated/dataModel';
 import { getAuthUserId } from '@convex-dev/auth/server';
 
 // Girişli kullanıcının oyuncu profilini döndürür (yoksa null).
-export async function currentPlayer(ctx: QueryCtx | MutationCtx): Promise<Doc<'players'> | null> {
+export async function currentPlayerIncludingDeletion(ctx: QueryCtx | MutationCtx): Promise<Doc<'players'> | null> {
   const userId = await getAuthUserId(ctx);
   if (!userId) return null;
   return ctx.db
@@ -12,9 +12,23 @@ export async function currentPlayer(ctx: QueryCtx | MutationCtx): Promise<Doc<'p
     .unique();
 }
 
+// Normal uygulama akışları kapatılmış/silinmiş hesabı oturum açmış bir oyuncu
+// olarak göremez. Hesap yaşam döngüsü ekranları açıkça üstteki ham yardımcıyı kullanır.
+export async function currentPlayer(ctx: QueryCtx | MutationCtx): Promise<Doc<'players'> | null> {
+  const player = await currentPlayerIncludingDeletion(ctx);
+  if (!player || player.deletionRequestedAt || player.accountStatus === 'deleted') return null;
+  return player;
+}
+
 // Profil zorunluluğu — yoksa hata. Sadece okuma yapar; query'lerde de kullanılabilir.
 export async function requirePlayer(ctx: QueryCtx | MutationCtx): Promise<Doc<'players'>> {
-  const player = await currentPlayer(ctx);
+  const player = await currentPlayerIncludingDeletion(ctx);
   if (!player) throw new Error('Önce oyuncu profilinizi oluşturmalısınız.');
+  if (player.deletionRequestedAt || player.accountStatus === 'deleted') {
+    throw new Error('ACCOUNT_CLOSED: Bu hesap kapalıdır. Yalnızca hesap kurtarma veya çıkış işlemi yapılabilir.');
+  }
+  if (player.bannedUntil && player.bannedUntil > Date.now()) {
+    throw new Error(`Hesabınız askıya alınmıştır. Neden: ${player.banReason || 'Belirtilmedi'}`);
+  }
   return player;
 }

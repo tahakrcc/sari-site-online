@@ -1,15 +1,23 @@
 import { v } from 'convex/values';
-import { mutation, query } from './_generated/server';
+import { internalMutation, mutation, query } from './_generated/server';
 import { Id } from './_generated/dataModel';
 import { requirePlayer, currentPlayer } from './lib/players';
 import { settleSale } from './lib/trade';
 import { availableBalance } from './lib/balance';
 import { assertAmount } from './lib/validate';
 import { checkRateLimit } from './lib/rateLimit';
-import { assertListingMatchesVehicle } from './lib/listingLifecycle';
+import { assertListingMatchesVehicle, rejectActiveOffers } from './lib/listingLifecycle';
+import { assertPlayersCanInteract, blockedPlayerIds } from './lib/blocks';
+import { notify } from './lib/notify';
 
 const uuid = () => crypto.randomUUID();
 const OFFER_LIST_LIMIT = 100;
+
+export const rejectClosedBatch = internalMutation({
+  args: { listingGameId: v.string() },
+  returns: v.object({ rejected: v.number(), hasMore: v.boolean() }),
+  handler: async (ctx, args) => rejectActiveOffers(ctx, args.listingGameId),
+});
 
 // Girişli oyuncunun aldığı/verdiği teklifler.
 export const mine = query({
@@ -27,10 +35,25 @@ export const mine = query({
       .withIndex('by_seller_updatedAt', (q) => q.eq('sellerId', player._id))
       .order('desc')
       .take(OFFER_LIST_LIMIT);
+    const blockedIds = await blockedPlayerIds(ctx, player._id);
     const merged = [...asBuyer, ...asSeller]
+      .filter((offer) => !blockedIds.has(offer.buyerId === player._id ? offer.sellerId : offer.buyerId))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, OFFER_LIST_LIMIT);
-    return merged.map((o) => ({ ...o, id: o._id }));
+
+    return Promise.all(merged.map(async (o) => {
+      let otherAvatar, otherFrame, otherBadge;
+      const otherId = o.buyerId === player._id ? o.sellerId : o.buyerId;
+      if (!otherId.startsWith('system-')) {
+        const otherPlayer = await ctx.db.get(otherId as Id<'players'>);
+        if (otherPlayer) {
+          otherAvatar = otherPlayer.avatarStyle;
+          otherFrame = otherPlayer.profileFrame;
+          otherBadge = otherPlayer.equippedBadgeId;
+        }
+      }
+      return { ...o, id: o._id, otherAvatar, otherFrame, otherBadge };
+    }));
   },
 });
 
@@ -43,13 +66,31 @@ export const forListing = query({
       .query('offers')
       .withIndex('by_listing', (q) => q.eq('listingGameId', args.listingGameId))
       .collect();
-    return offers.filter((o) => o.buyerId === player._id || o.sellerId === player._id).map((o) => ({ ...o, id: o._id }));
+    const blockedIds = await blockedPlayerIds(ctx, player._id);
+    const offersToReturn = offers
+      .filter((o) => o.buyerId === player._id || o.sellerId === player._id)
+      .filter((o) => !blockedIds.has(o.buyerId === player._id ? o.sellerId : o.buyerId));
+
+    return Promise.all(offersToReturn.map(async (o) => {
+      let otherAvatar, otherFrame, otherBadge;
+      const otherId = o.buyerId === player._id ? o.sellerId : o.buyerId;
+      if (!otherId.startsWith('system-')) {
+        const otherPlayer = await ctx.db.get(otherId as Id<'players'>);
+        if (otherPlayer) {
+          otherAvatar = otherPlayer.avatarStyle;
+          otherFrame = otherPlayer.profileFrame;
+          otherBadge = otherPlayer.equippedBadgeId;
+        }
+      }
+      return { ...o, id: o._id, otherAvatar, otherFrame, otherBadge };
+    }));
   },
 });
 
 // Alıcı, oyuncu ilanına teklif verir (sistem ilanları sabit fiyatlıdır).
 export const submit = mutation({
   args: { listingGameId: v.string(), amount: v.number() },
+  returns: v.id('offers'),
   handler: async (ctx, args) => {
     const buyer = await requirePlayer(ctx);
     await checkRateLimit(ctx, buyer._id, 'submitOffer', 20, 60_000);
@@ -58,46 +99,41 @@ export const submit = mutation({
       .query('listings')
       .withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId))
       .unique();
-    const classifiedListing = vehicleListing ? null : await ctx.db
-      .query('classifiedListings')
-      .withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId))
-      .unique();
-    const listing = vehicleListing ?? classifiedListing;
-    if (!listing || listing.status !== 'active') throw new Error('Bu ilan artık aktif değil.');
-    if (classifiedListing) throw new Error('Kiralık ilanlarda fiyat teklifi verilemez; tarih seçerek kiralama talebi gönderin.');
-    if (!vehicleListing) throw new Error('Araç ilanı bulunamadı.');
-    if (vehicleListing?.sellerType === 'system') throw new Error('Bu ilan sabit fiyatlıdır.');
-    if (listing.sellerId === buyer._id) throw new Error('Kendi ilanınıza teklif veremezsiniz.');
-    if (args.amount <= 0 || args.amount >= listing.price) throw new Error('Teklif, ilan fiyatından düşük ve sıfırdan büyük olmalıdır.');
-    if (args.amount < listing.price * 0.5) throw new Error('Teklif ilan fiyatının en az yarısı olmalıdır.');
+    if (!vehicleListing || vehicleListing.status !== 'active') throw new Error('Bu ilan artık aktif değil.');
+    if (vehicleListing.sellerType === 'system') throw new Error('Bu ilan sabit fiyatlıdır.');
+    if (vehicleListing.sellerId === buyer._id) throw new Error('Kendi ilanınıza teklif veremezsiniz.');
+    await assertPlayersCanInteract(ctx, buyer._id, vehicleListing.sellerId as Id<'players'>);
+    if (args.amount <= 0 || args.amount >= vehicleListing.price) throw new Error('Teklif, ilan fiyatından düşük ve sıfırdan büyük olmalıdır.');
+    if (args.amount < vehicleListing.price * 0.5) throw new Error('Teklif ilan fiyatının en az yarısı olmalıdır.');
 
-    const existing = await ctx.db
-      .query('offers')
-      .withIndex('by_listing_buyer', (q) => q.eq('listingGameId', listing.gameId).eq('buyerId', buyer._id))
-      .collect();
-    if (existing.some((o) => o.status === 'pending' || o.status === 'countered')) {
+    const [pending, countered] = await Promise.all([
+      ctx.db.query('offers').withIndex('by_listing_buyer_status', (q) => q.eq('listingGameId', vehicleListing.gameId).eq('buyerId', buyer._id).eq('status', 'pending')).first(),
+      ctx.db.query('offers').withIndex('by_listing_buyer_status', (q) => q.eq('listingGameId', vehicleListing.gameId).eq('buyerId', buyer._id).eq('status', 'countered')).first(),
+    ]);
+    if (pending || countered) {
       throw new Error('Bu ilan için zaten aktif teklifiniz var.');
     }
 
     const now = Date.now();
     const id = await ctx.db.insert('offers', {
-      listingGameId: listing.gameId,
-      listingKind: 'vehicle',
+      listingGameId: vehicleListing.gameId,
       vehicleGameId: vehicleListing.vehicleGameId,
       buyerId: buyer._id,
       buyerName: buyer.displayName,
       sellerType: vehicleListing.sellerType,
-      sellerId: listing.sellerId,
-      sellerName: listing.sellerName,
-      askingPrice: listing.price,
+      sellerId: vehicleListing.sellerId,
+      sellerName: vehicleListing.sellerName,
+      askingPrice: vehicleListing.price,
       amount: args.amount,
       status: 'pending',
       events: [{ id: `event-${uuid()}`, type: 'offer', actorName: buyer.displayName, amount: args.amount, createdAt: now }],
       createdAt: now,
       updatedAt: now,
     });
-    // satıcıya bildirim
-    await ctx.db.insert('notifications', { playerId: listing.sellerId as Id<'players'>, listingGameId: listing.gameId, vehicleGameId: vehicleListing.vehicleGameId, type: 'offer', title: 'Yeni teklif aldınız', message: `${buyer.displayName} ${new Intl.NumberFormat('tr-TR').format(args.amount)} ₺ teklif verdi.`, read: false, createdAt: now });
+    // satıcıya bildirim (push dahil)
+    if (!vehicleListing.sellerId.startsWith('system-')) {
+      await notify(ctx, { playerId: vehicleListing.sellerId as Id<'players'>, listingGameId: vehicleListing.gameId, vehicleGameId: vehicleListing.vehicleGameId, type: 'offer', title: 'Yeni teklif aldınız', message: `${buyer.displayName} ${new Intl.NumberFormat('tr-TR').format(args.amount)} ₺ teklif verdi.`, now });
+    }
     return id;
   },
 });
@@ -108,6 +144,7 @@ export const respond = mutation({
     action: v.union(v.literal('accept'), v.literal('reject'), v.literal('counter'), v.literal('accept_counter')),
     counterAmount: v.optional(v.number()),
   },
+  returns: v.union(v.null(), v.object({ price: v.number() })),
   handler: async (ctx, args) => {
     const actor = await requirePlayer(ctx);
     const offer = await ctx.db.get(args.offerId);
@@ -116,6 +153,7 @@ export const respond = mutation({
     const isSeller = actor._id === offer.sellerId;
     const isBuyer = actor._id === offer.buyerId;
     if (!isSeller && !isBuyer) throw new Error('Bu teklif için işlem yetkiniz yok.');
+    await assertPlayersCanInteract(ctx, offer.buyerId, offer.sellerId as Id<'players'>);
     const now = Date.now();
 
     if (args.action === 'reject') {
@@ -126,13 +164,7 @@ export const respond = mutation({
         updatedAt: now,
         events: [...offer.events, { id: `event-${uuid()}`, type: 'rejected', actorName: actor.displayName, createdAt: now }],
       });
-      return;
-    }
-
-    // Geçmiş sürümlerde kiralık ilanlar için oluşturulmuş teklifler yalnızca
-    // reddedilerek kapatılabilir; kiralama ödeme ve tarih akışı rentals modülündedir.
-    if (offer.listingKind === 'classified') {
-      throw new Error('Kiralık ilan teklifleri kabul edilemez; kiralama talebi akışını kullanın.');
+      return null;
     }
 
     if (args.action === 'counter') {
@@ -146,11 +178,13 @@ export const respond = mutation({
         updatedAt: now,
         events: [...offer.events, { id: `event-${uuid()}`, type: 'counter', actorName: actor.displayName, amount: counter, createdAt: now }],
       });
-      return;
+      return null;
     }
 
     // accept / accept_counter -> satış
-    if (args.action === 'accept' && !isSeller) throw new Error('Teklifi yalnızca satıcı kabul edebilir.');
+    if (args.action === 'accept' && (!isSeller || offer.status !== 'pending')) {
+      throw new Error('Bekleyen teklifi yalnızca satıcı kabul edebilir.');
+    }
     if (args.action === 'accept_counter' && (!isBuyer || offer.status !== 'countered')) throw new Error('Karşı teklifi yalnızca alıcı kabul edebilir.');
     const price = args.action === 'accept_counter' ? offer.counterAmount : offer.amount;
     if (!price) throw new Error('Satış tutarı bulunamadı.');

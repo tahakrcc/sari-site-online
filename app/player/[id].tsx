@@ -1,27 +1,47 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useGo } from '@/lib/useGo';
+import { useState } from 'react';
+import { Pressable, FlatList, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
+import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
 import { AppIcon } from '@/components/ui/AppIcon';
 import { ListingCard } from '@/components/ui/ListingCard';
 import { MarketHeader } from '@/components/ui/MarketHeader';
-import { VehicleArtwork } from '@/components/ui/VehicleArtwork';
+import { PlayerAvatar } from '@/components/ui/PlayerAvatar';
+import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
+import { ContentReportButton } from '@/components/ui/ReportDialog';
 import { colors, radius, spacing } from '@/constants/theme';
 import { reviewTagLabel } from '@/data/reputation';
-import { usePlayerReviews, usePublicProfile, useToggleFollowMutation } from '@/hooks/api';
-import { useAllListings, useAllVehicles } from '@/hooks/useMarketData';
+import { badgeById } from '@/data/badges';
+import { BadgeChip } from '@/components/ui/BadgeChip';
+import { confirmFollowToggle } from '@/lib/followConfirm';
+import { usePlayerReviews, usePublicProfile, useToggleBlockMutation, useToggleFollowMutation } from '@/hooks/api';
+import { useAllListings, useVehiclesByIds } from '@/hooks/useMarketData';
+import { useSellerListingsPaged } from '@/hooks/useMarketData';
+import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
+import { MAX_SHOWCASE_VEHICLES } from '@/shared/showcase';
 
 export default function PublicPlayerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const go = useGo();
   const profile = usePublicProfile(id);
   const profileReviews = usePlayerReviews(id);
   const toggleFollowPlayer = useToggleFollowMutation();
-  const listings = useAllListings().filter((listing) => listing.sellerId === id);
-  const vehicles = useAllVehicles();
+  const toggleBlockPlayer = useToggleBlockMutation();
+
+  const { items: listings, loadMore, canLoadMore } = useSellerListingsPaged(id as string);
+
+  const vehicles = useVehiclesByIds(profile?.showcaseVehicleIds ?? []);
   const isFollowing = profile?.isFollowing ?? false;
   const showcaseVehicles = profile?.showcaseVehicleIds
+    .slice(0, MAX_SHOWCASE_VEHICLES)
     .map((vehicleId) => vehicles.find((vehicle) => vehicle.id === vehicleId))
     .filter((vehicle) => vehicle?.currentOwner.id === id) ?? [];
+  const [selectedShowcaseId, setSelectedShowcaseId] = useState<string>();
+  const selectedShowcaseVehicle = showcaseVehicles.find((vehicle) => vehicle?.id === selectedShowcaseId)
+    ?? showcaseVehicles[0];
 
   if (!profile) {
     return <View style={styles.screen}><MarketHeader title="Satıcı Profili" compact onBack={() => router.back()} /><View style={styles.missing}><AppIcon name="shield" size={30} color={colors.subtle} /><Text style={styles.missingTitle}>Satıcı profili bulunamadı.</Text></View></View>;
@@ -31,56 +51,158 @@ export default function PublicPlayerScreen() {
   const reviewCount = profile.reviewCount;
   const rating = profile.rating;
 
+  if (!profile.isSelf && (profile.isBlocked || profile.blockedByProfile)) {
+    return <View style={styles.screen}>
+      <MarketHeader title="Satıcı Profili" compact onBack={() => router.back()} />
+      <View style={styles.blockedState}>
+        <AppIcon name="shield" size={36} color={colors.subtle} />
+        <Text style={styles.blockedTitle}>Bu profil gizlendi.</Text>
+        <Text style={styles.blockedText}>{profile.isBlocked ? 'Engeli kaldırana kadar profil, ilanlar, galeri ve değerlendirmeler gösterilmez.' : 'Bu oyuncu sizi engellediği için profili ve içerikleri gösterilemiyor.'}</Text>
+        {profile.isBlocked ? <Pressable onPress={() => toggleBlockPlayer({ targetPlayerId: profile.id as any }).catch((error) => Alert.alert('Engel kaldırılamadı', error instanceof Error ? error.message : 'İşlem tamamlanamadı.'))} style={styles.unblockButton}><Text style={styles.unblockButtonText}>Engeli Kaldır</Text></Pressable> : null}
+        <ContentReportButton targetType="profile" targetPlayerId={profile.id} style={styles.reportButton} textStyle={styles.reportButtonText} />
+      </View>
+    </View>;
+  }
+
   return (
     <View style={styles.screen}>
       <MarketHeader title="Satıcı Profili" compact onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={styles.profileCard}>
-          <View style={[styles.avatarFrame, profile.profileFrame === 'gold' && styles.goldFrame, profile.profileFrame === 'silver' && styles.silverFrame]}>
-            <View style={styles.avatar}><Text style={styles.avatarText}>{profile.avatarInitials}</Text></View>
-          </View>
-          <View style={styles.identity}>
-            <View style={styles.nameRow}><Text style={styles.name}>{profile.displayName}</Text><AppIcon name="verified" size={16} color={colors.brandBlue} /></View>
-            <Text style={styles.username}>@{profile.username} · {profile.city}</Text>
-            <View style={styles.levelRow}><Text style={styles.level}>SEVİYE {profile.level}</Text><Text style={styles.levelTitle}>{profile.levelTitle}</Text></View>
-          </View>
-          <Pressable accessibilityLabel={isFollowing ? 'Takipten çık' : 'Takip et'} onPress={() => { if (!profile.isSelf) toggleFollowPlayer({ targetPlayerId: profile.id as any }).catch(() => {}); }} style={[styles.followButton, isFollowing && styles.followingButton]}>
-            <AppIcon name={isFollowing ? 'verified' : 'add'} size={14} color={isFollowing ? colors.brandBlue : colors.surface} />
-            <Text style={[styles.followText, isFollowing && styles.followingText]}>{isFollowing ? 'Takipte' : 'Takip Et'}</Text>
-          </Pressable>
-        </View>
 
-        <View style={styles.stats}>
-          <Stat value={rating.toFixed(1)} label="yıldız" />
-          <Stat value={`${reviewCount}`} label="değerlendirme" />
-          <Stat value={`${profile.saleCount}`} label="toplam satış" />
-          <Stat value={`${profile.successfulSaleCount}`} label={`başarılı · %${successRate}`} />
-        </View>
+      <FlatList
+        data={listings}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        ListHeaderComponent={
+          <>
+            <View style={styles.profileCard}>
+              <PlayerAvatar style={profile.avatarStyle} frame={profile.profileFrame} size={68} />
+              <View style={styles.identity}>
+                <View style={styles.nameRow}><Text style={styles.name}>{profile.displayName}</Text><BadgeChip badgeId={profile.equippedBadgeId} /></View>
+                <Text style={styles.username}>@{profile.username} · {profile.city}</Text>
+                <View style={styles.levelRow}><Text style={styles.level}>SEVİYE {profile.level}</Text><Text style={styles.levelTitle}>{profile.levelTitle}</Text></View>
+              </View>
+              {!profile.isSelf && profile.role === 'player' ? <Pressable accessibilityLabel={isFollowing ? 'Takipten çık' : 'Takip et'} onPress={() => confirmFollowToggle(isFollowing, profile.displayName, () => toggleFollowPlayer({ targetPlayerId: profile.id as any }).catch((error) => Alert.alert('Takip işlemi başarısız', error instanceof Error ? error.message : 'İşlem tamamlanamadı.')))} style={[styles.followButton, isFollowing && styles.followingButton]}>
+                <AppIcon name={isFollowing ? 'verified' : 'add'} size={14} color={isFollowing ? colors.brandBlue : colors.surface} />
+                <Text style={[styles.followText, isFollowing && styles.followingText]}>{isFollowing ? 'Takipte' : 'Takip Et'}</Text>
+              </Pressable> : null}
+            </View>
 
-        <View style={styles.assurance}>
-          <AppIcon name="verified" size={19} color={colors.success} />
-          <View style={styles.assuranceCopy}><Text style={styles.assuranceTitle}>Doğrulanmış pazar profili</Text><Text style={styles.assuranceText}>{rating.toFixed(1)} / 5 yıldız · {reviewCount} oyuncu değerlendirmesi · {profile.followerCount + (isFollowing ? 1 : 0)} takipçi</Text></View>
-        </View>
-        <Pressable accessibilityLabel={`${profile.displayName} galeri profilini aç`} onPress={() => router.push(`/gallery/${profile.id}`)} style={styles.galleryLink}><View style={styles.galleryLogo}><Text style={styles.galleryLogoText}>SS</Text></View><View style={styles.galleryCopy}><Text style={styles.galleryTitle}>{profile.displayName}</Text><Text style={styles.galleryText}>Galeri profili, vitrin ve aktif ilanlar</Text></View><AppIcon name="right" size={15} color={colors.subtle} /></Pressable>
+            {profile.role === 'player' && (
+              <>
+                <View style={styles.stats}>
+                  <Stat value={rating.toFixed(1)} label="yıldız" />
+                  <Stat value={`${reviewCount}`} label="değerlendirme" />
+                  <Stat value={`${profile.saleCount}`} label="toplam satış" />
+                  <Stat value={`${profile.successfulSaleCount}`} label={`başarılı · %${successRate}`} />
+                </View>
 
-        {profileReviews.length > 0 && <><SectionHeader title="Son Değerlendirmeler" count={profileReviews.length} />{profileReviews.slice(0, 3).map((review) => <View key={review.id} style={styles.reviewCard}><View style={styles.reviewTop}><Text style={styles.reviewName}>{review.reviewerName}</Text><Text style={styles.reviewStars}>{'★'.repeat(review.rating)}{'☆'.repeat(5 - review.rating)}</Text></View><View style={styles.reviewTags}>{review.tagIds.map((tagId) => <Text key={tagId} style={styles.reviewTag}>{reviewTagLabel(tagId as any)}</Text>)}</View></View>)}</>}
+                <View style={styles.connections}>
+                  <Pressable
+                    accessibilityLabel="Takipçiler"
+                    disabled={!profile.isSelf}
+                    onPress={profile.isSelf ? () => router.push(`/player-connections/${profile.id}?tab=followers`) : undefined}
+                    style={styles.connectionButton}
+                  >
+                    <Text style={styles.connectionValue}>{profile.followerCount}</Text>
+                    <Text style={styles.connectionLabel}>Takipçi</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityLabel="Takip edilenler"
+                    disabled={!profile.isSelf}
+                    onPress={profile.isSelf ? () => router.push(`/player-connections/${profile.id}?tab=following`) : undefined}
+                    style={styles.connectionButton}
+                  >
+                    <Text style={styles.connectionValue}>{profile.followingCount}</Text>
+                    <Text style={styles.connectionLabel}>Takip</Text>
+                  </Pressable>
+                </View>
 
-        <SectionHeader title="Vitrin Garajı" count={showcaseVehicles.length} />
-        {showcaseVehicles.map((vehicle) => vehicle && (
-          <Pressable key={vehicle.id} onPress={() => router.push(`/vehicle/${vehicle.id}`)} style={styles.vehicleCard}>
-            <VehicleArtwork color={vehicle.color} compact />
-            <View style={styles.vehicleCopy}><Text style={styles.vehicleName}>{vehicle.brand} {vehicle.model}</Text><Text style={styles.vehicleTrim}>{vehicle.year} · {vehicle.trim}</Text><Text style={styles.vehicleId}>{vehicle.id}</Text></View>
-            <AppIcon name="right" size={15} color={colors.subtle} />
-          </Pressable>
-        ))}
-        {showcaseVehicles.length === 0 && <EmptyRow text="Vitrinde gösterilen araç bulunmuyor." />}
+                <View style={styles.assurance}>
+                  <AppIcon name="verified" size={19} color={colors.success} />
+                  <View style={styles.assuranceCopy}><Text style={styles.assuranceTitle}>Oyuncu pazar profili</Text><Text style={styles.assuranceText}>{rating.toFixed(1)} / 5 yıldız · {reviewCount} oyuncu değerlendirmesi · {profile.followerCount + (isFollowing ? 1 : 0)} takipçi</Text></View>
+                </View>
+                {!profile.isSelf ? <><Pressable accessibilityLabel="Oyuncuyu engelle" onPress={() => Alert.alert('Oyuncuyu engelle', 'Takipleşme kaldırılır ve bu oyuncunun içerikleri gizlenir.', [{ text: 'Vazgeç', style: 'cancel' }, { text: 'Engelle', style: 'destructive', onPress: () => toggleBlockPlayer({ targetPlayerId: profile.id as any }).catch((error) => Alert.alert('Oyuncu engellenemedi', error instanceof Error ? error.message : 'İşlem tamamlanamadı.')) }])} style={styles.blockButton}><AppIcon name="warning" size={15} color={colors.danger} /><Text style={styles.blockText}>Oyuncuyu Engelle</Text></Pressable><ContentReportButton targetType="profile" targetPlayerId={profile.id} style={styles.reportButton} textStyle={styles.reportButtonText} /></> : null}
+                {profile.gallery ? <Pressable accessibilityLabel={`${profile.gallery.name} galeri profilini aç`} onPress={() => go(`/gallery/${profile.id}`)} style={styles.galleryLink}><View style={styles.galleryLogo}><Text style={styles.galleryLogoText}>{profile.gallery.logoText ?? 'SA'}</Text></View><View style={styles.galleryCopy}><Text style={styles.galleryTitle}>{profile.gallery.name}</Text><Text style={styles.galleryText}>Galeri profili, vitrin ve aktif ilanlar</Text></View><AppIcon name="right" size={15} color={colors.subtle} /></Pressable> : null}
+              </>
+            )}
 
-        <SectionHeader title="Aktif İlanlar" count={listings.length} />
-        <View style={styles.listings}>
-          {listings.map((listing) => <ListingCard key={listing.id} listing={listing} horizontal onPress={() => router.push(`/listing/${listing.id}`)} />)}
-          {listings.length === 0 && <EmptyRow text="Bu satıcının aktif ilanı bulunmuyor." />}
-        </View>
-      </ScrollView>
+            {profileReviews.length > 0 && <><SectionHeader title="Son Değerlendirmeler" count={profileReviews.length} />{profileReviews.slice(0, 3).map((review) => <View key={review.id} style={styles.reviewCard}><View style={styles.reviewTop}><Text style={styles.reviewName}>{review.reviewerName}</Text><Text style={styles.reviewStars}>{'★'.repeat(review.rating)}{'☆'.repeat(5 - review.rating)}</Text></View><View style={styles.reviewTags}>{review.tagIds.map((tagId) => <Text key={tagId} style={styles.reviewTag}>{reviewTagLabel(tagId as any)}</Text>)}</View></View>)}</>}
+
+            {profile.role !== 'player' && !profile.isSelf ? (
+              <Pressable onPress={() => router.push('/support/new')} style={{ margin: spacing.lg, padding: spacing.md, backgroundColor: colors.primary, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: spacing.sm }}>
+                <AppIcon name="shield" size={20} color={colors.ink} />
+                <Text style={{ color: colors.ink, fontSize: 13, fontWeight: '800' }}>Destek / Sıkıntı Bildir</Text>
+              </Pressable>
+            ) : null}
+
+            <SectionHeader title="Vitrin Garajı" count={showcaseVehicles.length} />
+            {selectedShowcaseVehicle ? (
+              <View style={styles.showcaseViewer}>
+                <View style={styles.showcase3d}>
+                  <VehicleCanvas
+                    brand={selectedShowcaseVehicle.brand}
+                    model={selectedShowcaseVehicle.model}
+                    model3dSlug={selectedShowcaseVehicle.model3d}
+                    category={selectedShowcaseVehicle.category}
+                    autoRotate
+                    controls
+                    quality="low"
+                    backgroundColor="#E9EBEE"
+                  />
+                </View>
+                <View style={styles.showcaseViewerFooter}>
+                  <View style={styles.vehicleCopy}>
+                    <Text style={styles.vehicleName}>{selectedShowcaseVehicle.brand} {selectedShowcaseVehicle.model}</Text>
+                    <Text style={styles.vehicleTrim}>{selectedShowcaseVehicle.year} · {selectedShowcaseVehicle.trim}</Text>
+                    <Text style={styles.vehicleId}>{selectedShowcaseVehicle.id}</Text>
+                  </View>
+                  <Pressable
+                    accessibilityLabel={`${selectedShowcaseVehicle.brand} ${selectedShowcaseVehicle.model} aracını incele`}
+                    onPress={() => go(`/vehicle/${selectedShowcaseVehicle.id}`)}
+                    style={styles.inspectVehicleButton}
+                  >
+                    <Text style={styles.inspectVehicleText}>İNCELE</Text>
+                    <AppIcon name="right" size={13} color={colors.surface} />
+                  </Pressable>
+                </View>
+                {showcaseVehicles.length > 1 ? (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.showcasePicker}>
+                    {showcaseVehicles.map((vehicle) => vehicle && (
+                      <Pressable
+                        key={vehicle.id}
+                        accessibilityLabel={`${vehicle.brand} ${vehicle.model} aracını 3D vitrinde göster`}
+                        accessibilityState={{ selected: vehicle.id === selectedShowcaseVehicle.id }}
+                        onPress={() => setSelectedShowcaseId(vehicle.id)}
+                        style={[styles.showcasePickerItem, vehicle.id === selectedShowcaseVehicle.id && styles.showcasePickerItemSelected]}
+                      >
+                        <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} compact style={styles.showcasePickerPhoto} resizeMode="contain" />
+                        <Text numberOfLines={1} style={styles.showcasePickerName}>{vehicle.brand} {vehicle.model}</Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                ) : null}
+              </View>
+            ) : null}
+            {showcaseVehicles.length === 0 && <EmptyRow text="Vitrinde gösterilen araç bulunmuyor." />}
+
+            {profile.role === 'player' && (
+              <SectionHeader title="Aktif İlanlar" count={listings.length} />
+            )}
+          </>
+        }
+        onEndReached={() => {
+          if (canLoadMore) loadMore(20);
+        }}
+        onEndReachedThreshold={0.5}
+        renderItem={({ item: listing }) => {
+          if (profile.role !== 'player') return null;
+          return <View style={styles.listings}><ListingCard key={listing.id} listing={listing} horizontal onPress={() => go(`/listing/${listing.id}`)} /></View>
+        }}
+        ListEmptyComponent={
+          profile.role === 'player' ? <EmptyRow text="Bu satıcının aktif ilanı bulunmuyor." /> : null
+        }
+      />
     </View>
   );
 }
@@ -117,14 +239,29 @@ const styles = StyleSheet.create({
   followingButton: { backgroundColor: colors.surface },
   followText: { color: colors.surface, fontSize: 9, fontWeight: '800' },
   followingText: { color: colors.brandBlue },
+  blockedState: { margin: spacing.lg, padding: spacing.xl, alignItems: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  blockedTitle: { color: colors.ink, fontSize: 16, fontWeight: '900', marginTop: spacing.md },
+  blockedText: { color: colors.muted, fontSize: 10, lineHeight: 16, textAlign: 'center', marginTop: spacing.sm },
+  unblockButton: { minWidth: 160, height: 42, alignItems: 'center', justifyContent: 'center', marginTop: spacing.lg, backgroundColor: colors.brandBlue },
+  unblockButtonText: { color: colors.surface, fontSize: 10, fontWeight: '900' },
+  reportButton: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.sm, paddingHorizontal: spacing.lg },
+  reportButtonText: { color: colors.danger, fontSize: 9, fontWeight: '800' },
   stats: { flexDirection: 'row', marginTop: spacing.sm, backgroundColor: colors.surface, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border },
   stat: { flex: 1, minHeight: 70, alignItems: 'center', justifyContent: 'center', borderRightWidth: 1, borderRightColor: colors.border },
+  connections: { flexDirection: 'row', backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+  connectionButton: { flex: 1, minHeight: 52, alignItems: 'center', justifyContent: 'center', borderRightWidth: 1, borderRightColor: colors.border },
+  connectionValue: { color: colors.ink, fontSize: 12, fontWeight: '900' },
+  connectionLabel: { marginTop: 3, color: colors.brandBlue, fontSize: 8, fontWeight: '800' },
   statValue: { color: colors.ink, fontSize: 17, fontWeight: '800' },
   statLabel: { color: colors.muted, fontSize: 8, marginTop: 4 },
   assurance: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm, padding: spacing.lg, backgroundColor: colors.successSoft, borderWidth: 1, borderColor: '#C6E5D7' },
   assuranceCopy: { flex: 1, marginLeft: spacing.md },
   assuranceTitle: { color: colors.ink, fontSize: 10, fontWeight: '800' },
+  badgeInline: { color: '#9A6E00', fontSize: 9, fontWeight: '900', backgroundColor: '#FFF4D6', borderWidth: 1, borderColor: '#E4C766', borderRadius: 5, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden' },
   assuranceText: { color: colors.muted, fontSize: 8, marginTop: 3 },
+  blockButton: { height: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.sm, borderWidth: 1, borderColor: '#E8BABA', backgroundColor: colors.surface },
+  blockText: { color: colors.danger, fontSize: 9, fontWeight: '800' },
+  unblockText: { color: colors.brandBlue },
   galleryLink: { minHeight: 62, flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm, padding: spacing.md, borderTopWidth: 1, borderBottomWidth: 1, borderColor: '#E2CB6E', backgroundColor: '#FFF9E2' },
   galleryLogo: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink },
   galleryLogoText: { color: colors.primary, fontSize: 8, fontWeight: '900' },
@@ -134,7 +271,16 @@ const styles = StyleSheet.create({
   sectionHeader: { height: 44, flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm, paddingHorizontal: spacing.lg, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
   sectionTitle: { flex: 1, color: colors.ink, fontSize: 12, fontWeight: '800' },
   sectionCount: { minWidth: 22, paddingVertical: 3, textAlign: 'center', color: colors.muted, fontSize: 8, fontWeight: '700', backgroundColor: '#EEEEEE' },
-  vehicleCard: { flexDirection: 'row', alignItems: 'center', padding: spacing.sm, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+  showcaseViewer: { marginHorizontal: spacing.lg, marginBottom: spacing.md, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface },
+  showcase3d: { width: '100%', height: 230, backgroundColor: '#E9EBEE' },
+  showcaseViewerFooter: { minHeight: 70, flexDirection: 'row', alignItems: 'center', padding: spacing.md, borderTopWidth: 1, borderTopColor: colors.border },
+  inspectVehicleButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: spacing.md, borderRadius: radius.sm, backgroundColor: colors.brandBlue },
+  inspectVehicleText: { color: colors.surface, fontSize: 9, fontWeight: '900' },
+  showcasePicker: { gap: spacing.sm, paddingHorizontal: spacing.md, paddingBottom: spacing.md },
+  showcasePickerItem: { width: 94, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, backgroundColor: colors.background },
+  showcasePickerItemSelected: { borderWidth: 2, borderColor: colors.brandBlue, backgroundColor: '#EEF5F8' },
+  showcasePickerPhoto: { width: '100%', height: 62, borderRadius: 0 },
+  showcasePickerName: { padding: 6, color: colors.text, fontSize: 8, fontWeight: '800' },
   vehicleCopy: { flex: 1, marginLeft: spacing.md },
   vehicleName: { color: colors.ink, fontSize: 12, fontWeight: '800' },
   vehicleTrim: { color: colors.muted, fontSize: 9, marginTop: 4 },

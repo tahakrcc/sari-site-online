@@ -3,7 +3,7 @@ import { useMutation, useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 
 export function useGalleryDashboard() {
-  return useQuery(api.galleryDashboard.overview);
+  return useQuery(api.galleryDashboard.overview, {});
 }
 
 export function useGalleryDashboardMutations() {

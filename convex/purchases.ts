@@ -3,12 +3,14 @@ import { mutation } from './_generated/server';
 import { requirePlayer } from './lib/players';
 import { settleSale } from './lib/trade';
 import { availableBalance } from './lib/balance';
+import { checkRateLimit } from './lib/rateLimit';
 
 // İlan fiyatından doğrudan satın alma.
 export const purchaseListing = mutation({
   args: { listingGameId: v.string() },
   handler: async (ctx, args) => {
     const buyer = await requirePlayer(ctx);
+    await checkRateLimit(ctx, buyer._id, 'purchaseListing', 30, 60_000);
     const listing = await ctx.db
       .query('listings')
       .withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId))

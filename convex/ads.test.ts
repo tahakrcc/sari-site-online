@@ -1,0 +1,112 @@
+/// <reference types="vite/client" />
+import { convexTest } from 'convex-test';
+import { describe, expect, it } from 'vitest';
+
+import { api, internal } from './_generated/api';
+import schema from './schema';
+import { MAX_REWARDED_ADS_PER_DAY, PROMOTION_DURATION_MS } from '../shared/promotionConfig';
+import { validateSsvFields } from './admobSsv';
+
+const modules = import.meta.glob('./**/*.*s');
+
+async function fixture(t: ReturnType<typeof convexTest>) {
+  return await t.run(async (ctx) => {
+    const userId = await ctx.db.insert('users', { email: 'ads@example.com' });
+    const accountToken = crypto.randomUUID();
+    const playerId = await ctx.db.insert('players', {
+      userId, role: 'player', displayName: 'Ads Player', username: 'ads_player', avatarInitials: 'AP', city: 'İstanbul', balance: 1_000_000,
+      xp: 0, level: 1, levelTitle: 'Yeni Sürücü', reputationRating: 5, reputationReviewCount: 0, purchaseCount: 0, saleCount: 0,
+      successfulSaleCount: 0, totalTradeVolume: 0, totalProfit: 0, followerCount: 0, followingPlayerIds: [], achievements: [],
+      profileFrame: 'default', unlockedProfileFrames: ['default'], showcaseVehicleIds: [], iapAccountToken: accountToken, createdAt: Date.now(),
+    });
+    const listingGameId = 'listing-ad-test';
+    await ctx.db.insert('listings', {
+      gameId: listingGameId, vehicleGameId: 'vehicle-ad-test', brand: 'Test', model: 'Car', trim: 'Base', year: 2025, mileage: 0,
+      price: 1_000_000, location: 'İstanbul', sellerType: 'player', sellerId: playerId, sellerName: 'Ads Player', sellerRating: 5,
+      status: 'active', fuel: 'Benzin', transmission: 'Otomatik', color: 'Sarı', postedAtLabel: 'Şimdi', publishedAt: Date.now(),
+    });
+    const nonce = crypto.randomUUID();
+    const dayKey = new Date().toISOString().slice(0, 10);
+    await ctx.db.insert('adRewardIntents', { playerId, listingGameId, nonce, dayKey, expiresAt: Date.now() + 60_000 });
+    return { userId, playerId, listingGameId, nonce, accountToken, dayKey };
+  });
+}
+
+describe('rewarded ad promotions', () => {
+  it('validateSsvFields doğru parametreleri ayrıştırır', () => {
+    const config = { adUnitIds: ['ad-123'], rewardItem: 'Boost', rewardAmount: '1' };
+    const valid = new URLSearchParams('custom_data=nonce123456789012345678901234567890123456789012345678901234567890123&user_id=usr123456789012345678901234567890123456789012345678901234567890123&transaction_id=tx-1&timestamp=1690000000&ad_unit=ad-123&reward_item=Boost&reward_amount=1');
+    expect(validateSsvFields(valid, config).transactionId).toBe('tx-1');
+
+    const wrongUnit = new URLSearchParams('custom_data=nonce123456789012345678901234567890123456789012345678901234567890123&user_id=usr123456789012345678901234567890123456789012345678901234567890123&transaction_id=tx-1&timestamp=1690000000&ad_unit=wrong&reward_item=Boost&reward_amount=1');
+    expect(() => validateSsvFields(wrongUnit, config)).toThrow('reward_mismatch');
+
+    const wrongReward = new URLSearchParams('custom_data=nonce123456789012345678901234567890123456789012345678901234567890123&user_id=usr123456789012345678901234567890123456789012345678901234567890123&transaction_id=tx-1&timestamp=1690000000&ad_unit=ad-123&reward_item=Coins&reward_amount=1');
+    expect(() => validateSsvFields(wrongReward, config)).toThrow('reward_mismatch');
+
+    const duplicate = new URLSearchParams('custom_data=nonce123456789012345678901234567890123456789012345678901234567890123&custom_data=n2&user_id=usr123456789012345678901234567890123456789012345678901234567890123&transaction_id=tx-1&timestamp=1690000000&ad_unit=ad-123&reward_item=Boost&reward_amount=1');
+    expect(() => validateSsvFields(duplicate, config)).toThrow('invalid_fields');
+  });
+  it('grants exactly three hours only after the internal SSV grant', async () => {
+    const t = convexTest(schema, modules);
+    const data = await fixture(t);
+    const before = Date.now();
+    const result = await t.mutation(internal.ads.grantSsvReward, {
+      nonce: data.nonce, accountToken: data.accountToken, providerTransactionId: 'admob-transaction-1', callbackTimestamp: Date.now(),
+    });
+    expect(result.duplicate).toBe(false);
+    expect(result.expiresAt).toBeGreaterThanOrEqual(before + PROMOTION_DURATION_MS);
+    await t.run(async (ctx) => {
+      const listing = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', data.listingGameId)).unique();
+      expect(listing?.featuredUntil).toBe(result.expiresAt);
+      expect(await ctx.db.query('adRewardTransactions').collect()).toHaveLength(1);
+      expect(await ctx.db.query('promotionEntitlements').collect()).toHaveLength(1);
+    });
+  });
+
+  it('is idempotent for a repeated provider transaction', async () => {
+    const t = convexTest(schema, modules);
+    const data = await fixture(t);
+    const args = { nonce: data.nonce, accountToken: data.accountToken, providerTransactionId: 'admob-duplicate', callbackTimestamp: Date.now() };
+    await t.mutation(internal.ads.grantSsvReward, args);
+    const duplicate = await t.mutation(internal.ads.grantSsvReward, args);
+    expect(duplicate.duplicate).toBe(true);
+    await t.run(async (ctx) => { expect(await ctx.db.query('adRewardTransactions').collect()).toHaveLength(1); });
+  });
+
+  it('rejects account mismatches and the third daily reward', async () => {
+    const t = convexTest(schema, modules);
+    const data = await fixture(t);
+    await expect(t.mutation(internal.ads.grantSsvReward, {
+      nonce: data.nonce, accountToken: 'wrong-account', providerTransactionId: 'admob-wrong', callbackTimestamp: Date.now(),
+    })).rejects.toThrow('eşleşmiyor');
+    await t.run(async (ctx) => {
+      for (let index = 0; index < MAX_REWARDED_ADS_PER_DAY; index += 1) {
+        const intentId = await ctx.db.insert('adRewardIntents', { playerId: data.playerId, listingGameId: data.listingGameId, nonce: `used-${index}`, dayKey: data.dayKey, expiresAt: Date.now() + 60_000, completedAt: Date.now() });
+        await ctx.db.insert('adRewardTransactions', { playerId: data.playerId, intentId, providerTransactionId: `used-transaction-${index}`, dayKey: data.dayKey, verifiedAt: Date.now() });
+      }
+    });
+    await expect(t.mutation(internal.ads.grantSsvReward, {
+      nonce: data.nonce, accountToken: data.accountToken, providerTransactionId: 'admob-third', callbackTimestamp: Date.now(),
+    })).rejects.toThrow('sınırı');
+  });
+
+  it('consumes a purchased promotion right once without spending game money', async () => {
+    const t = convexTest(schema, modules);
+    const data = await fixture(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert('promotionEntitlements', { playerId: data.playerId, source: 'iap', durationHours: 3, status: 'available', createdAt: Date.now() });
+    });
+    const client = t.withIdentity({ subject: data.userId });
+    const before = Date.now();
+    const result = await client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId });
+    expect(result.expiresAt).toBeGreaterThanOrEqual(before + PROMOTION_DURATION_MS);
+    await expect(client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId })).rejects.toThrow('zaten');
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(data.playerId))?.balance).toBe(1_000_000);
+      const rights = await ctx.db.query('promotionEntitlements').collect();
+      expect(rights).toHaveLength(1);
+      expect(rights[0].status).toBe('used');
+    });
+  });
+});

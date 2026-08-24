@@ -1,8 +1,12 @@
-import { useQuery, useMutation } from 'convex/react';
+import { useQuery, useMutation, usePaginatedQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 
 export function usePlayerReviews(playerId?: string) {
-  return useQuery(api.reviews.forPlayer, playerId ? { playerId: playerId as any } : 'skip') ?? [];
+  return usePaginatedQuery(
+    api.reviews.forPlayerPaged,
+    playerId ? { playerId: playerId as any } : 'skip',
+    { initialNumItems: 10 },
+  ).results;
 }
 
 export function useMyGivenReviews() {

@@ -1,11 +1,11 @@
 import { Tabs } from 'expo-router';
 import { SymbolView, SymbolViewProps } from 'expo-symbols';
-import lightWeight from 'expo-symbols/androidWeights/light';
 import { ColorValue, StyleSheet, View } from 'react-native';
 
 import { colors } from '@/constants/theme';
+import { useLocale } from '@/providers/LocaleProvider';
 
-const icons: Record<string, SymbolViewProps['name']> = {
+const icons: Record<string, { ios: string; android: string; web: string }> = {
   home: { ios: 'house', android: 'home', web: 'home' },
   listings: { ios: 'car.side', android: 'directions_car', web: 'directions_car' },
   add: { ios: 'plus', android: 'add', web: 'add' },
@@ -14,6 +14,7 @@ const icons: Record<string, SymbolViewProps['name']> = {
 };
 
 export default function TabLayout() {
+  const { t } = useLocale();
   return (
     <Tabs
       screenOptions={{
@@ -23,25 +24,25 @@ export default function TabLayout() {
         tabBarLabelStyle: styles.label,
         tabBarStyle: styles.bar,
       }}>
-      <Tabs.Screen name="index" options={{ title: 'Ana Sayfa', tabBarIcon: ({ color }) => <TabIcon name={icons.home} color={color} /> }} />
-      <Tabs.Screen name="listings" options={{ title: 'İlanlar', tabBarIcon: ({ color }) => <TabIcon name={icons.listings} color={color} /> }} />
+      <Tabs.Screen name="index" options={{ title: t('tabs.home'), tabBarIcon: ({ color }) => <TabIcon name={icons.home} color={color} /> }} />
+      <Tabs.Screen name="listings" options={{ title: t('tabs.listings'), tabBarIcon: ({ color }) => <TabIcon name={icons.listings} color={color} /> }} />
       <Tabs.Screen
         name="create"
         options={{
-          title: 'İlan Ver',
-          tabBarIcon: ({ color }) => (
-            <View style={styles.addButton}><SymbolView name={icons.add} size={24} tintColor={colors.surface} weight={{ ios: 'light', android: lightWeight }} /></View>
+          title: t('tabs.create'),
+          tabBarIcon: () => (
+            <View style={styles.addButton}><SymbolView name={icons.add.ios as SymbolViewProps['name']} size={24} tintColor={colors.surface} weight="light" /></View>
           ),
         }}
       />
-      <Tabs.Screen name="messages" options={{ title: 'Mesajlar', tabBarIcon: ({ color }) => <TabIcon name={icons.messages} color={color} /> }} />
-      <Tabs.Screen name="profile" options={{ title: 'Profil', tabBarIcon: ({ color }) => <TabIcon name={icons.profile} color={color} /> }} />
+      <Tabs.Screen name="messages" options={{ title: t('tabs.messages'), tabBarIcon: ({ color }) => <TabIcon name={icons.messages} color={color} /> }} />
+      <Tabs.Screen name="profile" options={{ title: t('tabs.profile'), tabBarIcon: ({ color }) => <TabIcon name={icons.profile} color={color} /> }} />
     </Tabs>
   );
 }
 
-function TabIcon({ name, color }: { name: SymbolViewProps['name']; color: ColorValue }) {
-  return <SymbolView name={name} size={22} tintColor={color} weight={{ ios: 'light', android: lightWeight }} />;
+function TabIcon({ name, color }: { name: { ios: string; android: string; web: string }; color: ColorValue }) {
+  return <SymbolView name={name.ios as SymbolViewProps['name']} size={22} tintColor={color} weight="light" />;
 }
 
 const styles = StyleSheet.create({

@@ -1,5 +1,8 @@
 import { Doc } from '../_generated/dataModel';
 import { MutationCtx } from '../_generated/server';
+import { internal } from '../_generated/api';
+
+const OFFER_REJECTION_BATCH = 50;
 
 export function expectedVehicleOwnerId(listing: Doc<'listings'>) {
   return listing.consignedById ?? listing.sellerId;
@@ -13,34 +16,17 @@ export function assertListingMatchesVehicle(listing: Doc<'listings'>, vehicle: D
 }
 
 export async function rejectActiveOffers(ctx: MutationCtx, listingGameId: string, now = Date.now()) {
-  const offers = await ctx.db
-    .query('offers')
-    .withIndex('by_listing', (q) => q.eq('listingGameId', listingGameId))
-    .collect();
+  const [pending, countered] = await Promise.all([
+    ctx.db.query('offers').withIndex('by_listing_status', (q) => q.eq('listingGameId', listingGameId).eq('status', 'pending')).take(OFFER_REJECTION_BATCH),
+    ctx.db.query('offers').withIndex('by_listing_status', (q) => q.eq('listingGameId', listingGameId).eq('status', 'countered')).take(OFFER_REJECTION_BATCH),
+  ]);
+  const offers = [...pending, ...countered];
   for (const offer of offers) {
-    if (offer.status === 'pending' || offer.status === 'countered') {
-      await ctx.db.patch(offer._id, { status: 'rejected', updatedAt: now });
-    }
+    await ctx.db.patch(offer._id, { status: 'rejected', updatedAt: now });
   }
-}
-
-export async function rejectPendingRentalBookings(ctx: MutationCtx, listingGameId: string, now = Date.now()) {
-  const bookings = await ctx.db
-    .query('rentalBookings')
-    .withIndex('by_listing', (q) => q.eq('listingGameId', listingGameId))
-    .collect();
-  for (const booking of bookings) {
-    if (booking.status !== 'pending') continue;
-    await ctx.db.patch(booking._id, { status: 'rejected' });
-    await ctx.db.insert('notifications', {
-      playerId: booking.renterId,
-      listingGameId,
-      vehicleGameId: booking.vehicleGameId,
-      type: 'rental_rejected',
-      title: 'Kiralama ilanı kapatıldı',
-      message: `${booking.title} için bekleyen talebiniz ilan kapatıldığı için reddedildi.`,
-      read: false,
-      createdAt: now,
-    });
+  const hasMore = pending.length === OFFER_REJECTION_BATCH || countered.length === OFFER_REJECTION_BATCH;
+  if (hasMore) {
+    await ctx.scheduler.runAfter(0, internal.offers.rejectClosedBatch, { listingGameId });
   }
+  return { rejected: offers.length, hasMore };
 }

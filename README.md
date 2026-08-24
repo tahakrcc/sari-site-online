@@ -1,4 +1,4 @@
-# Sarı Site Online
+# Sarı Araba
 
 Expo ve React Native ile geliştirilen, Convex tabanlı gerçek zamanlı araç al-sat ve galeri oyunu.
 
@@ -20,13 +20,15 @@ npm run doctor
 npm run check
 ```
 
-`npm run check`, TypeScript ve Expo kontrollerine ek olarak kritik ekonomi, seviye, araç uygunluğu ve kiralama regresyon testlerini de çalıştırır.
+`npm run check`, TypeScript ve Expo kontrollerine ek olarak kritik ekonomi, seviye, araç uygunluğu, avatar ilerlemesi, yerelleştirme ve sistem ilan görselleri testlerini de çalıştırır.
 
 Oyuncu bakiyesi, araç sahipliği, ilanlar, teklifler ve işlemler Convex üzerinde sunucu otoritesiyle tutulur. Statik kataloglar yalnızca admin seed işlemi ve sunum yardımcıları için kullanılır.
 
-Aktif pazar bölümleri vasıta satışı ve araç kiralamadır. Emlak ve ikinci el eşya özellikleri arşivlenmiş olup aktif uygulama akışında kullanılmaz.
+Aktif pazar yalnızca vasıta alım-satımına odaklanır. Kiralama, emlak, ikinci el eşya ve eski sınıflandırılmış ilan akışları uygulamadan kaldırılmıştır.
 
-Admin yetkisi yeni profillerde otomatik verilmez. Yetkili e-posta adresleri Convex ortamında virgülle ayrılmış `ADMIN_EMAILS` değişkeniyle tanımlanmalıdır. Mevcut oyuncu rolleri bu değişkenden geriye dönük etkilenmez.
+Başlıca özellikler: sabit fiyatlı ilanlar, teklifler, güvenli hazır mesajlar, ekspertiz, favori/fiyat alarmı, galeri yönetimi, alım talepleri, haftalık galeri oylaması, değerlendirme, başarımlar, görevler, günlük ödül ve ilk ziyaret rehberidir. Profil/galeri içerikleri ile ilanlar moderasyon kuyruğuna şikâyet edilebilir; engellenen oyuncuların içerik ve etkileşimleri iki yönlü gizlenir.
+
+Yeni profiller her zaman `player` rolüyle oluşur. İlk `owner`, kullanıcı adından bağımsız immutable oyuncu kimliğiyle internal olarak provision edilir. Owner mobil yönetim alanından admin atayabilir; bütün owner/admin işlemleri oturuma bağlı authenticator TOTP doğrulaması gerektirir.
 
 ## Mağaza derlemeleri
 

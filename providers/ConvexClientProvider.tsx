@@ -5,6 +5,9 @@ import { ConvexReactClient } from 'convex/react';
 import { ConvexAuthProvider } from '@convex-dev/auth/react';
 
 import { colors, spacing } from '@/constants/theme';
+import { createAppConvexLogger } from '@/lib/convexLogger';
+import { LocalizedAlert } from '@/lib/localizedAlert';
+import { OperationalReporter } from '@/components/OperationalReporter';
 
 // Web'de uygulama telefondan Mac'in LAN IP'siyle açıldığında (ör. http://192.168.x.x:8081),
 // Convex URL'sindeki 127.0.0.1/localhost'u sayfanın host'una çevir; yoksa telefon kendine
@@ -21,10 +24,15 @@ function resolveConvexUrl(url?: string) {
 }
 
 const convexUrl = resolveConvexUrl(process.env.EXPO_PUBLIC_CONVEX_URL);
+const convexLogger = createAppConvexLogger(({ title, message }) => {
+  LocalizedAlert.alert(title, message);
+});
 
 // URL yalnızca geçerliyse istemciyi oluştur. `.env.local` sonradan yazıldıysa ve
 // Expo yeniden başlatılmadıysa değişken derlemeye gömülmez → boş URL ile çökmesin.
-const convex = convexUrl ? new ConvexReactClient(convexUrl, { unsavedChangesWarning: false }) : null;
+const convex = convexUrl
+  ? new ConvexReactClient(convexUrl, { unsavedChangesWarning: false, logger: convexLogger })
+  : null;
 
 // expo-secure-store tabanlı token deposu (mobil). Web'de provider kendi
 // localStorage'ını kullanır, bu yüzden storage prop'u yalnızca native'de verilir.
@@ -49,6 +57,7 @@ export function ConvexClientProvider({ children }: { children: ReactNode }) {
   }
   return (
     <ConvexAuthProvider client={convex} storage={Platform.OS === 'web' ? undefined : secureStorage}>
+      <OperationalReporter />
       {children}
     </ConvexAuthProvider>
   );

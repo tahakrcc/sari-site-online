@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from 'convex/react';
+import { useAction, useMutation, useQuery } from 'convex/react';
 
 import { api } from '@/convex/_generated/api';
 
@@ -6,8 +6,9 @@ export function useMyListings() {
   return useQuery(api.listings.mine) ?? [];
 }
 
-export function usePromotionStatus() {
-  return useQuery(api.promotions.mineToday);
+// İlan yayın bedeli önizlemesi (ücretsiz kota + bu fiyattaki ilanın bedeli).
+export function useListingFeePreview(price?: number) {
+  return useQuery(api.listings.feePreview, { price: price && price > 0 ? price : undefined });
 }
 
 export function useAnyListing(gameId?: string) {
@@ -16,17 +17,17 @@ export function useAnyListing(gameId?: string) {
 
 export function useListingMutations() {
   const createListing = useMutation(api.listings.create);
-  const createRentalListing = useMutation(api.listings.rentVehicle);
+  const generateUploadUrl = useMutation(api.listings.generateUploadUrl);
+  const registerMediaUpload = useAction(api.imageProcessing.verifyListingImage);
   const updateListingPrice = useMutation(api.listings.updatePrice);
   const removeListing = useMutation(api.listings.remove);
-  const promoteListing = useMutation(api.listings.promoteListing);
   const setInspectionShared = useMutation(api.listings.setInspectionShared);
   return {
     createListing,
-    createRentalListing,
+    generateUploadUrl,
+    registerMediaUpload,
     updateListingPrice,
     removeListing,
-    promoteListing,
     setInspectionShared,
   };
 }

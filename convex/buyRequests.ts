@@ -1,16 +1,34 @@
 import { v } from 'convex/values';
+import { paginationOptsValidator } from 'convex/server';
 import { mutation, query, internalMutation } from './_generated/server';
+import { internal } from './_generated/api';
 import { Doc } from './_generated/dataModel';
 import { requirePlayer, currentPlayer } from './lib/players';
 import { assertAmount } from './lib/validate';
 import { checkRateLimit } from './lib/rateLimit';
-import { GAME_SPEED } from './lib/gameTime';
+import { blockedPlayerIds } from './lib/blocks';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const DAY = 24 * 60 * 60 * 1000;
-// ~7 oyun-günü (oyun 12× hızlı → gerçek zamanda 7*DAY/12 ≈ 14 saat).
-const REQUEST_TTL = (7 * DAY) / GAME_SPEED;
+const REQUEST_TTL = 7 * DAY;
 const LIST_LIMIT = 200;
+
+// Eski hızlandırılmış sürede açılmış aktif talepler yaklaşık 14 saatte sona
+// eriyordu. Oluşturulma tarihinden itibaren yedi günü garanti ederek bu kayıtları
+// veri taşıması gerektirmeden gerçek takvime uyarlıyoruz.
+export function buyRequestExpiry(r: Pick<Doc<'buyRequests'>, 'expiresAt' | 'createdAt'>): number {
+  return Math.max(r.expiresAt, r.createdAt + REQUEST_TTL);
+}
+
+export function assertBuyRequestCriteria(args: { brand?: string; model?: string; minYear?: number; maxYear?: number; maxMileage?: number }) {
+  const maxAllowedYear = new Date().getFullYear() + 2;
+  if (args.model && !args.brand) throw new Error('Model seçildiğinde marka da belirtilmelidir.');
+  for (const [label, value] of [['Minimum yıl', args.minYear], ['Maksimum yıl', args.maxYear]] as const) {
+    if (value !== undefined && (!Number.isInteger(value) || value < 1900 || value > maxAllowedYear)) throw new Error(`${label} geçersiz.`);
+  }
+  if (args.minYear !== undefined && args.maxYear !== undefined && args.minYear > args.maxYear) throw new Error('Yıl aralığı geçersiz.');
+  if (args.maxMileage !== undefined && (!Number.isFinite(args.maxMileage) || args.maxMileage < 0 || args.maxMileage > 5_000_000)) throw new Error('Kilometre sınırı geçersiz.');
+}
 
 function toClient(r: Doc<'buyRequests'>) {
   return {
@@ -25,7 +43,7 @@ function toClient(r: Doc<'buyRequests'>) {
     maxPrice: r.maxPrice,
     note: r.note,
     status: r.status,
-    expiresAt: iso(r.expiresAt),
+    expiresAt: iso(buyRequestExpiry(r)),
     createdAt: iso(r.createdAt),
   };
 }
@@ -56,6 +74,7 @@ export const create = mutation({
     if (!player.gallery) throw new Error('Alım talebi yalnızca galeri sahiplerine açıktır.');
     await checkRateLimit(ctx, player._id, 'buyRequest', 10, 60_000);
     assertAmount(args.maxPrice, 'Bütçe');
+    assertBuyRequestCriteria(args);
     const now = Date.now();
     return ctx.db.insert('buyRequests', {
       galleryOwnerId: player._id,
@@ -90,31 +109,52 @@ export const browse = query({
   args: {},
   handler: async (ctx) => {
     const now = Date.now();
+    const me = await currentPlayer(ctx);
+    const blockedIds = me ? await blockedPlayerIds(ctx, me._id) : new Set<string>();
     const items = await ctx.db
       .query('buyRequests')
       .withIndex('by_status', (q) => q.eq('status', 'active'))
       .take(LIST_LIMIT);
-    return items.filter((r) => r.expiresAt > now).sort((a, b) => b.createdAt - a.createdAt).map(toClient);
+    return items.filter((r) => buyRequestExpiry(r) > now && !blockedIds.has(r.galleryOwnerId)).sort((a, b) => b.createdAt - a.createdAt).map(toClient);
   },
 });
 
 // Galerinin kendi alım talepleri.
-export const mine = query({
-  args: {},
-  handler: async (ctx) => {
+export const minePaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
     const me = await currentPlayer(ctx);
-    if (!me) return [];
-    const items = await ctx.db.query('buyRequests').withIndex('by_gallery', (q) => q.eq('galleryOwnerId', me._id)).collect();
-    return items.sort((a, b) => b.createdAt - a.createdAt).map(toClient);
+    if (!me) return { page: [], isDone: true, continueCursor: '' };
+    const result = await ctx.db
+      .query('buyRequests')
+      .withIndex('by_gallery_createdAt', (q) => q.eq('galleryOwnerId', me._id))
+      .order('desc')
+      .paginate(args.paginationOpts);
+    return { ...result, page: result.page.map(toClient) };
   },
 });
 
 // Süresi dolan talepleri temizler (cron).
 export const expireDue = internalMutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { cursor: v.optional(v.string()) },
+  returns: v.object({ processed: v.number(), closed: v.number(), isDone: v.boolean() }),
+  handler: async (ctx, args) => {
     const now = Date.now();
-    const active = await ctx.db.query('buyRequests').withIndex('by_status', (q) => q.eq('status', 'active')).collect();
-    for (const r of active) if (r.expiresAt <= now) await ctx.db.patch(r._id, { status: 'closed' });
+    const page = await ctx.db
+      .query('buyRequests')
+      .withIndex('by_status', (q) => q.eq('status', 'active'))
+      .paginate({ cursor: args.cursor ?? null, numItems: 100 });
+    let closed = 0;
+    for (const r of page.page) {
+      if (buyRequestExpiry(r) > now) continue;
+      await ctx.db.patch(r._id, { status: 'closed' });
+      closed += 1;
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.buyRequests.expireDue, {
+        cursor: page.continueCursor,
+      });
+    }
+    return { processed: page.page.length, closed, isDone: page.isDone };
   },
 });

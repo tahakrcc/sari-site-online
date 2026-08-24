@@ -2,24 +2,24 @@ import { PlayerXpReason, ProfileFrame } from '@/types/player';
 
 export const MAX_PLAYER_LEVEL = 100;
 
-const earlyLevelThresholds = [0, 100, 250, 450, 700, 1_000, 1_350, 1_750, 2_500, 3_500];
+// Daha kolay ilerleme (sunucu leveling.ts ile birebir aynı olmalı).
+const earlyLevelThresholds = [0, 80, 200, 360, 560, 800, 1_080, 1_400, 1_760, 2_200];
 
 export const xpRewards: Record<PlayerXpReason, number> = {
-  purchase: 100,
-  sale: 150,
-  first_sale: 250,
-  inspection: 25,
-  auction_win: 300,
-  sales_milestone: 200,
-  achievement: 75,
+  purchase: 120,
+  sale: 250,
+  first_sale: 500,
+  inspection: 40,
+  sales_milestone: 500,
+  achievement: 200,
 };
 
 export function xpRequiredForLevel(level: number) {
   const safeLevel = Math.min(MAX_PLAYER_LEVEL, Math.max(1, Math.floor(level)));
   if (safeLevel <= earlyLevelThresholds.length) return earlyLevelThresholds[safeLevel - 1];
-  let total = earlyLevelThresholds.at(-1) ?? 3_500;
+  let total = earlyLevelThresholds.at(-1) ?? 2_200;
   for (let currentLevel = 11; currentLevel <= safeLevel; currentLevel += 1) {
-    total += 1_000 + (currentLevel - 10) * 150;
+    total += 650 + (currentLevel - 10) * 90;
   }
   return total;
 }
@@ -40,15 +40,18 @@ export function levelTitleFor(level: number) {
 }
 
 export const profileFrameUnlocks: { frame: ProfileFrame; label: string; level: number }[] = [
-  { frame: 'standard', label: 'Standart Çerçeve', level: 1 },
+  { frame: 'standard', label: 'Çerçevesiz', level: 1 },
   { frame: 'silver', label: 'Gümüş Çerçeve', level: 5 },
   { frame: 'gold', label: 'Altın Çerçeve', level: 15 },
   { frame: 'platinum', label: 'Platin Çerçeve', level: 25 },
   { frame: 'legend', label: 'Efsane Çerçeve', level: 50 },
+  { frame: 'admin', label: 'Yönetici Çerçevesi', level: 999 },
 ];
 
-export function unlockedFramesForLevel(level: number) {
-  return profileFrameUnlocks.filter((item) => level >= item.level).map((item) => item.frame);
+export function unlockedFramesForLevel(level: number, role: 'player' | 'admin' = 'player') {
+  const frames = profileFrameUnlocks.filter((item) => level >= item.level).map((item) => item.frame);
+  if (role === 'admin' && !frames.includes('admin')) frames.push('admin');
+  return frames;
 }
 
 export function nextLevelXpFor(level: number) {

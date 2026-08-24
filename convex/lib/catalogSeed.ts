@@ -1,0 +1,484 @@
+// OTOMATİK ÜRETİLDİ (data/catalog.ts'ten). Admin "mevcut katalogu içe aktar" için düz seed.
+// convex '@/' alias'ını çözemediğinden statik katalog buraya düz veri olarak kopyalanır.
+export const CATALOG_SEED = [
+  {
+    "brand": "Aurin",
+    "model": "A4",
+    "model3d": "aurin-a4",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2950000
+  },
+  {
+    "brand": "Aurin",
+    "model": "Q5",
+    "model3d": "aurin-q5",
+    "category": "suv",
+    "bodyType": "SUV",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 4100000
+  },
+  {
+    "brand": "BMV",
+    "model": "3.20i",
+    "model3d": "bmv-320i",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 3050000
+  },
+  {
+    "brand": "BMV",
+    "model": "5.20i",
+    "model3d": "bmv-520i",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 4050000
+  },
+  {
+    "brand": "Mersoo",
+    "model": "A",
+    "model3d": "mersoo-a",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2150000
+  },
+  {
+    "brand": "Mersoo",
+    "model": "E",
+    "model3d": "mersoo-e",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 4300000
+  },
+  {
+    "brand": "Volksberg",
+    "model": "Golv",
+    "model3d": "volksberg-golv",
+    "category": "automobile",
+    "bodyType": "Hatchback",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1650000
+  },
+  {
+    "brand": "Volksberg",
+    "model": "Tigan",
+    "model3d": "volksberg-tigan",
+    "category": "suv",
+    "bodyType": "SUV",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2750000
+  },
+  {
+    "brand": "Renoo",
+    "model": "Klio",
+    "model3d": "renoo-klio",
+    "category": "automobile",
+    "bodyType": "Hatchback",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1150000
+  },
+  {
+    "brand": "Renoo",
+    "model": "Megan",
+    "model3d": "renoo-megan",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1650000
+  },
+  {
+    "brand": "Forde",
+    "model": "Fiesto",
+    "model3d": "forde-fiesto",
+    "category": "automobile",
+    "bodyType": "Hatchback",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 1050000
+  },
+  {
+    "brand": "Forde",
+    "model": "Fokus",
+    "model3d": "forde-fokus",
+    "category": "automobile",
+    "bodyType": "Hatchback",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1450000
+  },
+  {
+    "brand": "Opal",
+    "model": "Korsa",
+    "model3d": "opal-korsa",
+    "category": "automobile",
+    "bodyType": "Hatchback",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1050000
+  },
+  {
+    "brand": "Opal",
+    "model": "Astro",
+    "model3d": "opal-astro",
+    "category": "automobile",
+    "bodyType": "Hatchback",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1450000
+  },
+  {
+    "brand": "Toyoda",
+    "model": "Korolo",
+    "model3d": "toyoda-korolo",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Hibrit",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1650000
+  },
+  {
+    "brand": "Toyoda",
+    "model": "Hilox",
+    "model3d": "toyoda-hilox",
+    "category": "suv",
+    "bodyType": "Pickup",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2950000
+  },
+  {
+    "brand": "Hyundo",
+    "model": "i20",
+    "model3d": "hyundo-i20",
+    "category": "automobile",
+    "bodyType": "Hatchback",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1100000
+  },
+  {
+    "brand": "Hyundo",
+    "model": "Aksen",
+    "model3d": "hyundo-aksen",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1250000
+  },
+  {
+    "brand": "Hyundo",
+    "model": "Tukson",
+    "model3d": "hyundo-tukson",
+    "category": "suv",
+    "bodyType": "SUV",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2550000
+  },
+  {
+    "brand": "Pejo",
+    "model": "3008",
+    "model3d": "pejo-3008",
+    "category": "suv",
+    "bodyType": "SUV",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2650000
+  },
+  {
+    "brand": "Honva",
+    "model": "Civik",
+    "model3d": "honva-civik",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1950000
+  },
+  {
+    "brand": "Honva",
+    "model": "CR-B",
+    "model3d": "honva-crb",
+    "category": "suv",
+    "bodyType": "SUV",
+    "defaultFuel": "Hibrit",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2850000
+  },
+  {
+    "brand": "Fiot",
+    "model": "Egeo",
+    "model3d": "fiot-egeo",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 1050000
+  },
+  {
+    "brand": "Fiot",
+    "model": "Pando",
+    "model3d": "fiot-pando",
+    "category": "automobile",
+    "bodyType": "Hatchback",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 700000
+  },
+  {
+    "brand": "Tesva",
+    "model": "Modul 3",
+    "model3d": "tesva-modul-3",
+    "category": "electric",
+    "bodyType": "Elektrikli Sedan",
+    "defaultFuel": "Elektrik",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2550000
+  },
+  {
+    "brand": "Tesva",
+    "model": "Modul Y",
+    "model3d": "tesva-modul-y",
+    "category": "electric",
+    "bodyType": "Elektrikli SUV",
+    "defaultFuel": "Elektrik",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2950000
+  },
+  {
+    "brand": "Tugg",
+    "model": "T10Ş",
+    "model3d": "tugg-t10s",
+    "category": "electric",
+    "bodyType": "Elektrikli SUV",
+    "defaultFuel": "Elektrik",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1950000
+  },
+  {
+    "brand": "Tugg",
+    "model": "T10F",
+    "model3d": "tugg-t10f",
+    "category": "electric",
+    "bodyType": "Elektrikli Sedan",
+    "defaultFuel": "Elektrik",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2050000
+  },
+  {
+    "brand": "Yamaho",
+    "model": "MT-07",
+    "model3d": "yamaho-mt07",
+    "category": "motorcycle",
+    "bodyType": "Naked",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 420000
+  },
+  {
+    "brand": "Yamaho",
+    "model": "R25",
+    "model3d": "yamaho-r25",
+    "category": "motorcycle",
+    "bodyType": "Sport",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 380000
+  },
+  {
+    "brand": "Kawasoo",
+    "model": "Ninjo 400",
+    "model3d": "kawasoo-ninjo-400",
+    "category": "motorcycle",
+    "bodyType": "Sport",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 480000
+  },
+  {
+    "brand": "Kawasoo",
+    "model": "Z900",
+    "model3d": "kawasoo-z900",
+    "category": "motorcycle",
+    "bodyType": "Naked",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 720000
+  },
+  {
+    "brand": "Suzuko",
+    "model": "GSŞ-R 750",
+    "model3d": "suzuko-gsr-750",
+    "category": "motorcycle",
+    "bodyType": "Sport",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 650000
+  },
+  {
+    "brand": "Suzuko",
+    "model": "V-Ström 650",
+    "model3d": "suzuko-vstrom-650",
+    "category": "motorcycle",
+    "bodyType": "Touring",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 720000
+  },
+  {
+    "brand": "Benetto",
+    "model": "Antaros 7",
+    "model3d": "benetto-antaros",
+    "category": "marine",
+    "bodyType": "Day Cruiser",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 4500000
+  },
+  {
+    "brand": "Azimo",
+    "model": "42",
+    "model3d": "azimo-42",
+    "category": "marine",
+    "bodyType": "Motoryat",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 22000000
+  },
+  {
+    "brand": "Zodyo",
+    "model": "Medlayn 6",
+    "model3d": "zodyo-medlayn",
+    "category": "marine",
+    "bodyType": "RIB",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1400000
+  },
+  {
+    "brand": "Polariz",
+    "model": "Sportsmon 570",
+    "model3d": "polariz-sportsmon-570",
+    "category": "atv",
+    "bodyType": "Arazi ATV",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 480000
+  },
+  {
+    "brand": "Polariz",
+    "model": "Sportsmon 1000",
+    "model3d": "polariz-sportsmon-1000",
+    "category": "atv",
+    "bodyType": "Arazi ATV",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 850000
+  },
+  {
+    "brand": "Polariz",
+    "model": "RŞR 1000",
+    "model3d": "polariz-rsr-1000",
+    "category": "utv",
+    "bodyType": "Sport UTV",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1450000
+  },
+  {
+    "brand": "Kan-Am",
+    "model": "Outlandör 650",
+    "model3d": "kanam-outlandor-650",
+    "category": "atv",
+    "bodyType": "Arazi ATV",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 720000
+  },
+  {
+    "brand": "Kan-Am",
+    "model": "Maverik X3",
+    "model3d": "kanam-maverik-x3",
+    "category": "utv",
+    "bodyType": "Sport UTV",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1850000
+  },
+  {
+    "brand": "SF Moto",
+    "model": "CForce 625",
+    "model3d": "sfmoto-cforce-625",
+    "category": "atv",
+    "bodyType": "Arazi ATV",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 420000
+  },
+  {
+    "brand": "SF Moto",
+    "model": "UForce 1000",
+    "model3d": "sfmoto-uforce-1000",
+    "category": "utv",
+    "bodyType": "İş UTV",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 950000
+  },
+  {
+    "brand": "Adrio",
+    "model": "Matriks 670",
+    "model3d": "adrio-matriks",
+    "category": "caravan",
+    "bodyType": "Motokaravan",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 4600000
+  },
+  {
+    "brand": "Adrio",
+    "model": "Alteo 472",
+    "model3d": "adrio-alteo",
+    "category": "caravan",
+    "bodyType": "Çekme Karavan",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 1450000
+  },
+  {
+    "brand": "Haymer",
+    "model": "B-Klas 580",
+    "model3d": "haymer-bklas",
+    "category": "caravan",
+    "bodyType": "Motokaravan",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 6800000
+  },
+  {
+    "brand": "Knauz",
+    "model": "Boks 540",
+    "model3d": "knauz-boks-540",
+    "category": "caravan",
+    "bodyType": "Motokaravan",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 4200000
+  }
+] as const;

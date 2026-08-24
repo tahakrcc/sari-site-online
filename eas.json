@@ -1,17 +1,40 @@
 {
   "cli": {
     "version": ">= 16.0.0",
-    "appVersionSource": "remote"
+    "appVersionSource": "local"
   },
   "build": {
     "preview": {
       "distribution": "internal"
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": false,
+      "environment": "production",
+      "env": {
+        "EXPO_PUBLIC_CONVEX_URL": "https://shocking-rabbit-956.convex.cloud",
+        "EXPO_PUBLIC_CONVEX_SITE_URL": "https://shocking-rabbit-956.convex.site",
+        "EXPO_PUBLIC_ADMOB_APP_ID_ANDROID": "ca-app-pub-3443283070030283~2500097836",
+        "EXPO_PUBLIC_ADMOB_APP_ID_IOS": "ca-app-pub-3443283070030283~7261469920",
+        "EXPO_PUBLIC_ADMOB_REWARDED_ANDROID": "ca-app-pub-3443283070030283/4462016381",
+        "EXPO_PUBLIC_ADMOB_REWARDED_IOS": "ca-app-pub-3443283070030283/5496886131"
+      },
+      "android": {
+        "buildType": "app-bundle"
+      }
+    },
+    "local-apk": {
+      "extends": "production",
+      "android": {
+        "buildType": "apk"
+      }
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "ios": {},
+      "android": {
+        "track": "internal"
+      }
+    }
   }
 }

@@ -1,0 +1,15 @@
+#!/usr/bin/expect -f
+set timeout 30
+spawn npx eas-cli submit -p ios --latest
+expect {
+    "Apple App ID" {
+        exit 1
+    }
+    "?" {
+        send "\r"
+        exp_continue
+    }
+    eof {
+        exit 0
+    }
+}

@@ -2,7 +2,7 @@ export type VehicleColor = 'graphite' | 'blue' | 'red' | 'white' | 'green';
 export type VehicleFuel = 'Benzin' | 'Dizel' | 'Hibrit' | 'Elektrik';
 export type VehicleTransmission = 'Otomatik' | 'Manuel';
 export type VehicleRarity = 'standard' | 'special' | 'rare' | 'unique';
-export type VehicleCategory = 'automobile' | 'suv' | 'electric' | 'motorcycle' | 'commercial' | 'marine' | 'caravan' | 'classic' | 'atv' | 'utv';
+export type VehicleCategory = 'automobile' | 'suv' | 'electric' | 'motorcycle' | 'commercial' | 'marine' | 'caravan' | 'classic' | 'atv' | 'utv' | 'scrap';
 
 export type VehicleSpecification = { group: 'Temel Bilgiler' | 'Motor ve Performans' | 'Donanım' | 'Teknik Bilgiler'; label: string; value: string };
 
@@ -22,6 +22,8 @@ export type VehicleOwnershipRecord = {
 
 export type Vehicle = {
   id: string;
+  isListed?: boolean;
+  listingEligibility?: 'eligible' | 'listed' | 'damaged' | 'gallery_deal';
   brand: string;
   model: string;
   trim: string;
@@ -45,11 +47,14 @@ export type Vehicle = {
   category?: VehicleCategory;
   categoryLabel?: string;
   bodyType?: string;
+  model3d?: string;
   usageLabel?: string;
   description?: string;
   specifications?: VehicleSpecification[];
   mediaCount?: number;
   exchange?: boolean;
+  // Aracın model3d'sine karşılık gelen katalog stok fotoğrafları (storage URL).
+  photoUrls?: string[];
 };
 
 // Bu kayıt yalnızca backend/ekspertiz alanında tutulacak. Public Vehicle içine eklenmez.
@@ -57,12 +62,14 @@ export type VehiclePrivateCondition = {
   enginePercent: number;
   transmissionPercent: number;
   bodyPercent: number;
+  localPaintedParts?: BodyPartId[];
   paintedParts: BodyPartId[];
   replacedParts: BodyPartId[];
   damageRecord: number;
   airbagStatus: 'original' | 'deployed' | 'repaired';
   mileageVerified: boolean;
   overallPercent: number;
+  scrapNote?: string;
 };
 
 export const VEHICLE_ID_PATTERN = /^SSO-[A-Z0-9]{4}-[A-Z0-9]{4}$/;

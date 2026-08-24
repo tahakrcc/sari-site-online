@@ -1,22 +1,20 @@
+import { runtimeLocaleTag } from '@/lib/runtimeLocale';
+
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
-import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
+import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
 import { colors, radius, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { vehicleCatalog, vehicleColors } from '@/data/catalog';
 import { VehicleColor } from '@/types/vehicle';
 import { useBuyRequestMutations } from '@/hooks/api';
-
-const SUV_BRANDS = new Set(['Nord', 'Nomad', 'Torq', 'Vektor']);
-function inferCategory(brand?: string, fuel?: string): 'automobile' | 'suv' | 'electric' {
-  if (fuel === 'Elektrik') return 'electric';
-  if (brand && SUV_BRANDS.has(brand)) return 'suv';
-  return 'automobile';
-}
+import { GuideScrollView, GuideTarget } from '@/components/tutorial/GuideTargets';
 
 export default function NewBuyRequestScreen() {
   const router = useRouter();
@@ -37,7 +35,7 @@ export default function NewBuyRequestScreen() {
   const brandObj = vehicleCatalog.find((b) => b.name === brand);
   const models = brandObj?.models ?? [];
   const modelObj = models.find((m) => m.name === model);
-  const category = inferCategory(brand, modelObj?.defaultFuel);
+  const category = modelObj?.category ?? 'automobile';
 
   const submit = async () => {
     setError(null);
@@ -66,19 +64,19 @@ export default function NewBuyRequestScreen() {
   const criteria = [
     brand ? (model ? `${brand} ${model}` : `${brand} · tüm modeller`) : 'Marka/model farketmez',
     minYear || maxYear ? `${minYear || '…'}–${maxYear || '…'} model` : null,
-    maxMileage ? `≤ ${new Intl.NumberFormat('tr-TR').format(Number(maxMileage))} km` : null,
+    maxMileage ? `≤ ${new Intl.NumberFormat(runtimeLocaleTag()).format(Number(maxMileage))} km` : null,
   ].filter(Boolean) as string[];
 
   return (
     <View style={styles.screen}>
       <MarketHeader title="Alım Talebi Oluştur" compact onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <GuideScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text style={styles.intro}>Aramak istediğin aracı seç. Talebini yayınlayınca uygun araç sahibi oyuncular sana teklif verebilir.</Text>
 
         {/* Marka */}
-        <Accordion title="Marka" summary={brand ?? 'Marka seç'} open={open === 'brand'} onToggle={() => setOpen(open === 'brand' ? null : 'brand')}>
+        <GuideTarget id="buy-request.criteria"><Accordion title="Marka" summary={brand ?? 'Marka seç'} open={open === 'brand'} onToggle={() => setOpen(open === 'brand' ? null : 'brand')}>
           <Options options={vehicleCatalog.map((b) => b.name)} value={brand} onChange={(v) => { setBrand(v); setModel(undefined); setOpen('model'); }} />
-        </Accordion>
+        </Accordion></GuideTarget>
 
         {/* Model */}
         <Accordion title="Model" summary={model ?? (brand ? 'Model seç' : 'Önce marka seç')} open={open === 'model'} onToggle={() => setOpen(open === 'model' ? null : 'model')}>
@@ -112,10 +110,10 @@ export default function NewBuyRequestScreen() {
 
         {/* İlan Önizleme */}
         <Text style={styles.groupLabel}>İLAN ÖNİZLEME</Text>
-        <View style={styles.previewCard}>
+        <GuideTarget id="buy-request.preview"><View style={styles.previewCard}>
           <View style={styles.previewMedia}>
             {brand ? (
-              <VehicleCanvas color={color} category={category as any} brand={brand} autoRotate />
+              <VehiclePhoto label={model || brand} />
             ) : (
               <View style={styles.previewPlaceholder}><AppIcon name="rare" size={26} color={colors.subtle} /><Text style={styles.previewPlaceholderText}>Marka seç, önizleme burada</Text></View>
             )}
@@ -130,15 +128,15 @@ export default function NewBuyRequestScreen() {
             </View>
             {note.trim() ? <Text style={styles.previewNote}>“{note.trim()}”</Text> : null}
           </View>
-        </View>
+        </View></GuideTarget>
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
-      </ScrollView>
+      </GuideScrollView>
 
       <View style={styles.bottomBar}>
-        <Pressable accessibilityLabel="Talebi yayınla" disabled={busy} onPress={submit} style={[styles.publish, busy && { opacity: 0.6 }]}>
+        <GuideTarget id="buy-request.publish"><Pressable accessibilityLabel="Talebi yayınla" disabled={busy} onPress={submit} style={[styles.publish, busy && { opacity: 0.6 }]}>
           {busy ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.publishText}>Talebi Yayınla</Text>}
-        </Pressable>
+        </Pressable></GuideTarget>
       </View>
     </View>
   );
@@ -149,7 +147,7 @@ function Accordion({ title, summary, open, onToggle, children }: { title: string
     <View style={styles.accordion}>
       <Pressable accessibilityLabel={`${title} seçimini aç/kapat`} onPress={onToggle} style={styles.accHeader}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.accTitle}>{title.toLocaleUpperCase('tr-TR')}</Text>
+          <Text style={styles.accTitle}>{title.toLocaleUpperCase(runtimeLocaleTag())}</Text>
           <Text style={styles.accSummary}>{summary}</Text>
         </View>
         <Text style={styles.caret}>{open ? '▴' : '▾'}</Text>

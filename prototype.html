@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Araç Şeması Prototipi</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #f5f5f5;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+        .container {
+            background-color: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+            width: 100%;
+            max-width: 600px;
+        }
+        .legend {
+            display: flex;
+            justify-content: center;
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 13px;
+            font-weight: 600;
+            color: #333;
+        }
+        .legend-color {
+            width: 16px;
+            height: 16px;
+            border-radius: 3px;
+        }
+        .svg-container {
+            width: 100%;
+            max-width: 400px;
+            margin: 0 auto;
+        }
+        .part {
+            fill: #EAEAEA;
+            stroke: #FFFFFF;
+            stroke-width: 3;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+        .part:hover {
+            opacity: 0.8;
+        }
+        .part.original { fill: #EAEAEA; }
+        .part.local-paint { fill: #F59232; }
+        .part.painted { fill: #3B82C4; }
+        .part.replaced { fill: #E25241; }
+        
+        .wheel {
+            fill: #D8D8D8;
+        }
+        .headlight {
+            fill: #FFFFFF;
+        }
+        
+        .label {
+            fill: white;
+            font-size: 14px;
+            font-weight: bold;
+            text-anchor: middle;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="legend">
+            <div class="legend-item">
+                <div class="legend-color" style="background-color: #EAEAEA;"></div>
+                <span>Orijinal</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-color" style="background-color: #F59232;"></div>
+                <span>Lokal Boyalı</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-color" style="background-color: #3B82C4;"></div>
+                <span>Boyalı</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-color" style="background-color: #E25241;"></div>
+                <span>Değişen</span>
+            </div>
+        </div>
+
+        <div class="svg-container">
+            <svg viewBox="0 0 400 500" width="100%" height="100%">
+                <!-- TEKERLEKLER -->
+                <circle class="wheel" cx="95" cy="140" r="22" />
+                <circle class="wheel" cx="305" cy="140" r="22" />
+                <circle class="wheel" cx="95" cy="380" r="22" />
+                <circle class="wheel" cx="305" cy="380" r="22" />
+
+                <!-- ORTA KISIM -->
+                <!-- Ön Tampon -->
+                <path class="part original" d="M 150 50 Q 200 35 250 50 L 260 70 Q 200 60 140 70 Z" onclick="toggleStatus(this)" />
+                <!-- Kaput -->
+                <path class="part original" d="M 140 75 Q 200 65 260 75 L 265 170 Q 200 185 135 170 Z" onclick="toggleStatus(this)" />
+                <!-- Tavan -->
+                <path class="part original" d="M 135 175 Q 200 190 265 175 L 265 305 Q 200 290 135 305 Z" onclick="toggleStatus(this)" />
+                <!-- Bagaj -->
+                <path class="part original" d="M 135 310 Q 200 295 265 310 L 260 410 Q 200 425 140 410 Z" onclick="toggleStatus(this)" />
+                <!-- Arka Tampon -->
+                <path class="part original" d="M 140 415 Q 200 430 260 415 L 250 435 Q 200 450 150 435 Z" onclick="toggleStatus(this)" />
+
+                <!-- FARLAR VE STOPLAR -->
+                <rect class="headlight" x="160" y="55" width="20" height="8" rx="2" />
+                <rect class="headlight" x="220" y="55" width="20" height="8" rx="2" />
+                <rect class="headlight" x="160" y="420" width="20" height="8" rx="2" />
+                <rect class="headlight" x="220" y="420" width="20" height="8" rx="2" />
+
+                <!-- SOL YAN KISIM (Yandan görünüş) -->
+                <!-- Ön Çamurluk -->
+                <path class="part original" d="M 120 75 C 80 75 70 90 70 140 A 25 25 0 0 1 120 140 L 120 200 L 125 200 Z" onclick="toggleStatus(this)" />
+                <!-- Ön Kapı -->
+                <path class="part original" d="M 120 205 L 75 205 L 75 285 L 120 285 Z" onclick="toggleStatus(this)" />
+                <!-- Arka Kapı -->
+                <path class="part original" d="M 120 290 L 75 290 L 75 350 C 95 350 115 350 120 345 Z" onclick="toggleStatus(this)" />
+                <!-- Arka Çamurluk -->
+                <path class="part original" d="M 120 345 C 105 350 75 350 75 355 L 75 380 A 25 25 0 0 1 120 380 L 120 410 C 90 410 75 400 75 390 L 120 395 Z" onclick="toggleStatus(this)" />
+
+                <!-- SAĞ YAN KISIM (Yandan görünüş, simetrik) -->
+                <!-- Ön Çamurluk -->
+                <path class="part original" d="M 280 75 C 320 75 330 90 330 140 A 25 25 0 0 0 280 140 L 280 200 L 275 200 Z" onclick="toggleStatus(this)" />
+                <!-- Ön Kapı -->
+                <path class="part original" d="M 280 205 L 325 205 L 325 285 L 280 285 Z" onclick="toggleStatus(this)" />
+                <!-- Arka Kapı -->
+                <path class="part original" d="M 280 290 L 325 290 L 325 350 C 305 350 285 350 280 345 Z" onclick="toggleStatus(this)" />
+                <!-- Arka Çamurluk -->
+                <path class="part original" d="M 280 345 C 295 350 325 350 325 355 L 325 380 A 25 25 0 0 0 280 380 L 280 410 C 310 410 325 400 325 390 L 280 395 Z" onclick="toggleStatus(this)" />
+                
+                <!-- Etiket Örneği -->
+                <text x="140" y="125" class="label" style="display:none;">LB</text>
+            </svg>
+        </div>
+    </div>
+
+    <script>
+        const statuses = ['original', 'local-paint', 'painted', 'replaced'];
+        
+        function toggleStatus(element) {
+            let currentClass = '';
+            for(let status of statuses) {
+                if (element.classList.contains(status)) {
+                    currentClass = status;
+                    break;
+                }
+            }
+            
+            let currentIndex = statuses.indexOf(currentClass);
+            let nextIndex = (currentIndex + 1) % statuses.length;
+            
+            element.classList.remove(currentClass);
+            element.classList.add(statuses[nextIndex]);
+            
+            // Etiketi güncelleme mantığı (basitçe)
+            // Bu prototipte tam konumlama yapılmadı
+        }
+    </script>
+</body>
+</html>

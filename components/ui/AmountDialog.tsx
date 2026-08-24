@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useState } from "react";
+import { Modal, Pressable, StyleSheet, View } from "react-native";
+import { LocalizedText as Text } from "@/components/ui/LocalizedText";
+import { LocalizedTextInput as TextInput } from "@/components/ui/LocalizedTextInput";
 
-import { colors, spacing } from '@/constants/theme';
-import { formatPrice } from '@/data/mock';
+import { colors, spacing } from "@/constants/theme";
+import { formatPrice } from "@/data/mock";
 
 type Props = {
   visible: boolean;
@@ -14,34 +16,88 @@ type Props = {
   onClose: () => void;
 };
 
-export function AmountDialog({ visible, title, hint, initial, cta = 'Kaydet', onSubmit, onClose }: Props) {
-  const [value, setValue] = useState('');
+export function AmountDialog({
+  visible,
+  title,
+  hint,
+  initial,
+  cta = "Kaydet",
+  onSubmit,
+  onClose,
+}: Props) {
+  const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState("");
 
-  useEffect(() => { if (visible) { setValue(initial ? String(initial) : ''); setError(''); } }, [visible, initial]);
+  useEffect(() => {
+    if (visible) {
+      setValue(initial ? String(initial) : "");
+      setError("");
+    }
+  }, [visible, initial]);
 
   const submit = async () => {
+    if (busy) return;
     const amount = Number(value);
-    if (!amount || amount <= 0) { setError('Geçerli bir tutar girin.'); return; }
-    setBusy(true); setError('');
-    try { await onSubmit(amount); onClose(); }
-    catch (e) { setError(e instanceof Error ? e.message : 'İşlem tamamlanamadı.'); }
-    finally { setBusy(false); }
+    if (!amount || amount <= 0) {
+      setError("Geçerli bir tutar girin.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await onSubmit(amount);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "İşlem tamamlanamadı.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+    >
       <View style={styles.overlay}>
         <View style={styles.sheet}>
           <Text style={styles.title}>{title}</Text>
           {hint ? <Text style={styles.hint}>{hint}</Text> : null}
-          <TextInput accessibilityLabel={title} value={value} onChangeText={(t) => setValue(t.replace(/[^0-9]/g, ''))} keyboardType="number-pad" placeholder="0" placeholderTextColor={colors.subtle} style={styles.input} />
-          <Text style={styles.preview}>{value ? formatPrice(Number(value)) : ' '}</Text>
+          <TextInput
+            accessibilityLabel={title}
+            value={value}
+            onChangeText={(t) => setValue(t.replace(/[^0-9]/g, ""))}
+            keyboardType="number-pad"
+            placeholder="0"
+            placeholderTextColor={colors.subtle}
+            style={styles.input}
+          />
+          <Text style={styles.preview}>
+            {value ? formatPrice(Number(value)) : " "}
+          </Text>
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <View style={styles.actions}>
-            <Pressable accessibilityLabel="Vazgeç" onPress={onClose} style={[styles.button, styles.cancel]}><Text style={styles.cancelText}>Vazgeç</Text></Pressable>
-            <Pressable accessibilityLabel={cta} disabled={busy} onPress={submit} style={[styles.button, styles.ok]}><Text style={styles.okText}>{busy ? '…' : cta}</Text></Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Vazgeç"
+              disabled={busy}
+              onPress={onClose}
+              style={[styles.button, styles.cancel, busy && styles.disabled]}
+            >
+              <Text style={styles.cancelText}>Vazgeç</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={cta}
+              disabled={busy}
+              onPress={submit}
+              style={[styles.button, styles.ok]}
+            >
+              <Text style={styles.okText}>{busy ? "…" : cta}</Text>
+            </Pressable>
           </View>
         </View>
       </View>
@@ -50,17 +106,51 @@ export function AmountDialog({ visible, title, hint, initial, cta = 'Kaydet', on
 }
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg, backgroundColor: 'rgba(0,0,0,0.5)' },
-  sheet: { width: '100%', maxWidth: 420, padding: spacing.lg, borderTopWidth: 3, borderTopColor: colors.primary, backgroundColor: colors.surface },
-  title: { color: colors.ink, fontSize: 15, fontWeight: '900' },
+  overlay: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: spacing.lg,
+    backgroundColor: "rgba(0,0,0,0.5)",
+  },
+  sheet: {
+    width: "100%",
+    maxWidth: 420,
+    padding: spacing.lg,
+    borderTopWidth: 3,
+    borderTopColor: colors.primary,
+    backgroundColor: colors.surface,
+  },
+  title: { color: colors.ink, fontSize: 15, fontWeight: "900" },
   hint: { color: colors.muted, fontSize: 9, lineHeight: 14, marginTop: 4 },
-  input: { height: 50, marginTop: spacing.md, paddingHorizontal: spacing.md, borderWidth: 1, borderColor: colors.border, color: colors.ink, fontSize: 18, fontWeight: '800' },
-  preview: { minHeight: 14, color: colors.brandBlue, fontSize: 10, fontWeight: '700', marginTop: 5 },
+  input: {
+    height: 50,
+    marginTop: spacing.md,
+    paddingHorizontal: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    color: colors.ink,
+    fontSize: 18,
+    fontWeight: "800",
+  },
+  preview: {
+    minHeight: 14,
+    color: colors.brandBlue,
+    fontSize: 10,
+    fontWeight: "700",
+    marginTop: 5,
+  },
   error: { color: colors.danger, fontSize: 9, marginTop: spacing.sm },
-  actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md },
-  button: { flex: 1, height: 44, alignItems: 'center', justifyContent: 'center' },
+  actions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
+  button: {
+    flex: 1,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   cancel: { borderWidth: 1, borderColor: colors.border },
-  cancelText: { color: colors.muted, fontSize: 11, fontWeight: '700' },
+  cancelText: { color: colors.muted, fontSize: 11, fontWeight: "700" },
   ok: { backgroundColor: colors.brandBlue },
-  okText: { color: colors.surface, fontSize: 11, fontWeight: '900' },
+  okText: { color: colors.surface, fontSize: 11, fontWeight: "900" },
+  disabled: { opacity: 0.5 },
 });

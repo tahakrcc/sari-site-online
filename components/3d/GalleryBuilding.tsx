@@ -1,9 +1,11 @@
-import React from 'react';
-import { Text } from '@react-three/drei';
+import { Text } from '@react-three/drei/native';
 
 type Props = {
   tier: 1 | 2 | 3;
   name: string;
+  monogram?: string;
+  customizationIds?: string[];
+  showSignage?: boolean;
 };
 
 export function getGalleryTier(level: number): 1 | 2 | 3 {
@@ -56,10 +58,13 @@ type ShowroomProps = {
   depth: number;
   columns: number;
   name: string;
+  monogram: string;
   hasSecondStory?: boolean;
+  customizationIds: string[];
+  showSignage: boolean;
 };
 
-const Showroom = ({ width, height, depth, columns, name, hasSecondStory }: ShowroomProps) => {
+const Showroom = ({ width, height, depth, columns, name, monogram, hasSecondStory, customizationIds, showSignage }: ShowroomProps) => {
   const w2 = width / 2;
   const h2 = height / 2;
   const d2 = depth / 2;
@@ -163,6 +168,17 @@ const Showroom = ({ width, height, depth, columns, name, hasSecondStory }: Showr
         </mesh>
       </group>
 
+      {customizationIds.includes('luxury-interior') && (
+        <group>
+          <mesh position={[0, 0.035, -0.4]} receiveShadow>
+            <boxGeometry args={[width * 0.72, 0.05, depth * 0.58]} />
+            <meshStandardMaterial color="#8B6B45" roughness={0.62} />
+          </mesh>
+          {[-1, 1].map((side) => <mesh key={`sofa-${side}`} position={[side * width * 0.28, 0.42, -d2 + 2.4]} castShadow><boxGeometry args={[2.1, 0.7, 0.9]} /><meshStandardMaterial color="#D4B15E" roughness={0.7} /></mesh>)}
+          <mesh position={[0, height - 0.35, d2 - 0.45]}><boxGeometry args={[width * 0.72, 0.08, 0.08]} /><meshStandardMaterial color="#FFD329" emissive="#FFD329" emissiveIntensity={1.2} /></mesh>
+        </group>
+      )}
+
       {/* Signboard Backplate */}
       <mesh position={[0, height + 0.8, d2 + 1.6]} castShadow>
         <boxGeometry args={[width * 0.4, 1.2, 0.2]} />
@@ -170,7 +186,7 @@ const Showroom = ({ width, height, depth, columns, name, hasSecondStory }: Showr
       </mesh>
 
       {/* Signboard Text */}
-      <Text 
+      {showSignage && <Text
         position={[0, height + 0.8, d2 + 1.75]} 
         fontSize={0.6} 
         color="#ffffff" 
@@ -180,7 +196,7 @@ const Showroom = ({ width, height, depth, columns, name, hasSecondStory }: Showr
       >
         <meshStandardMaterial emissive="#ffffff" emissiveIntensity={1.5} color="#ffffff" />
         {name.toUpperCase()}
-      </Text>
+      </Text>}
 
       {/* Interior Lighting */}
       <pointLight position={[0, height - 1, -d2 / 2]} intensity={2.5} color="#fff8e7" distance={depth * 1.5} />
@@ -190,8 +206,8 @@ const Showroom = ({ width, height, depth, columns, name, hasSecondStory }: Showr
       {/* Downlights (Spots on the floor) */}
       <spotLight position={[0, height - 0.5, -d2 + 2]} angle={0.5} penumbra={0.5} intensity={3} color="#fff" target-position={[0, 0, -d2 + 2]} />
 
-      {/* Flagpole (Left Side) */}
-      <group position={[-w2 - 2, 0, d2 + 2]}>
+      {/* Satın alınabilir galeri flamaları */}
+      {customizationIds.includes('flag-pair') && <><group position={[-w2 - 2, 0, d2 + 2]}>
         {/* Pole */}
         <mesh position={[0, height * 0.75, 0]} castShadow>
           <cylinderGeometry args={[0.08, 0.1, height * 1.5, 16]} />
@@ -266,12 +282,34 @@ const Showroom = ({ width, height, depth, columns, name, hasSecondStory }: Showr
         >
           {name}
         </Text>
-      </group>
+      </group></>}
+
+      {customizationIds.includes('roof-flag') && (
+        <group position={[0, height + 0.4, -d2 * 0.2]}>
+          <mesh position={[0, 1.6, 0]}><cylinderGeometry args={[0.06, 0.08, 3.2, 12]} /><meshStandardMaterial color="#A9ADB2" metalness={0.85} /></mesh>
+          <mesh position={[0.85, 2.65, 0]} castShadow><boxGeometry args={[1.7, 0.9, 0.05]} /><meshStandardMaterial color="#FFD329" roughness={0.55} /></mesh>
+          <Text position={[0.85, 2.65, 0.031]} fontSize={0.43} color="#111214" anchorX="center" anchorY="middle" fontWeight={800} material-toneMapped={false}>
+            {monogram}
+          </Text>
+          <Text position={[0.85, 2.65, -0.031]} rotation={[0, Math.PI, 0]} fontSize={0.43} color="#111214" anchorX="center" anchorY="middle" fontWeight={800} material-toneMapped={false}>
+            {monogram}
+          </Text>
+        </group>
+      )}
+
+      {customizationIds.includes('annex') && (
+        <group position={[w2 + 4.4, 0, -0.4]}>
+          <mesh position={[0, 1.35, 0]} castShadow><boxGeometry args={[6.2, 2.7, depth * 0.72]} /><meshStandardMaterial color="#202328" roughness={0.65} /></mesh>
+          <mesh position={[0, 1.35, depth * 0.36 + 0.03]}><boxGeometry args={[5.55, 2.25, 0.08]} />{glassMat}</mesh>
+          <mesh position={[0, 2.85, 0]}><boxGeometry args={[6.5, 0.25, depth * 0.78]} />{roofMat}</mesh>
+        </group>
+      )}
     </group>
   );
 };
 
-export function GalleryBuilding({ tier, name }: Props) {
+export function GalleryBuilding({ tier, name, monogram, customizationIds = [], showSignage = true }: Props) {
+  const resolvedMonogram = (monogram?.trim() || name.split(/\s+/).map((part) => part[0]).join('')).slice(0, 2).toLocaleUpperCase('tr-TR') || 'G';
   return (
     <group>
       {/* Ground (Infinite) */}
@@ -285,15 +323,15 @@ export function GalleryBuilding({ tier, name }: Props) {
       {/* Push the building back so it doesn't clip with cars placed at z=2 */}
       <group position={[0, 0, -5]}>
         {tier === 3 && (
-          <Showroom width={24} height={6} depth={10} columns={6} name={name} hasSecondStory={true} />
+          <Showroom width={24} height={6} depth={10} columns={6} name={name} monogram={resolvedMonogram} hasSecondStory={true} customizationIds={customizationIds} showSignage={showSignage} />
         )}
-        
+
         {tier === 2 && (
-          <Showroom width={18} height={4} depth={8} columns={4} name={name} />
+          <Showroom width={18} height={4} depth={8} columns={4} name={name} monogram={resolvedMonogram} customizationIds={customizationIds} showSignage={showSignage} />
         )}
-        
+
         {tier === 1 && (
-          <Showroom width={12} height={3.5} depth={6} columns={3} name={name} />
+          <Showroom width={12} height={3.5} depth={6} columns={3} name={name} monogram={resolvedMonogram} customizationIds={customizationIds} showSignage={showSignage} />
         )}
       </group>
     </group>

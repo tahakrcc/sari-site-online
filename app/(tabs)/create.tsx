@@ -1,233 +1,990 @@
-import { useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, Image } from 'react-native';
+import { runtimeLocaleTag } from "@/lib/runtimeLocale";
 
-import { AppIcon } from '@/components/ui/AppIcon';
-import { MarketHeader } from '@/components/ui/MarketHeader';
-import { VehicleArtwork } from '@/components/ui/VehicleArtwork';
-import { BodyConditionSelector } from '@/components/vehicle/BodyConditionSelector';
-import { colors, radius, spacing } from '@/constants/theme';
-import { LocationPicker } from '@/components/ui/LocationPicker';
-import { formatPrice } from '@/data/mock';
-import { useAllListings, useAllVehicles } from '@/hooks/useMarketData';
-import { usePlayerStore } from '@/store/player';
-import { createOriginalBodyCondition } from '@/types/market';
-import { AmountDialog } from '@/components/ui/AmountDialog';
-import { PhotoStudioModal } from '@/components/vehicle/PhotoStudioModal';
-import { getGalleryTier } from '@/components/3d/GalleryBuilding';
-import { Id } from '@/convex/_generated/dataModel';
-import { useClassifiedMutations, useListingMutations } from '@/hooks/api';
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { memo, useEffect, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+  Image,
+} from "react-native";
+import { LocalizedText as Text } from "@/components/ui/LocalizedText";
+import { LocalizedTextInput as TextInput } from "@/components/ui/LocalizedTextInput";
+import { LocalizedAlert as Alert } from "@/lib/localizedAlert";
 
-const otherListingTypes = [
-  { id: 'rental', label: 'Araç Kiralama', description: 'Günlük, haftalık, aylık kiralık araçlar', monogram: 'AK' },
-] as const;
+import { AppIcon, AppIconName } from "@/components/ui/AppIcon";
+import { ActionButton } from "@/components/ui/ActionButton";
+import { MarketHeader } from "@/components/ui/MarketHeader";
+import { BodyConditionSelector } from "@/components/vehicle/BodyConditionSelector";
+import { VehiclePhoto } from "@/components/ui/VehiclePhoto";
+import { colors, radius, spacing } from "@/constants/theme";
+import { LocationPicker } from "@/components/ui/LocationPicker";
+import { formatPrice } from "@/data/mock";
+import {
+  useMyVehicleDeclarationDefaults,
+  useMyVehiclesPaged,
+} from "@/hooks/useMarketData";
+import { usePlayerStore } from "@/store/player";
+import { BodyPartStatus, createOriginalBodyCondition } from "@/types/market";
+import { Vehicle } from "@/types/vehicle";
+import { PhotoStudioModal } from "@/components/vehicle/PhotoStudioModal";
+import { Id } from "@/convex/_generated/dataModel";
+import { useListingFeePreview, useListingMutations } from "@/hooks/api";
+import { GuideTarget } from "@/components/tutorial/GuideTargets";
+import { prepareListingImage } from "@/lib/listingImage";
+// expo-file-system v57'de uploadAsync/UploadType ana modülden çağrılınca runtime'da
+// exception fırlatıyor; ikili (binary) yükleme için legacy API kullanılır.
+import * as FileSystem from 'expo-file-system/legacy';
+const LISTING_BODY_STATUSES: readonly BodyPartStatus[] = [
+  "original",
+  "local_paint",
+  "painted",
+  "replaced",
+];
+
+function getCategoryIcon(category?: string): AppIconName {
+  if (category === "suv") return "suv";
+  if (category === "electric") return "flame";
+  if (category === "motorcycle") return "rare";
+  return "car";
+}
+
+type VehicleSort = "newest" | "value_desc" | "value_asc";
+
+const VEHICLE_SORT_OPTIONS: { value: VehicleSort; label: string; icon: AppIconName }[] = [
+  { value: "newest", label: "Son Eklenen", icon: "refresh" },
+  { value: "value_desc", label: "Değeri En Yüksek", icon: "chartUp" },
+  { value: "value_asc", label: "Değeri En Düşük", icon: "cart" },
+];
 
 export default function CreateScreen() {
   const router = useRouter();
+  const { vehicleId: requestedVehicleId } = useLocalSearchParams<{
+    vehicleId?: string;
+  }>();
   const player = usePlayerStore((state) => state.player);
-  const { createListing: createPlayerListing, createRentalListing } = useListingMutations();
-  const listings = useAllListings();
-  const vehicles = useAllVehicles();
-  const availableVehicles = useMemo(() => vehicles.filter((vehicle) => player.ownedVehicleIds.includes(vehicle.id) && !listings.some((listing) => listing.vehicleId === vehicle.id)), [listings, player.ownedVehicleIds, vehicles]);
-  const [selectedVehicleId, setSelectedVehicleId] = useState(availableVehicles[0]?.id ?? '');
-  const [listingType, setListingType] = useState<'sale' | 'rental'>('sale');
-  const [price, setPrice] = useState(availableVehicles[0]?.marketValue.toString() ?? '');
-  const [description, setDescription] = useState('Aracım düzenli kullanılmıştır. Detaylı bilgi için ekspertiz yaptırabilirsiniz.');
-  const [damageRecordClaim, setDamageRecordClaim] = useState('0');
-  const [airbagClaim, setAirbagClaim] = useState<'original' | 'deployed' | 'unknown'>('original');
+  const { createListing: createPlayerListing, generateUploadUrl, registerMediaUpload } =
+    useListingMutations();
+  const [vehicleSearch, setVehicleSearch] = useState("");
+  const [vehicleCategory, setVehicleCategory] = useState("all");
+  const [vehicleSort, setVehicleSort] = useState<VehicleSort>("newest");
+  const {
+    items: garageVehicles,
+    loadMore,
+    canLoadMore,
+    isLoadingFirst: garageLoading,
+    isLoadingMore: garageLoadingMore,
+  } = useMyVehiclesPaged(undefined, 40);
+  const availableVehicles = useMemo(
+    () => garageVehicles.filter((vehicle) => (vehicle.listingEligibility ?? (vehicle.isListed ? "listed" : "eligible")) === "eligible"),
+    [garageVehicles],
+  );
+  const hiddenVehicleCounts = useMemo(() => garageVehicles.reduce(
+    (counts, vehicle) => {
+      const status = vehicle.listingEligibility ?? (vehicle.isListed ? "listed" : "eligible");
+      if (status !== "eligible") counts[status] += 1;
+      return counts;
+    },
+    { listed: 0, damaged: 0, gallery_deal: 0 },
+  ), [garageVehicles]);
+  const categoryOptions = useMemo(() => {
+    const counts = new Map<string, { label: string; count: number }>();
+    availableVehicles.forEach((vehicle) => {
+      const cat = vehicle.category ?? "automobile";
+      const lbl =
+        vehicle.categoryLabel ??
+        (cat === "suv"
+          ? "Arazi, SUV & Pickup"
+          : cat === "electric"
+          ? "Elektrikli Araçlar"
+          : cat === "motorcycle"
+          ? "Motosiklet"
+          : "Otomobil");
+      const existing = counts.get(cat);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(cat, { label: lbl, count: 1 });
+      }
+    });
+
+    const list: { value: string; label: string; count: number; icon: AppIconName }[] = [
+      { value: "all", label: "Tümü", count: availableVehicles.length, icon: "car" },
+    ];
+    counts.forEach((val, key) => {
+      list.push({
+        value: key,
+        label: val.label,
+        count: val.count,
+        icon: getCategoryIcon(key),
+      });
+    });
+    return list;
+  }, [availableVehicles]);
+  const filteredVehicles = useMemo(() => {
+    const query = vehicleSearch.trim().toLocaleLowerCase("tr-TR");
+    return availableVehicles
+      .filter((vehicle) => vehicleCategory === "all" || (vehicle.category ?? "automobile") === vehicleCategory)
+      .filter((vehicle) => {
+        if (!query) return true;
+        return [vehicle.brand, vehicle.model, vehicle.trim, vehicle.id, vehicle.categoryLabel, String(vehicle.year)]
+          .filter(Boolean)
+          .some((value) => String(value).toLocaleLowerCase("tr-TR").includes(query));
+      })
+      .sort((a, b) => {
+        if (vehicleSort === "value_desc") return b.marketValue - a.marketValue;
+        if (vehicleSort === "value_asc") return a.marketValue - b.marketValue;
+        return Date.parse(b.createdAt) - Date.parse(a.createdAt);
+      });
+  }, [availableVehicles, vehicleCategory, vehicleSearch, vehicleSort]);
+  const [selectedVehicleId, setSelectedVehicleId] = useState("");
+
+  const [price, setPrice] = useState("");
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState(
+    "Aracım düzenli kullanılmıştır. Detaylı bilgi için ekspertiz yaptırabilirsiniz.",
+  );
+  const [damageRecordClaim, setDamageRecordClaim] = useState("0");
+  const [airbagClaim, setAirbagClaim] = useState<
+    "original" | "deployed" | "repaired" | "unknown"
+  >("original");
   const [bodyParts, setBodyParts] = useState(createOriginalBodyCondition());
   const [location, setLocation] = useState(player.city);
   const [photos, setPhotos] = useState<string[]>([]);
   const [studioOpen, setStudioOpen] = useState(false);
+  const [vehicleListOpen, setVehicleListOpen] = useState(false);
+  const [withGallery, setWithGallery] = useState(true);
+  const [publishing, setPublishing] = useState(false);
+  const [appliedDefaultsFor, setAppliedDefaultsFor] = useState("");
+  const declarationDefaults = useMyVehicleDeclarationDefaults(
+    selectedVehicleId || undefined,
+  );
   const selectedVehicle = availableVehicles.find((vehicle) => vehicle.id === selectedVehicleId);
-  const usesBodyMap = ['automobile', 'suv', 'electric', 'classic', 'commercial'].includes(selectedVehicle?.category ?? 'automobile');
+  const declarationLoading = Boolean(selectedVehicleId && appliedDefaultsFor !== selectedVehicleId);
+  const usesBodyMap = Boolean(selectedVehicle);
+  const usesAirbag = !["motorcycle", "atv", "utv", "marine"].includes(selectedVehicle?.category ?? "automobile");
   const numericPrice = Number(price);
-  const valid = Boolean(selectedVehicle && numericPrice > 0 && description.trim().length >= 10 && photos.length > 0);
-  const { generateUploadUrl } = useClassifiedMutations();
+  const feePreview = useListingFeePreview(numericPrice);
+  const isGallerySeller = feePreview?.isGallery === true;
+  const hasDamage = Object.values(bodyParts).some(status => status === 'damaged');
+  const valid = Boolean(
+    selectedVehicle &&
+    title.trim().length >= 3 &&
+    numericPrice > 0 &&
+    description.trim().length >= 10 &&
+    photos.length >= 1 && photos.length <= 4 &&
+    !hasDamage &&
+    !declarationLoading
+  );
+  // Galeri olmayan oyuncuda yayın bedeli var ama bakiye yetmiyorsa: ilan verilemez,
+  // galeriye konsinye yönlendirilir.
+  const isAdmin = player.role !== 'player';
+  const insufficientFee = Boolean(
+    !isAdmin && feePreview && !isGallerySeller && feePreview.fee > 0 && player.balance < feePreview.fee,
+  );
+
+  useEffect(() => {
+    if (feePreview && !isGallerySeller && withGallery) {
+      setWithGallery(false);
+    }
+  }, [feePreview?.isGallery, isGallerySeller, withGallery]);
 
   const selectVehicle = (vehicleId: string) => {
     const vehicle = availableVehicles.find((item) => item.id === vehicleId);
     if (!vehicle) return;
+    if (vehicleId !== selectedVehicleId) {
+      setPhotos([]);
+      setStudioOpen(false);
+    }
     setSelectedVehicleId(vehicleId);
+    setTitle(`${vehicle.brand} ${vehicle.model} ${vehicle.trim}`);
     setPrice(vehicle.marketValue.toString());
-    setDescription(vehicle.description ?? `${vehicle.brand} ${vehicle.model} düzenli kullanılmıştır. Detaylı bilgi için durum raporunu inceleyebilirsiniz.`);
-    setBodyParts(createOriginalBodyCondition());
+    setDescription(
+      vehicle.description ??
+        `${vehicle.brand} ${vehicle.model} düzenli kullanılmıştır. Detaylı bilgi için durum raporunu inceleyebilirsiniz.`,
+    );
+    setAppliedDefaultsFor("");
+    setBodyParts(createOriginalBodyCondition(vehicle.category));
+    setDamageRecordClaim("0");
+    setAirbagClaim("original");
   };
 
-  const publish = async () => {
-    if (!selectedVehicle || !valid) return;
+  const selectGalleryMode = (nextWithGallery: boolean) => {
+    if (nextWithGallery !== withGallery) {
+      // Önceki ortamda çekilen kareler yeni yayın kimliğiyle karışmasın.
+      setPhotos([]);
+    }
+    setWithGallery(nextWithGallery);
+  };
+
+  useEffect(() => {
+    if (
+      !declarationDefaults ||
+      declarationDefaults.vehicleGameId !== selectedVehicleId ||
+      appliedDefaultsFor === selectedVehicleId
+    ) {
+      return;
+    }
+    setBodyParts(declarationDefaults.bodyParts);
+    setDamageRecordClaim(String(declarationDefaults.damageRecordClaim));
+    setAirbagClaim(declarationDefaults.airbagClaim);
+    setAppliedDefaultsFor(selectedVehicleId);
+  }, [appliedDefaultsFor, declarationDefaults, selectedVehicleId]);
+
+  useEffect(() => {
+    if (!availableVehicles.length) return;
+    if (availableVehicles.some((vehicle) => vehicle.id === selectedVehicleId))
+      return;
+    const requested = availableVehicles.find(
+      (vehicle) => vehicle.id === requestedVehicleId,
+    );
+    selectVehicle((requested ?? availableVehicles[0]).id);
+  }, [availableVehicles, requestedVehicleId, selectedVehicleId]);
+
+  useEffect(() => {
+    if (!canLoadMore || garageLoadingMore) return;
+    if (vehicleListOpen || availableVehicles.length === 0) loadMore(40);
+  }, [availableVehicles.length, canLoadMore, garageLoadingMore, loadMore, vehicleListOpen]);
+
+  const clearVehicleFilters = () => {
+    setVehicleSearch("");
+    setVehicleCategory("all");
+    setVehicleSort("newest");
+  };
+
+  const publish = () => {
+    if (!selectedVehicle || !valid || publishing) return;
+    if (!isAdmin && isGallerySeller && feePreview?.atLimit) {
+      Alert.alert(
+        "Galeri kapasiten dolu",
+        `${feePreview.activeCount}/${feePreview.galleryLimit} ilan aktif. Yeni ilan için Galeri Kontrol Merkezi'nden kapasiteyi yükselt ya da bir ilanını kaldır.`,
+      );
+      return;
+    }
+    if (insufficientFee) {
+      Alert.alert(
+        "Yetersiz bakiye",
+        `Bu ilanın yayın bedeli ${formatPrice(feePreview!.fee)}, bakiyen yetmiyor. Aracını bir galeriye komisyon karşılığı sattırabilirsin.`,
+      );
+      return;
+    }
+    const fee = isAdmin ? 0 : (feePreview?.fee ?? 0);
+    if (fee > 0) {
+      Alert.alert(
+        "İlan yayın bedeli",
+        `İlk ${feePreview?.freeQuota ?? 3} ücretsiz ilan hakkın dolu. Bu ilan için ${formatPrice(fee)} yayın bedeli bakiyenden düşülecek.\n\nYayınlansın mı?`,
+        [
+          { text: "Vazgeç", style: "cancel" },
+          { text: `Öde ve Yayınla (${formatPrice(fee)})`, onPress: () => { void doPublish(); } },
+        ],
+      );
+    } else {
+      void doPublish();
+    }
+  };
+
+  const doPublish = async () => {
+    if (!selectedVehicle || !valid || publishing) return;
+    setPublishing(true);
     try {
       // 1. Upload photos first
-      const mediaStorageIds: Id<'_storage'>[] = [];
+      const mediaStorageIds: Id<"_storage">[] = [];
       if (photos.length > 0) {
         for (const uri of photos) {
-          const uploadUrl = await generateUploadUrl({});
-          let blob: Blob;
-          if (uri.startsWith('data:')) {
-            const res = await fetch(uri);
-            blob = await res.blob();
-          } else {
-            blob = await fetch(uri).then(r => r.blob());
-          }
-          const response = await fetch(uploadUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'image/jpeg' },
-            body: blob,
+          const { uploadUrl, token } = await generateUploadUrl({});
+          const prepared = await prepareListingImage(uri);
+          
+          const response = await FileSystem.uploadAsync(uploadUrl, prepared.uri, {
+            httpMethod: 'POST',
+            uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+            headers: { 'Content-Type': prepared.contentType },
           });
-          const { storageId } = await response.json();
+          
+          if (response.status < 200 || response.status >= 300) {
+            throw new Error("Fotoğraf yüklenemedi. Lütfen tekrar deneyin.");
+          }
+          
+          const { storageId } = JSON.parse(response.body);
+          await registerMediaUpload({ token, storageId });
           mediaStorageIds.push(storageId);
         }
       }
 
-      // 2. Create listing
-      if (listingType === 'rental') {
-        const listingId = await createRentalListing({
-          vehicleGameId: selectedVehicle.id,
-          price: numericPrice,
-          location: location || player.city,
-          mediaStorageIds: mediaStorageIds.length > 0 ? mediaStorageIds : undefined,
+      // 2. Create listing (yalnızca satış)
+      const listingId = await createPlayerListing({
+        vehicleGameId: selectedVehicle.id,
+        title: title.trim(),
+        price: numericPrice,
+        location: location || player.city,
+        withGallery: isGallerySeller ? withGallery : undefined,
+        mediaStorageIds:
+          mediaStorageIds.length > 0 ? mediaStorageIds : undefined,
+        declaration: {
+          bodyParts,
+          damageRecordClaim: Number(damageRecordClaim) || 0,
+          airbagClaim,
           description: description.trim(),
-        });
-        Alert.alert('İlan yayınlandı', 'Aracınız başarıyla kiralık olarak piyasaya eklendi.');
-        router.push(`/classified/${listingId}`);
-      } else {
-        const listingId = await createPlayerListing({
-          vehicleGameId: selectedVehicle.id,
-          price: numericPrice,
-          location: location || player.city,
-          mediaStorageIds: mediaStorageIds.length > 0 ? mediaStorageIds : undefined,
-          declaration: {
-            bodyParts,
-            damageRecordClaim: Number(damageRecordClaim) || 0,
-            airbagClaim,
-            description: description.trim(),
-          },
-        });
-        Alert.alert('İlan yayınlandı', 'Aracın piyasaya eklendi. Diğer oyuncular artık teklif verebilir.');
-        router.push(`/listing/${listingId}`);
-      }
+        },
+      });
+      Alert.alert(
+        "İlan yayınlandı",
+        "Aracın piyasaya eklendi. Diğer oyuncular artık teklif verebilir.",
+      );
+      router.push(`/listing/${listingId}`);
     } catch (error) {
-      Alert.alert('İlan yayınlanamadı', error instanceof Error ? error.message : 'Beklenmeyen bir hata oluştu.');
+      Alert.alert(
+        "İlan yayınlanamadı",
+        error instanceof Error ? error.message : "Beklenmeyen bir hata oluştu.",
+      );
+    } finally {
+      setPublishing(false);
     }
   };
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView
+      style={styles.screen}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
       <MarketHeader title="İlan Ver" compact />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {availableVehicles.length === 0 ? (
-          <View style={styles.emptyState}><AppIcon name="car" size={30} color={colors.muted} /><Text style={styles.emptyTitle}>İlana uygun araç bulunamadı</Text><Text style={styles.emptyText}>Garajındaki araçların tamamı şu anda ilanda.</Text></View>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
+        {garageLoading || (garageLoadingMore && availableVehicles.length === 0) ? (
+          <View style={styles.emptyState}>
+            <ActivityIndicator color={colors.brandBlue} />
+            <Text style={styles.emptyTitle}>Garajın hazırlanıyor</Text>
+            <Text style={styles.emptyText}>İlana uygun araçlar kontrol ediliyor.</Text>
+          </View>
+        ) : availableVehicles.length === 0 ? (
+          <View style={styles.emptyState}>
+            <AppIcon name="car" size={30} color={colors.muted} />
+            <Text style={styles.emptyTitle}>İlana uygun araç bulunamadı</Text>
+            <Text style={styles.emptyText}>
+              İlandaki, işlemdeki veya onarılmamış hasarı bulunan araçlar burada
+              gösterilmez.
+            </Text>
+          </View>
         ) : (
           <>
-            <View style={styles.intro}><Text style={styles.introTitle}>Vasıta ilanı oluştur</Text><Text style={styles.introText}>Kategori ve teknik bilgiler sahiplik kaydından otomatik gelir. Beyan alanlarını eksiksiz doldurun.</Text></View>
-            <SectionHeader index="1" title="Garajından vasıta seç" />
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.vehicleList}>
-              {availableVehicles.map((vehicle) => {
-                const selected = vehicle.id === selectedVehicleId;
-                return (
-                  <Pressable key={vehicle.id} onPress={() => selectVehicle(vehicle.id)} style={[styles.vehicleCard, selected && styles.vehicleCardSelected]}>
-                    <VehicleArtwork color={vehicle.color} category={vehicle.category} compact />
-                    <View style={styles.vehicleCopy}><Text style={styles.vehicleCategory}>{vehicle.categoryLabel ?? 'Otomobil'}</Text><Text style={styles.vehicleTitle}>{vehicle.brand} {vehicle.model}</Text><Text style={styles.vehicleMeta}>{vehicle.year} · {vehicle.trim}</Text><Text style={styles.vehicleId}>{vehicle.id}</Text></View>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-
-            {selectedVehicle ? <View style={styles.selectedInfo}><Info label="Kategori" value={selectedVehicle.categoryLabel ?? 'Otomobil'} /><Info label="Tip" value={selectedVehicle.bodyType ?? 'Otomobil'} /><Info label="Kullanım" value={selectedVehicle.usageLabel ?? `${selectedVehicle.mileage.toLocaleString('tr-TR')} km`} /></View> : null}
-
-            <SectionHeader index="2" title="İlan tipi" />
-            <View style={styles.typeSwitcher}>
-              <Pressable onPress={() => setListingType('sale')} style={[styles.typeOption, listingType === 'sale' && styles.typeOptionActive]}>
-                <Text style={[styles.typeOptionText, listingType === 'sale' && styles.typeOptionTextActive]}>Satışa Çıkar</Text>
-              </Pressable>
-              <Pressable onPress={() => setListingType('rental')} style={[styles.typeOption, listingType === 'rental' && styles.typeOptionActive]}>
-                <Text style={[styles.typeOptionText, listingType === 'rental' && styles.typeOptionTextActive]}>Kiraya Ver</Text>
-              </Pressable>
+            <View style={styles.intro}>
+              <Text style={styles.introTitle}>Vasıta ilanı oluştur</Text>
+              <Text style={styles.introText}>
+                Kategori ve teknik bilgiler sahiplik kaydından otomatik gelir.
+                Beyan alanlarını eksiksiz doldurun.
+              </Text>
             </View>
+            <SectionHeader index="1" title="Garajından vasıta seç" />
+            <GuideTarget id="create.vehicle">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Garajdan vasıta seç"
+                onPress={() => setVehicleListOpen(true)}
+                style={({ pressed }) => [
+                  styles.vehicleSelector,
+                  pressed && styles.controlPressed,
+                ]}
+              >
+                {selectedVehicle ? (
+                  <View style={styles.vehicleSelectorCard}>
+                    <VehiclePhoto
+                      photoUrls={selectedVehicle.photoUrls}
+                      label={selectedVehicle.categoryLabel ?? "Otomobil"}
+                      compact
+                      style={styles.selectorThumbnail}
+                    />
+                    <View style={styles.vehicleSelectorCopy}>
+                      <Text style={styles.vehicleSelectorTitle} numberOfLines={1}>
+                        {selectedVehicle.brand} {selectedVehicle.model} {selectedVehicle.trim}
+                      </Text>
+                      <Text style={styles.vehicleSelectorMeta} numberOfLines={1}>
+                        {selectedVehicle.categoryLabel ?? "Otomobil"} · {selectedVehicle.year} · {selectedVehicle.mileage.toLocaleString(runtimeLocaleTag())} km
+                      </Text>
+                      <Text style={styles.vehicleSelectorValue}>
+                        Piyasa Değeri: {formatPrice(selectedVehicle.marketValue)}
+                      </Text>
+                    </View>
+                    <View style={styles.vehicleSelectorAction}>
+                      <Text style={styles.vehicleSelectorActionText}>DEĞİŞTİR</Text>
+                      <AppIcon name="right" size={13} color={colors.surface} />
+                    </View>
+                  </View>
+                ) : (
+                  <View style={styles.vehicleSelectorEmpty}>
+                    <AppIcon name="car" size={20} color={colors.brandBlue} />
+                    <Text style={styles.vehicleSelectorPlaceholder}>
+                      Vasıta seçmek için dokun ({availableVehicles.length} uygun araç)
+                    </Text>
+                    <AppIcon name="right" size={15} color={colors.brandBlue} />
+                  </View>
+                )}
+              </Pressable>
+            </GuideTarget>
 
-            <SectionHeader index="3" title="İlan bilgileri" />
-            <LocationPicker label="KONUM (İL, İLÇE)" accessibilityLabel="İlan konumu seç" value={location} onChange={setLocation} />
-            <Text style={styles.label}>{listingType === 'sale' ? 'SATIŞ FİYATI' : 'GÜNLÜK KİRA BEDELİ'}</Text>
-            <TextInput accessibilityLabel="Fiyat" value={price} onChangeText={(text) => setPrice(text.replace(/[^0-9]/g, ''))} keyboardType="number-pad" style={styles.input} />
-            <Text style={styles.pricePreview}>{numericPrice ? formatPrice(numericPrice) + (listingType === 'rental' ? ' / gün' : '') : 'Geçerli fiyat gir'}</Text>
+            {selectedVehicle ? (
+              <View style={styles.selectedInfo}>
+                <Info
+                  label="Kategori"
+                  value={selectedVehicle.categoryLabel ?? "Otomobil"}
+                />
+                <Info
+                  label="Tip"
+                  value={selectedVehicle.bodyType ?? "Otomobil"}
+                />
+                <Info
+                  label="Kullanım"
+                  value={
+                    selectedVehicle.usageLabel ??
+                    `${selectedVehicle.mileage.toLocaleString(runtimeLocaleTag())} km`
+                  }
+                />
+              </View>
+            ) : null}
+
+            <SectionHeader index="2" title="İlan bilgileri" />
+            <Text style={styles.label}>İLAN BAŞLIĞI</Text>
+            <TextInput
+              accessibilityLabel="İlan başlığı"
+              value={title}
+              onChangeText={setTitle}
+              maxLength={80}
+              placeholder="Örn. Aurin A4 Advanced"
+              placeholderTextColor={colors.subtle}
+              style={styles.input}
+            />
+            <Text style={styles.fieldCounter}>{title.trim().length}/80</Text>
+            <LocationPicker
+              label="KONUM (İL, İLÇE)"
+              accessibilityLabel="İlan konumu seç"
+              value={location}
+              onChange={setLocation}
+            />
+            <Text style={styles.label}>SATIŞ FİYATI</Text>
+            <TextInput
+              accessibilityLabel="Fiyat"
+              value={price}
+              onChangeText={(text) => setPrice(text.replace(/[^0-9]/g, ""))}
+              keyboardType="number-pad"
+              style={styles.input}
+            />
+            <Text style={styles.pricePreview}>
+              {numericPrice
+                ? `${formatPrice(numericPrice)} · %2 piyasa komisyonu sonrası eline geçecek: ${formatPrice(numericPrice - Math.round(numericPrice * 0.02))}`
+                : "Geçerli fiyat gir"}
+            </Text>
+            {feePreview ? (
+              isGallerySeller ? (
+                <>
+                  <Text style={[styles.pricePreview, feePreview.atLimit && styles.feeWarning]}>
+                    {feePreview.atLimit
+                      ? `Galeri ilan kapasiten dolu: ${feePreview.activeCount}/${feePreview.galleryLimit}. Kontrol merkezinden kapasiteyi yükselt.`
+                      : `Galeri kapasitesi: ${feePreview.activeCount}/${feePreview.galleryLimit} · ${feePreview.freeRemaining} slot boş`}
+                  </Text>
+                  <View style={styles.galleryToggleRow}>
+                    <Pressable accessibilityLabel="Galeriyle yayınla" onPress={() => selectGalleryMode(true)} style={[styles.galleryToggle, withGallery && styles.galleryToggleActive]}>
+                      <Text style={[styles.galleryToggleText, withGallery && styles.galleryToggleTextActive]}>Galeriyle</Text>
+                    </Pressable>
+                    <Pressable accessibilityLabel="Galerisiz yayınla" onPress={() => selectGalleryMode(false)} style={[styles.galleryToggle, !withGallery && styles.galleryToggleActive]}>
+                      <Text style={[styles.galleryToggleText, !withGallery && styles.galleryToggleTextActive]}>Galerisiz</Text>
+                    </Pressable>
+                  </View>
+                  <Text style={styles.pricePreview}>
+                    {withGallery
+                      ? "İlan galeri markanla (isim, rozet) yayınlanır."
+                      : "İlan galeri markası taşımadan, kişisel görünür. Yine de galeri kapasitene sayılır."}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.pricePreview}>
+                    Yayın biçimi: Galerisiz · Fotoğraf ortamı: Beyaz stüdyo
+                  </Text>
+                  <Text style={[styles.pricePreview, feePreview.fee > 0 && styles.feeWarning]}>
+                    {feePreview.fee > 0
+                      ? `İlan yayın bedeli: ${formatPrice(feePreview.fee)} (%${Math.round(feePreview.feeRate * 100)} · her yeni ilanda oran artar)`
+                      : `Bu ilan ücretsiz · kalan ücretsiz ilan hakkı: ${feePreview.freeRemaining}/${feePreview.freeQuota}`}
+                  </Text>
+                  {insufficientFee ? (
+                    <View style={styles.insufficientBox}>
+                      <Text style={styles.insufficientTitle}>Yetersiz bakiye</Text>
+                      <Text style={styles.insufficientText}>
+                        Yayın bedeli {formatPrice(feePreview.fee)}, bakiyen {formatPrice(player.balance)}. İlanı yayınlayamazsın — aracını bir galeriye komisyon karşılığı sattırabilirsin.
+                      </Text>
+                      <Pressable
+                        accessibilityLabel="Galerilere teklif ver"
+                        onPress={() => router.push({ pathname: "/galleries", params: selectedVehicle ? { vehicleId: selectedVehicle.id } : {} } as any)}
+                        style={styles.consignButton}
+                      >
+                        <AppIcon name="rare" size={15} color={colors.surface} />
+                        <Text style={styles.consignButtonText}>Galerilere Teklif Ver</Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
+                </>
+              )
+            ) : null}
             <Text style={styles.label}>İLAN AÇIKLAMASI</Text>
-            <TextInput accessibilityLabel="İlan açıklaması" value={description} onChangeText={setDescription} multiline maxLength={500} style={[styles.input, styles.textarea]} />
+            <TextInput
+              accessibilityLabel="İlan açıklaması"
+              value={description}
+              onChangeText={setDescription}
+              multiline
+              maxLength={500}
+              style={[styles.input, styles.textarea]}
+            />
 
             <SectionHeader index="3" title="Fotoğraf ve sunum" />
             <View style={styles.mediaGrid}>
-              <Pressable onPress={() => setStudioOpen(true)} style={styles.mediaPrimary}>
-                <AppIcon name="add" size={22} color={colors.brandBlue} />
-                <Text style={styles.mediaTitle}>Kapak fotoğrafı ekle</Text>
-                <Text style={styles.mediaText}>En fazla 4 fotoğraf (Şu an: {photos.length})</Text>
-              </Pressable>
+              <GuideTarget id="create.photos" style={styles.mediaPrimary}>
+                <Pressable
+                  onPress={() => setStudioOpen(true)}
+                  style={styles.guideFill}
+                >
+                  <AppIcon name="add" size={22} color={colors.brandBlue} />
+                  <Text style={styles.mediaTitle}>Kapak fotoğrafı ekle</Text>
+                  <Text style={styles.mediaText}>
+                    En az 1, en fazla 4 fotoğraf (Şu an: {photos.length})
+                  </Text>
+                </Pressable>
+              </GuideTarget>
               <View style={styles.mediaRules}>
-                <Text style={styles.mediaRule}>• 3D stüdyoda aracı döndürerek uygun açıyı bul.</Text>
-                <Text style={styles.mediaRule}>• Araç rengi ve tipi gerçeğe uygundur.</Text>
-                <Text style={styles.mediaRule}>• Kapak fotoğrafı, ilan listesinde ilk görünecek olandır.</Text>
+                <Text style={styles.mediaRule}>
+                  • 3D stüdyoda aracı döndürerek uygun açıyı bul.
+                </Text>
+                <Text style={styles.mediaRule}>
+                  • Araç rengi ve tipi gerçeğe uygundur.
+                </Text>
+                <Text style={styles.mediaRule}>
+                  • Kapak fotoğrafı, ilan listesinde ilk görünecek olandır.
+                </Text>
               </View>
             </View>
             {photos.length > 0 && (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: spacing.md, paddingHorizontal: spacing.lg }}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={{ marginTop: spacing.md, paddingHorizontal: spacing.lg }}
+              >
                 {photos.map((uri, idx) => (
                   <View key={idx} style={{ marginRight: spacing.sm }}>
-                    <Image source={{ uri }} style={{ width: 100, height: 75, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border }} />
-                    <Pressable style={{ position: 'absolute', top: -5, right: -5, backgroundColor: colors.danger, borderRadius: 10, width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }} onPress={() => setPhotos(photos.filter((_, i) => i !== idx))}>
-                      <Text style={{ color: 'white', fontSize: 10, fontWeight: 'bold' }}>X</Text>
+                    <Image
+                      source={{ uri }}
+                      style={{
+                        width: 100,
+                        height: 75,
+                        borderRadius: radius.sm,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                      }}
+                    />
+                    <Pressable
+                      style={{
+                        position: "absolute",
+                        top: -5,
+                        right: -5,
+                        backgroundColor: colors.danger,
+                        borderRadius: 10,
+                        width: 20,
+                        height: 20,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                      onPress={() =>
+                        setPhotos(photos.filter((_, i) => i !== idx))
+                      }
+                    >
+                      <Text
+                        style={{
+                          color: "white",
+                          fontSize: 10,
+                          fontWeight: "bold",
+                        }}
+                      >
+                        X
+                      </Text>
                     </Pressable>
                   </View>
                 ))}
               </ScrollView>
             )}
 
-            {listingType === 'sale' && usesBodyMap ? <><SectionHeader index="5" title="Boyalı veya değişen parçalar" /><View style={styles.declarationNotice}><AppIcon name="warning" size={19} color={colors.primaryDark} /><Text style={styles.declarationNoticeText}>Bu harita satıcının beyanı olarak yayınlanır. Her parçaya dokunarak durumunu seç.</Text></View><BodyConditionSelector value={bodyParts} onChange={setBodyParts} /></> : null}
-
-            {listingType === 'sale' ? (
+            {usesBodyMap ? (
               <>
-                <SectionHeader index={usesBodyMap ? '6' : '5'} title="Durum ve güvenlik beyanı" />
-                <Text style={styles.label}>BEYAN EDİLEN HASAR / KAZA KAYDI</Text>
-                <TextInput accessibilityLabel="Hasar kaydı" value={damageRecordClaim} onChangeText={(text) => setDamageRecordClaim(text.replace(/[^0-9]/g, ''))} keyboardType="number-pad" style={styles.input} />
-                <Text style={styles.pricePreview}>{Number(damageRecordClaim) ? formatPrice(Number(damageRecordClaim)) : 'Hasar kaydı yok'}</Text>
-                {usesBodyMap ? <><Text style={styles.label}>AIRBAG BEYANI</Text><View style={styles.chips}>
-                  {[{ value: 'original', label: 'Orijinal' }, { value: 'deployed', label: 'Açılmış' }, { value: 'unknown', label: 'Bilinmiyor' }].map((item) => (
-                    <Pressable key={item.value} onPress={() => setAirbagClaim(item.value as typeof airbagClaim)} style={[styles.chip, airbagClaim === item.value && styles.chipActive]}><Text style={[styles.chipText, airbagClaim === item.value && styles.chipTextActive]}>{item.label}</Text></Pressable>
-                  ))}
-                </View></> : <View style={styles.categoryDeclaration}><AppIcon name="verified" size={18} color={colors.brandBlue} /><Text style={styles.categoryDeclarationText}>{selectedVehicle?.categoryLabel ?? 'Vasıta'} için kategoriye özel teknik bilgiler ilan detayında otomatik gösterilecektir.</Text></View>}
-
-                <View style={styles.securityInfo}><AppIcon name="lock" size={20} color={colors.brandBlue} /><Text style={styles.securityText}>Satıcının beyanı ile aracın gerçek kondisyonu ayrı tutulur. Gerçek durum yalnızca ekspertizle görünür.</Text></View>
+                <SectionHeader index="5" title="Boyalı veya değişen parçalar" />
+                <View style={styles.declarationNotice}>
+                  <AppIcon
+                    name="warning"
+                    size={19}
+                    color={colors.primaryDark}
+                  />
+                  <Text style={styles.declarationNoticeText}>
+                    Araç kayıtlarındaki mevcut durum otomatik dolduruldu. Her
+                    parçaya dokunarak ilan beyanını değiştirebilirsin.
+                  </Text>
+                </View>
+                <BodyConditionSelector
+                  category={selectedVehicle?.category}
+                  value={bodyParts}
+                  onChange={setBodyParts}
+                  readonly={declarationLoading}
+                  selectableStatuses={LISTING_BODY_STATUSES}
+                />
+                {declarationLoading ? (
+                  <View style={styles.conditionLoading}>
+                    <ActivityIndicator size="small" color={colors.brandBlue} />
+                    <Text style={styles.conditionLoadingText}>
+                      Aracın mevcut kaporta kayıtları yükleniyor.
+                    </Text>
+                  </View>
+                ) : null}
               </>
             ) : null}
-            <Pressable accessibilityLabel="İlanı yayınla" disabled={!valid} onPress={publish} style={[styles.publish, !valid && styles.publishDisabled]}><Text style={styles.publishText}>İlanı Önizle ve Yayınla</Text></Pressable>
 
+            <>
+              <SectionHeader
+                index={usesBodyMap ? "6" : "5"}
+                title="Durum ve güvenlik beyanı"
+              />
+              <Text style={styles.label}>BEYAN EDİLEN HASAR / KAZA KAYDI</Text>
+              <TextInput
+                accessibilityLabel="Hasar kaydı"
+                value={damageRecordClaim}
+                onChangeText={(text) =>
+                  setDamageRecordClaim(text.replace(/[^0-9]/g, ""))
+                }
+                keyboardType="number-pad"
+                style={styles.input}
+              />
+              <Text style={styles.pricePreview}>
+                {Number(damageRecordClaim)
+                  ? formatPrice(Number(damageRecordClaim))
+                  : "Hasar kaydı yok"}
+              </Text>
+              {usesAirbag ? (
+                <>
+                  <Text style={styles.label}>AIRBAG BEYANI</Text>
+                  <View style={styles.chips}>
+                    {[
+                      { value: "original", label: "Orijinal" },
+                      { value: "deployed", label: "Açılmış" },
+                      { value: "repaired", label: "Onarılmış" },
+                      { value: "unknown", label: "Bilinmiyor" },
+                    ].map((item) => (
+                      <Pressable
+                        key={item.value}
+                        onPress={() =>
+                          setAirbagClaim(item.value as typeof airbagClaim)
+                        }
+                        style={[
+                          styles.chip,
+                          airbagClaim === item.value && styles.chipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.chipText,
+                            airbagClaim === item.value && styles.chipTextActive,
+                          ]}
+                        >
+                          {item.label}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              ) : (
+                <View style={styles.categoryDeclaration}>
+                  <AppIcon name="verified" size={18} color={colors.brandBlue} />
+                  <Text style={styles.categoryDeclarationText}>
+                    {selectedVehicle?.categoryLabel ?? "Vasıta"} için kategoriye
+                    özel teknik bilgiler ilan detayında otomatik
+                    gösterilecektir.
+                  </Text>
+                </View>
+              )}
+
+              <View style={styles.securityInfo}>
+                <AppIcon name="lock" size={20} color={colors.brandBlue} />
+                <Text style={styles.securityText}>
+                  Satıcının beyanı ile aracın gerçek kondisyonu ayrı tutulur.
+                  Gerçek durum yalnızca ekspertizle görünür.
+                </Text>
+              </View>
+            </>
           </>
         )}
 
-        {player.role === 'admin' && (
-          <Pressable accessibilityLabel="Rastgele ilan üret" style={styles.adminCard} onPress={() => router.push('/admin/generate' as any)}>
-            <View style={styles.adminIcon}><AppIcon name="shield" size={21} color={colors.brandBlue} /></View>
-            <View style={styles.adminCopy}><Text style={styles.adminTitle}>Admin · Rastgele ilan üret</Text><Text style={styles.adminText}>Satılık veya kiralık araç ilanları oluştur.</Text></View>
-            <AppIcon name="right" size={16} color={colors.subtle} />
-          </Pressable>
-        )}
-        {player.role === 'admin' && (
-          <Pressable accessibilityLabel="Tekil admin araç üretimi" style={styles.adminCard} onPress={() => router.push('/admin/vehicles/new')}>
-            <View style={styles.adminIcon}><AppIcon name="shield" size={21} color={colors.brandBlue} /></View>
-            <View style={styles.adminCopy}><Text style={styles.adminTitle}>Admin · Tekil özel araç</Text><Text style={styles.adminText}>Nadir/koleksiyon aracı elle üret.</Text></View>
-            <AppIcon name="right" size={16} color={colors.subtle} />
-          </Pressable>
-        )}
       </ScrollView>
+      <Modal
+        animationType="slide"
+        presentationStyle="pageSheet"
+        visible={vehicleListOpen}
+        onRequestClose={() => setVehicleListOpen(false)}
+      >
+        <View style={styles.vehiclePickerScreen}>
+          <View style={styles.vehiclePickerHeader}>
+            <View>
+              <Text style={styles.vehiclePickerEyebrow}>SATIŞA UYGUN GARAJ</Text>
+              <Text style={styles.vehiclePickerTitle}>Vasıta seç</Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Vasıta seçimini kapat"
+              hitSlop={8}
+              onPress={() => setVehicleListOpen(false)}
+              style={({ pressed }) => [
+                styles.vehiclePickerClose,
+                pressed && styles.controlPressed,
+              ]}
+            >
+              <AppIcon name="close" size={22} color={colors.ink} />
+            </Pressable>
+          </View>
+
+          <View style={styles.vehicleSearchBox}>
+            <AppIcon name="search" size={20} color={colors.brandBlue} />
+            <TextInput
+              accessibilityLabel="Garajda araç ara"
+              autoCapitalize="none"
+              placeholder="Marka, model, paket, yıl veya araç kodu ara..."
+              placeholderTextColor={colors.subtle}
+              value={vehicleSearch}
+              onChangeText={setVehicleSearch}
+              style={styles.vehicleSearchInput}
+            />
+            {vehicleSearch ? (
+              <Pressable
+                accessibilityLabel="Aramayı temizle"
+                hitSlop={8}
+                onPress={() => setVehicleSearch("")}
+                style={styles.vehicleSearchClear}
+              >
+                <AppIcon name="close" size={16} color={colors.muted} />
+              </Pressable>
+            ) : null}
+          </View>
+
+          <View style={styles.filterSection}>
+            <Text style={styles.vehicleFilterLabel}>KATEGORİ</Text>
+            <ScrollView
+              horizontal
+              keyboardShouldPersistTaps="handled"
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.vehicleFilterRow}
+            >
+              {categoryOptions.map((option) => {
+                const active = option.value === vehicleCategory;
+                return (
+                  <Pressable
+                    key={option.value}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => setVehicleCategory(option.value)}
+                    style={({ pressed }) => [
+                      styles.vehicleFilterChip,
+                      active && styles.vehicleFilterChipActive,
+                      pressed && styles.controlPressed,
+                    ]}
+                  >
+                    <AppIcon
+                      name={option.icon}
+                      size={15}
+                      color={active ? colors.brandBlue : colors.muted}
+                    />
+                    <Text
+                      style={[
+                        styles.vehicleFilterChipText,
+                        active && styles.vehicleFilterChipTextActive,
+                      ]}
+                    >
+                      {option.label}
+                    </Text>
+                    <View
+                      style={[
+                        styles.vehicleFilterBadge,
+                        active && styles.vehicleFilterBadgeActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.vehicleFilterBadgeText,
+                          active && styles.vehicleFilterBadgeTextActive,
+                        ]}
+                      >
+                        {option.count}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+
+          <View style={styles.filterSection}>
+            <Text style={styles.vehicleFilterLabel}>SIRALAMA</Text>
+            <ScrollView
+              horizontal
+              keyboardShouldPersistTaps="handled"
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.vehicleFilterRow}
+            >
+              {VEHICLE_SORT_OPTIONS.map((option) => {
+                const active = option.value === vehicleSort;
+                return (
+                  <Pressable
+                    key={option.value}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => setVehicleSort(option.value)}
+                    style={({ pressed }) => [
+                      styles.vehicleSortChip,
+                      active && styles.vehicleSortChipActive,
+                      pressed && styles.controlPressed,
+                    ]}
+                  >
+                    <AppIcon
+                      name={option.icon}
+                      size={14}
+                      color={active ? colors.brandBlue : colors.muted}
+                    />
+                    <Text
+                      style={[
+                        styles.vehicleSortChipText,
+                        active && styles.vehicleSortChipTextActive,
+                      ]}
+                    >
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+
+          <View style={styles.vehicleResultBar}>
+            <View style={styles.vehicleResultCopy}>
+              <Text style={styles.vehicleResultCount}>
+                {filteredVehicles.length} uygun araç listeleniyor
+              </Text>
+              {(hiddenVehicleCounts.listed > 0 ||
+                hiddenVehicleCounts.damaged > 0 ||
+                hiddenVehicleCounts.gallery_deal > 0) && (
+                <Text style={styles.vehicleResultMeta}>
+                  {hiddenVehicleCounts.listed > 0 ? `${hiddenVehicleCounts.listed} ilanda · ` : ""}
+                  {hiddenVehicleCounts.damaged > 0 ? `${hiddenVehicleCounts.damaged} hasarlı · ` : ""}
+                  {hiddenVehicleCounts.gallery_deal > 0
+                    ? `${hiddenVehicleCounts.gallery_deal} işlemde`
+                    : ""}
+                </Text>
+              )}
+            </View>
+            {vehicleSearch || vehicleCategory !== "all" || vehicleSort !== "newest" ? (
+              <Pressable
+                accessibilityLabel="Araç filtrelerini temizle"
+                onPress={clearVehicleFilters}
+                style={({ pressed }) => [
+                  styles.vehicleClearFilters,
+                  pressed && styles.controlPressed,
+                ]}
+              >
+                <AppIcon name="refresh" size={13} color={colors.brandBlue} />
+                <Text style={styles.vehicleClearFiltersText}>SIFIRLA</Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          <FlatList
+            data={filteredVehicles}
+            keyExtractor={(item) => item.id}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.vehiclePickerList}
+            initialNumToRender={12}
+            maxToRenderPerBatch={10}
+            windowSize={7}
+            onEndReached={() => {
+              if (canLoadMore && !garageLoadingMore) loadMore(40);
+            }}
+            onEndReachedThreshold={0.35}
+            renderItem={({ item }) => (
+              <VehiclePickerRow
+                vehicle={item}
+                selected={item.id === selectedVehicleId}
+                onPress={() => {
+                  selectVehicle(item.id);
+                  setVehicleListOpen(false);
+                }}
+              />
+            )}
+            ListEmptyComponent={
+              <View style={styles.vehiclePickerEmpty}>
+                <AppIcon name="search" size={26} color={colors.subtle} />
+                <Text style={styles.vehiclePickerEmptyTitle}>Araç bulunamadı</Text>
+                <Text style={styles.vehiclePickerEmptyText}>
+                  Arama veya kategori filtresini değiştir. İlandaki ve hasarlı
+                  araçlar seçim listesine alınmaz.
+                </Text>
+              </View>
+            }
+            ListFooterComponent={
+              garageLoadingMore ? (
+                <View style={styles.vehiclePickerLoading}>
+                  <ActivityIndicator color={colors.brandBlue} />
+                  <Text style={styles.vehiclePickerLoadingText}>Garajın devamı yükleniyor</Text>
+                </View>
+              ) : null
+            }
+          />
+        </View>
+      </Modal>
+      {selectedVehicle ? (
+        <GuideTarget id="create.publish" style={styles.publishBar}>
+          <View style={styles.publishCopy}>
+            <Text style={styles.publishLabel}>
+              {photos.length}/4 fotoğraf · {description.trim().length}/500
+              karakter
+            </Text>
+            <Text style={styles.publishHint}>
+              {hasDamage
+                ? "Hasarlı aracı ilana koyamazsın, önce tamir ettir."
+                : insufficientFee
+                ? "Yetersiz bakiye — galeriye teklif verebilirsin"
+                : valid
+                  ? "İlanın yayınlanmaya hazır"
+                  : "Zorunlu alanları tamamla"}
+            </Text>
+          </View>
+          <ActionButton
+            label="İlanı Yayınla"
+            accessibilityLabel="İlanı yayınla"
+            icon="document"
+            disabled={!valid || insufficientFee}
+            busy={publishing}
+            onPress={publish}
+            style={styles.publishButton}
+          />
+        </GuideTarget>
+      ) : null}
       {selectedVehicle && (
         <PhotoStudioModal
+          key={selectedVehicle.id}
           visible={studioOpen}
           onClose={() => setStudioOpen(false)}
           color={selectedVehicle.color}
-          category={selectedVehicle.category ?? 'automobile'}
+          category={selectedVehicle.category ?? "automobile"}
+          brand={selectedVehicle.brand}
+          model={selectedVehicle.model}
+          vehicleId={selectedVehicle.id}
           initialPhotos={photos}
-          onPhotosTaken={setPhotos}
+          onPhotosTaken={(uris) => setPhotos(uris.slice(0, 4))}
           maxPhotos={4}
-          galleryName={player.gallery?.name}
-          plateText={player.gallery?.plateText}
-          galleryTier={getGalleryTier(player.level)}
+          studioScene={isGallerySeller && withGallery ? "showroom" : "white"}
         />
       )}
     </KeyboardAvoidingView>
@@ -235,69 +992,726 @@ export default function CreateScreen() {
 }
 
 function SectionHeader({ index, title }: { index: string; title: string }) {
-  return <View style={styles.sectionHeader}><View style={styles.step}><Text style={styles.stepText}>{index}</Text></View><Text style={styles.sectionTitle}>{title}</Text></View>;
+  return (
+    <View style={styles.sectionHeader}>
+      <View style={styles.step}>
+        <Text style={styles.stepText}>{index}</Text>
+      </View>
+      <Text style={styles.sectionTitle}>{title}</Text>
+    </View>
+  );
 }
-function Info({ label, value }: { label: string; value: string }) { return <View style={styles.info}><Text style={styles.infoLabel}>{label}</Text><Text style={styles.infoValue}>{value}</Text></View>; }
+function Info({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.info}>
+      <Text style={styles.infoLabel}>{label}</Text>
+      <Text style={styles.infoValue}>{value}</Text>
+    </View>
+  );
+}
+
+const VehiclePickerRow = memo(function VehiclePickerRow({
+  vehicle,
+  selected,
+  onPress,
+}: {
+  vehicle: Vehicle;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${vehicle.brand} ${vehicle.model} ${vehicle.trim} aracını seç`}
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.vehiclePickerRow,
+        selected && styles.vehiclePickerRowSelected,
+        pressed && styles.controlPressed,
+      ]}
+    >
+      <VehiclePhoto
+        photoUrls={vehicle.photoUrls}
+        label={vehicle.categoryLabel ?? "Otomobil"}
+        compact
+        style={styles.pickerThumbnail}
+      />
+      <View style={styles.vehiclePickerRowCopy}>
+        <View style={styles.vehiclePickerTitleRow}>
+          <Text style={styles.vehiclePickerRowTitle} numberOfLines={1}>
+            {vehicle.brand} {vehicle.model}
+          </Text>
+          <Text style={styles.vehiclePickerTrim} numberOfLines={1}>
+            {vehicle.trim}
+          </Text>
+        </View>
+        <Text style={styles.vehiclePickerRowMeta} numberOfLines={1}>
+          {vehicle.categoryLabel ?? "Otomobil"} · {vehicle.year} ·{" "}
+          {vehicle.mileage.toLocaleString(runtimeLocaleTag())} km
+        </Text>
+        <Text style={styles.vehiclePickerRowId} numberOfLines={1}>
+          {vehicle.fuel ?? "Benzin"} · {vehicle.transmission ?? "Otomatik"} · {vehicle.id}
+        </Text>
+      </View>
+      <View style={styles.vehiclePickerValue}>
+        <Text style={styles.vehiclePickerValueText}>{formatPrice(vehicle.marketValue)}</Text>
+        {selected ? (
+          <View style={styles.vehiclePickerSelectedLabel}>
+            <AppIcon name="verified" size={12} color={colors.surface} />
+            <Text style={styles.vehiclePickerSelectedText}>SEÇİLİ</Text>
+          </View>
+        ) : (
+          <View style={styles.vehiclePickerSelectPrompt}>
+            <Text style={styles.vehiclePickerSelectPromptText}>Seç</Text>
+            <AppIcon name="right" size={12} color={colors.brandBlue} />
+          </View>
+        )}
+      </View>
+    </Pressable>
+  );
+});
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.lg, paddingBottom: spacing.xxxl },
-  typeIntro: { padding: spacing.lg, borderWidth: 1, borderTopWidth: 3, borderColor: colors.border, borderTopColor: colors.primary, backgroundColor: colors.surface }, typeIntroTitle: { color: colors.ink, fontSize: 14, fontWeight: '900' }, typeIntroText: { color: colors.muted, fontSize: 8, marginTop: 4 }, typeGrid: { marginTop: spacing.md, borderTopWidth: 1, borderLeftWidth: 1, borderRightWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, typeCard: { minHeight: 62, flexDirection: 'row', alignItems: 'center', padding: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border }, typeCardCurrent: { backgroundColor: '#FFF9E2' }, typeMark: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F4F8FA' }, typeMarkText: { color: colors.brandBlue, fontSize: 7, fontWeight: '900' }, typeCopy: { flex: 1, marginLeft: spacing.sm }, typeTitle: { color: colors.ink, fontSize: 9, fontWeight: '900' }, typeMeta: { color: colors.muted, fontSize: 7, marginTop: 3 }, currentLabel: { color: colors.primaryDark, fontSize: 6, fontWeight: '900' },
-  intro: { padding: spacing.lg, borderTopWidth: 3, borderTopColor: colors.primary, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, introTitle: { color: colors.ink, fontSize: 15, fontWeight: '900' }, introText: { color: colors.muted, fontSize: 9, lineHeight: 15, marginTop: 5 },
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.lg, marginBottom: spacing.md },
-  step: { width: 24, height: 24, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F2F7F9', alignItems: 'center', justifyContent: 'center' },
-  stepText: { color: colors.brandBlue, fontSize: 10, fontWeight: '700' },
-  sectionTitle: { color: colors.ink, fontSize: 14, fontWeight: '700', marginLeft: spacing.sm },
+  content: { padding: spacing.lg, paddingBottom: spacing.xxl },
+  typeIntro: {
+    padding: spacing.lg,
+    borderWidth: 1,
+    borderTopWidth: 3,
+    borderColor: colors.border,
+    borderTopColor: colors.primary,
+    backgroundColor: colors.surface,
+  },
+  typeIntroTitle: { color: colors.ink, fontSize: 14, fontWeight: "900" },
+  typeIntroText: { color: colors.muted, fontSize: 8, marginTop: 4 },
+  typeGrid: {
+    marginTop: spacing.md,
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  typeCard: {
+    minHeight: 62,
+    flexDirection: "row",
+    alignItems: "center",
+    padding: spacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  typeCardCurrent: { backgroundColor: "#FFF9E2" },
+  typeMark: {
+    width: 34,
+    height: 34,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "#CADCE5",
+    backgroundColor: "#F4F8FA",
+  },
+  typeMarkText: { color: colors.brandBlue, fontSize: 7, fontWeight: "900" },
+  typeCopy: { flex: 1, marginLeft: spacing.sm },
+  typeTitle: { color: colors.ink, fontSize: 9, fontWeight: "900" },
+  typeMeta: { color: colors.muted, fontSize: 7, marginTop: 3 },
+  currentLabel: { color: colors.primaryDark, fontSize: 6, fontWeight: "900" },
+  intro: {
+    padding: spacing.lg,
+    borderTopWidth: 3,
+    borderTopColor: colors.primary,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  introTitle: { color: colors.ink, fontSize: 15, fontWeight: "900" },
+  introText: { color: colors.muted, fontSize: 9, lineHeight: 15, marginTop: 5 },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: spacing.lg,
+    marginBottom: spacing.md,
+  },
+  step: {
+    width: 24,
+    height: 24,
+    borderWidth: 1,
+    borderColor: "#CADCE5",
+    backgroundColor: "#F2F7F9",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stepText: { color: colors.brandBlue, fontSize: 10, fontWeight: "700" },
+  sectionTitle: {
+    color: colors.ink,
+    fontSize: 14,
+    fontWeight: "700",
+    marginLeft: spacing.sm,
+  },
   vehicleList: { gap: spacing.sm, paddingRight: spacing.lg },
-  vehicleCard: { width: 132, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  vehicleCardSelected: { borderWidth: 2, borderColor: colors.brandBlue },
-  vehicleCopy: { padding: spacing.sm },
-  vehicleTitle: { color: colors.text, fontSize: 11, fontWeight: '700' },
-  vehicleCategory: { color: colors.primaryDark, fontSize: 7, fontWeight: '900', marginBottom: 3, letterSpacing: 0.5 },
-  vehicleMeta: { color: colors.muted, fontSize: 9, marginTop: 3 },
-  vehicleId: { color: colors.brandBlue, fontSize: 7, fontWeight: '600', marginTop: 5 },
-  label: { color: colors.muted, fontSize: 9, fontWeight: '700', letterSpacing: 0.7, marginTop: spacing.md, marginBottom: 6 },
-  input: { minHeight: 46, paddingHorizontal: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, color: colors.text, fontSize: 12 },
-  textarea: { height: 100, paddingTop: spacing.md, textAlignVertical: 'top' },
-  pricePreview: { minHeight: 14, color: colors.brandBlue, fontSize: 9, fontWeight: '600', marginTop: 4 },
-  selectedInfo: { flexDirection: 'row', marginTop: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, info: { flex: 1, minHeight: 54, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3, borderRightWidth: 1, borderRightColor: colors.border }, infoLabel: { color: colors.subtle, fontSize: 7, fontWeight: '800' }, infoValue: { color: colors.ink, fontSize: 8, fontWeight: '800', marginTop: 4, textAlign: 'center' },
-  mediaGrid: { flexDirection: 'row', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, mediaPrimary: { flex: 1, minHeight: 120, alignItems: 'center', justifyContent: 'center', borderRightWidth: 1, borderRightColor: colors.border }, mediaTitle: { color: colors.brandBlue, fontSize: 9, fontWeight: '800', marginTop: 6 }, mediaText: { color: colors.subtle, fontSize: 7, marginTop: 3 }, mediaRules: { flex: 1, justifyContent: 'center', padding: spacing.md }, mediaRule: { color: colors.muted, fontSize: 8, lineHeight: 17 },
-  declarationNotice: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderWidth: 1, borderBottomWidth: 0, borderColor: '#E8DFC0', backgroundColor: '#FFFCF1' },
-  declarationNoticeText: { flex: 1, color: '#6E612A', fontSize: 9, lineHeight: 14 },
-  chips: { flexDirection: 'row', gap: 6 },
-  chip: { flex: 1, height: 38, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
-  chipActive: { borderColor: colors.brandBlue, backgroundColor: '#EEF5F8' },
-  chipText: { color: colors.muted, fontSize: 10, fontWeight: '600' },
-  chipTextActive: { color: colors.brandBlue, fontWeight: '700' },
-  categoryDeclaration: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md, padding: spacing.md, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F4F8FA' }, categoryDeclarationText: { flex: 1, color: colors.muted, fontSize: 9, lineHeight: 14 },
-  securityInfo: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginTop: spacing.xl, padding: spacing.md, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F4F8FA' },
+  controlPressed: { opacity: 0.72 },
+  vehicleSelector: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+    padding: spacing.sm,
+    overflow: "hidden",
+  },
+  vehicleSelectorCard: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  vehicleSelectorEmpty: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.xs,
+  },
+  selectorThumbnail: {
+    width: 84,
+    height: 62,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  vehicleSelectorCopy: {
+    flex: 1,
+    marginLeft: spacing.md,
+  },
+  vehicleSelectorTitle: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  vehicleSelectorMeta: {
+    color: colors.muted,
+    fontSize: 10,
+    marginTop: 3,
+  },
+  vehicleSelectorValue: {
+    color: colors.brandBlue,
+    fontSize: 12,
+    fontWeight: "900",
+    marginTop: 3,
+  },
+  vehicleSelectorPlaceholder: {
+    flex: 1,
+    color: colors.brandBlue,
+    fontSize: 12,
+    fontWeight: "800",
+    marginLeft: spacing.md,
+  },
+  vehicleSelectorAction: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginLeft: spacing.sm,
+    backgroundColor: colors.brandBlue,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: radius.sm,
+  },
+  vehicleSelectorActionText: {
+    color: colors.surface,
+    fontSize: 8,
+    fontWeight: "900",
+    letterSpacing: 0.5,
+  },
+  vehiclePickerScreen: { flex: 1, backgroundColor: colors.background },
+  vehiclePickerHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    minHeight: 66,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    borderBottomWidth: 3,
+    borderBottomColor: colors.primary,
+    backgroundColor: colors.surface,
+  },
+  vehiclePickerEyebrow: {
+    color: colors.brandBlue,
+    fontSize: 9,
+    fontWeight: "900",
+    letterSpacing: 0.8,
+  },
+  vehiclePickerTitle: {
+    color: colors.ink,
+    fontSize: 18,
+    fontWeight: "900",
+    marginTop: 2,
+  },
+  vehiclePickerClose: {
+    width: 38,
+    height: 38,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    backgroundColor: "#F5F7F8",
+  },
+  vehicleSearchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    height: 44,
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.md,
+    paddingHorizontal: spacing.md,
+    borderWidth: 1,
+    borderColor: "#BFC2C4",
+    borderRadius: radius.sm,
+    backgroundColor: "#FAFAFA",
+  },
+  vehicleSearchInput: {
+    flex: 1,
+    height: 42,
+    paddingHorizontal: spacing.sm,
+    color: colors.text,
+    fontSize: 11,
+  },
+  vehicleSearchClear: {
+    width: 32,
+    height: 32,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  filterSection: {
+    marginTop: spacing.sm,
+  },
+  vehicleFilterLabel: {
+    marginHorizontal: spacing.lg,
+    marginBottom: 4,
+    color: colors.muted,
+    fontSize: 8,
+    fontWeight: "900",
+    letterSpacing: 0.7,
+  },
+  vehicleFilterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 4,
+  },
+  vehicleFilterChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    height: 34,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    backgroundColor: "#FAFAFA",
+    gap: 5,
+  },
+  vehicleFilterChipActive: {
+    borderColor: "#D9BD45",
+    backgroundColor: "#FFF9E2",
+  },
+  vehicleFilterChipText: {
+    color: colors.text,
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  vehicleFilterChipTextActive: {
+    color: colors.ink,
+    fontWeight: "900",
+  },
+  vehicleFilterBadge: {
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 2,
+    backgroundColor: "#EBEBEB",
+  },
+  vehicleFilterBadgeActive: {
+    backgroundColor: colors.primary,
+  },
+  vehicleFilterBadgeText: {
+    color: colors.muted,
+    fontSize: 8,
+    fontWeight: "800",
+  },
+  vehicleFilterBadgeTextActive: {
+    color: colors.ink,
+    fontWeight: "900",
+  },
+  vehicleSortChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    height: 30,
+    paddingHorizontal: 9,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    backgroundColor: "#FAFAFA",
+    gap: 4,
+  },
+  vehicleSortChipActive: {
+    borderColor: colors.brandBlue,
+    backgroundColor: "#EEF5F8",
+  },
+  vehicleSortChipText: {
+    color: colors.muted,
+    fontSize: 9,
+    fontWeight: "700",
+  },
+  vehicleSortChipTextActive: {
+    color: colors.brandBlue,
+    fontWeight: "900",
+  },
+  vehicleResultBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    height: 36,
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: "#EBEBEB",
+  },
+  vehicleResultCopy: { flex: 1 },
+  vehicleResultCount: {
+    color: colors.muted,
+    fontSize: 8,
+    fontWeight: "900",
+    letterSpacing: 0.5,
+  },
+  vehicleResultMeta: {
+    color: colors.subtle,
+    fontSize: 7,
+    marginTop: 1,
+  },
+  vehicleClearFilters: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  vehicleClearFiltersText: {
+    color: colors.danger,
+    fontSize: 8,
+    fontWeight: "800",
+  },
+  vehiclePickerList: {
+    padding: spacing.lg,
+    paddingBottom: spacing.xxxl,
+    flexGrow: 1,
+  },
+  vehiclePickerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 82,
+    marginBottom: spacing.xs,
+    padding: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+  },
+  vehiclePickerRowSelected: {
+    borderColor: colors.brandBlue,
+    backgroundColor: "#F4FAFD",
+    borderWidth: 1.5,
+  },
+  pickerThumbnail: {
+    width: 92,
+    height: 68,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  vehiclePickerRowCopy: {
+    flex: 1,
+    minWidth: 0,
+    marginLeft: spacing.md,
+  },
+  vehiclePickerTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  vehiclePickerRowTitle: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  vehiclePickerTrim: {
+    color: colors.muted,
+    fontSize: 11,
+    fontWeight: "400",
+  },
+  vehiclePickerRowMeta: {
+    color: colors.muted,
+    fontSize: 10,
+    marginTop: 3,
+  },
+  vehiclePickerRowId: {
+    color: colors.subtle,
+    fontSize: 8,
+    marginTop: 3,
+  },
+  vehiclePickerValue: {
+    alignItems: "flex-end",
+    marginLeft: spacing.sm,
+    justifyContent: "center",
+  },
+  vehiclePickerValueText: {
+    color: colors.brandBlue,
+    fontSize: 13,
+    fontWeight: "900",
+  },
+  vehiclePickerSelectedLabel: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    marginTop: 5,
+    backgroundColor: colors.brandBlue,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radius.sm,
+  },
+  vehiclePickerSelectedText: {
+    color: colors.surface,
+    fontSize: 8,
+    fontWeight: "900",
+  },
+  vehiclePickerSelectPrompt: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    marginTop: 5,
+  },
+  vehiclePickerSelectPromptText: {
+    color: colors.brandBlue,
+    fontSize: 9,
+    fontWeight: "700",
+  },
+  vehiclePickerEmpty: {
+    flex: 1,
+    minHeight: 220,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: spacing.xl,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  vehiclePickerEmptyTitle: {
+    color: colors.ink,
+    fontSize: 12,
+    fontWeight: "800",
+    marginTop: spacing.md,
+  },
+  vehiclePickerEmptyText: {
+    maxWidth: 290,
+    color: colors.muted,
+    fontSize: 9,
+    lineHeight: 15,
+    textAlign: "center",
+    marginTop: 5,
+  },
+  vehiclePickerLoading: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    minHeight: 60,
+  },
+  vehiclePickerLoadingText: { color: colors.muted, fontSize: 9 },
+  label: {
+    color: colors.muted,
+    fontSize: 9,
+    fontWeight: "700",
+    letterSpacing: 0.7,
+    marginTop: spacing.md,
+    marginBottom: 6,
+  },
+  input: {
+    minHeight: 46,
+    paddingHorizontal: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    color: colors.text,
+    fontSize: 12,
+  },
+  textarea: { height: 100, paddingTop: spacing.md, textAlignVertical: "top" },
+  fieldCounter: { color: colors.subtle, fontSize: 8, marginTop: 4, textAlign: "right" },
+  feeWarning: { color: colors.primaryDark, fontWeight: "800" },
+  galleryToggleRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },
+  galleryToggle: { flex: 1, minHeight: 40, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  galleryToggleActive: { borderColor: colors.brandBlue, backgroundColor: "#EEF5F8" },
+  galleryToggleText: { color: colors.muted, fontSize: 10, fontWeight: "800" },
+  galleryToggleTextActive: { color: colors.brandBlue, fontWeight: "900" },
+  insufficientBox: { marginTop: spacing.sm, padding: spacing.md, borderWidth: 1, borderColor: "#E8BABA", backgroundColor: "#FFF5F5" },
+  insufficientTitle: { color: colors.danger, fontSize: 11, fontWeight: "900" },
+  insufficientText: { color: colors.muted, fontSize: 9, lineHeight: 14, marginTop: 4 },
+  consignButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 44, marginTop: spacing.sm, backgroundColor: colors.brandBlue },
+  consignButtonText: { color: colors.surface, fontSize: 11, fontWeight: "900" },
+  pricePreview: {
+    minHeight: 14,
+    color: colors.brandBlue,
+    fontSize: 9,
+    fontWeight: "600",
+    marginTop: 4,
+  },
+  selectedInfo: {
+    flexDirection: "row",
+    marginTop: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  info: {
+    flex: 1,
+    minHeight: 54,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 3,
+    borderRightWidth: 1,
+    borderRightColor: colors.border,
+  },
+  infoLabel: { color: colors.subtle, fontSize: 7, fontWeight: "800" },
+  infoValue: {
+    color: colors.ink,
+    fontSize: 8,
+    fontWeight: "800",
+    marginTop: 4,
+    textAlign: "center",
+  },
+  mediaGrid: {
+    flexDirection: "row",
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  mediaPrimary: {
+    flex: 1,
+    minHeight: 120,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRightWidth: 1,
+    borderRightColor: colors.border,
+  },
+  mediaTitle: {
+    color: colors.brandBlue,
+    fontSize: 9,
+    fontWeight: "800",
+    marginTop: 6,
+  },
+  mediaText: { color: colors.subtle, fontSize: 7, marginTop: 3 },
+  mediaRules: { flex: 1, justifyContent: "center", padding: spacing.md },
+  mediaRule: { color: colors.muted, fontSize: 8, lineHeight: 17 },
+  guideFill: {
+    width: "100%",
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  declarationNotice: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: "#E8DFC0",
+    backgroundColor: "#FFFCF1",
+  },
+  declarationNoticeText: {
+    flex: 1,
+    color: "#6E612A",
+    fontSize: 9,
+    lineHeight: 14,
+  },
+  conditionLoading: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    minHeight: 44,
+    borderWidth: 1,
+    borderTopWidth: 0,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  conditionLoadingText: { color: colors.muted, fontSize: 9 },
+  chips: { flexDirection: "row", gap: 6 },
+  chip: {
+    flex: 1,
+    height: 38,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  chipActive: { borderColor: colors.brandBlue, backgroundColor: "#EEF5F8" },
+  chipText: { color: colors.muted, fontSize: 10, fontWeight: "600" },
+  chipTextActive: { color: colors.brandBlue, fontWeight: "700" },
+  categoryDeclaration: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: "#CADCE5",
+    backgroundColor: "#F4F8FA",
+  },
+  categoryDeclarationText: {
+    flex: 1,
+    color: colors.muted,
+    fontSize: 9,
+    lineHeight: 14,
+  },
+  securityInfo: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    marginTop: spacing.xl,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: "#CADCE5",
+    backgroundColor: "#F4F8FA",
+  },
   securityText: { flex: 1, color: colors.muted, fontSize: 9, lineHeight: 14 },
-  publish: { height: 50, marginTop: spacing.xl, backgroundColor: colors.brandBlue, alignItems: 'center', justifyContent: 'center' },
-  publishDisabled: { backgroundColor: colors.border },
-  publishText: { color: colors.surface, fontSize: 13, fontWeight: '700' },
-  typeSwitcher: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md, marginBottom: spacing.md },
-  typeOption: { flex: 1, paddingVertical: spacing.md, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  typeOptionActive: { borderColor: colors.brandBlue, backgroundColor: '#EEF5F8' },
-  typeOptionText: { color: colors.muted, fontSize: 11, fontWeight: '700' },
-  typeOptionTextActive: { color: colors.brandBlue, fontWeight: '800' },
-  assetRow: { flexDirection: 'row', alignItems: 'center', padding: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: spacing.sm },
-  assetMark: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F4F8FA' },
-  assetMarkText: { color: colors.brandBlue, fontSize: 11, fontWeight: '900' },
-  assetCopy: { flex: 1, marginLeft: spacing.md },
-  assetTitle: { color: colors.ink, fontSize: 11, fontWeight: '800' },
-  assetMeta: { color: colors.muted, fontSize: 8, marginTop: 3 },
-  assetButton: { paddingHorizontal: 10, height: 34, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue, marginLeft: 5 },
-  assetButtonText: { color: colors.surface, fontSize: 9, fontWeight: '900' },
-  assetButtonAlt: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.brandBlue },
-  assetButtonAltText: { color: colors.brandBlue, fontSize: 9, fontWeight: '900' },
-  assetEmpty: { padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: spacing.sm },
-  assetEmptyText: { color: colors.muted, fontSize: 9, lineHeight: 14 },
-  adminCard: { minHeight: 68, flexDirection: 'row', alignItems: 'center', marginTop: spacing.xxl, padding: spacing.md, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: colors.surface },
-  adminIcon: { width: 38, height: 38, borderWidth: 1, borderColor: '#D5E2E9', backgroundColor: '#F5F9FB', alignItems: 'center', justifyContent: 'center' },
-  adminCopy: { flex: 1, marginLeft: spacing.md },
-  adminTitle: { color: colors.ink, fontSize: 11, fontWeight: '700' },
-  adminText: { color: colors.muted, fontSize: 9, marginTop: 3 },
-  emptyState: { alignItems: 'center', padding: spacing.xxxl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  emptyTitle: { color: colors.ink, fontSize: 13, fontWeight: '700', marginTop: spacing.md },
+  publishBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    padding: spacing.md,
+    paddingBottom: spacing.lg,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  publishCopy: { flex: 1 },
+  publishLabel: { color: colors.text, fontSize: 9, fontWeight: "800" },
+  publishHint: { color: colors.muted, fontSize: 8, marginTop: 3 },
+  publishButton: { minWidth: 154 },
+  emptyState: {
+    alignItems: "center",
+    padding: spacing.xxxl,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  emptyTitle: {
+    color: colors.ink,
+    fontSize: 13,
+    fontWeight: "700",
+    marginTop: spacing.md,
+  },
   emptyText: { color: colors.muted, fontSize: 9, marginTop: spacing.sm },
 });

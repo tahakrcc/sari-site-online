@@ -1,31 +1,24 @@
 import { VehicleCategory, VehicleColor, VehicleRarity, VehicleSpecification } from './vehicle';
 
-export type BodyPartId =
-  | 'front_bumper'
-  | 'hood'
-  | 'roof'
-  | 'trunk'
-  | 'rear_bumper'
-  | 'left_front_fender'
-  | 'right_front_fender'
-  | 'left_front_door'
-  | 'right_front_door'
-  | 'left_rear_door'
-  | 'right_rear_door';
+import { CAR_PART_IDS, vehiclePartIds } from '../shared/vehicleParts';
 
-export type BodyPartStatus = 'original' | 'local_paint' | 'painted' | 'replaced';
-export type BodyConditionMap = Record<BodyPartId, BodyPartStatus>;
+export type BodyPartId = string;
+
+export type BodyPartStatus = 'original' | 'local_paint' | 'painted' | 'replaced' | 'damaged';
+export type BodyConditionMap = Record<string, BodyPartStatus>;
 
 export type SellerVehicleDeclaration = {
   bodyParts: BodyConditionMap;
   damageRecordClaim: number;
-  airbagClaim: 'original' | 'deployed' | 'unknown';
+  repairCost?: number;
+  airbagClaim: 'original' | 'deployed' | 'repaired' | 'unknown';
   description: string;
 };
 
 export type Listing = {
   id: string;
   vehicleId: string;
+  title?: string;
   brand: string;
   model: string;
   trim: string;
@@ -35,6 +28,7 @@ export type Listing = {
   location: string;
   seller: string;
   sellerId: string;
+  sellerType?: 'player' | 'system';
   sellerRating: number;
   postedAt: string;
   photoUrls?: string[];
@@ -45,8 +39,10 @@ export type Listing = {
   featured?: boolean;
   promotionExpiresAt?: string;
   category?: VehicleCategory;
+  conditionCategory?: VehicleCategory;
   categoryLabel?: string;
   bodyType?: string;
+  model3d?: string;
   usageLabel?: string;
   description?: string;
   specifications?: VehicleSpecification[];
@@ -56,6 +52,7 @@ export type Listing = {
   specialName?: string;
   serialNumber?: string;
   sellerDeclaration?: SellerVehicleDeclaration;
+  conditionSource?: 'seller' | 'system';
   galleryName?: string;
   galleryPlateText?: string;
   galleryTier?: 1 | 2 | 3;
@@ -76,12 +73,8 @@ export type CreatePlayerListingDraft = {
   declaration: SellerVehicleDeclaration;
 };
 
-export const BODY_PART_IDS: BodyPartId[] = [
-  'front_bumper', 'hood', 'roof', 'trunk', 'rear_bumper',
-  'left_front_fender', 'right_front_fender', 'left_front_door', 'right_front_door',
-  'left_rear_door', 'right_rear_door',
-];
+export const BODY_PART_IDS: BodyPartId[] = [...CAR_PART_IDS];
 
-export const createOriginalBodyCondition = (): BodyConditionMap => Object.fromEntries(
-  BODY_PART_IDS.map((id) => [id, 'original']),
+export const createOriginalBodyCondition = (category?: string): BodyConditionMap => Object.fromEntries(
+  vehiclePartIds(category).map((id) => [id, 'original']),
 ) as BodyConditionMap;

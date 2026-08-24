@@ -1,27 +1,30 @@
 // data/levels.ts'in sunucu tarafı portu (alias'sız, saf fonksiyonlar).
 export type PlayerXpReason =
   | 'purchase' | 'sale' | 'first_sale' | 'inspection'
-  | 'auction_win' | 'sales_milestone' | 'achievement';
+  | 'sales_milestone' | 'achievement';
 
 export const MAX_PLAYER_LEVEL = 100;
-const earlyLevelThresholds = [0, 100, 250, 450, 700, 1_000, 1_350, 1_750, 2_500, 3_500];
+// Daha kolay ilerleme: erken seviye eşikleri düşürüldü. Seviye 10 (galeri açılışı)
+// birkaç al-sat turuyla ulaşılabilir bir kilometre taşıdır.
+const earlyLevelThresholds = [0, 80, 200, 360, 560, 800, 1_080, 1_400, 1_760, 2_200];
 
+// Kolay ama emek-odaklı XP: sıradan işlemler makul, ZOR kazanımlar (ilk satış,
+  // satış kilometre taşı ve başarım) belirgin şekilde daha çok verir.
 export const xpRewards: Record<PlayerXpReason, number> = {
-  purchase: 100,
-  sale: 150,
-  first_sale: 250,
-  inspection: 25,
-  auction_win: 300,
-  sales_milestone: 200,
-  achievement: 75,
+  purchase: 120,
+  sale: 250,
+  first_sale: 500,
+  inspection: 40,
+  sales_milestone: 500,
+  achievement: 200,
 };
 
 export function xpRequiredForLevel(level: number) {
   const safeLevel = Math.min(MAX_PLAYER_LEVEL, Math.max(1, Math.floor(level)));
   if (safeLevel <= earlyLevelThresholds.length) return earlyLevelThresholds[safeLevel - 1];
-  let total = earlyLevelThresholds[earlyLevelThresholds.length - 1] ?? 3_500;
+  let total = earlyLevelThresholds[earlyLevelThresholds.length - 1] ?? 2_200;
   for (let currentLevel = 11; currentLevel <= safeLevel; currentLevel += 1) {
-    total += 1_000 + (currentLevel - 10) * 150;
+    total += 650 + (currentLevel - 10) * 90;
   }
   return total;
 }
@@ -47,12 +50,27 @@ const profileFrameUnlocks: { frame: string; level: number }[] = [
   { frame: 'gold', level: 15 },
   { frame: 'platinum', level: 25 },
   { frame: 'legend', level: 50 },
+  { frame: 'admin', level: 999 },
 ];
 
-export function unlockedFramesForLevel(level: number) {
-  return profileFrameUnlocks.filter((item) => level >= item.level).map((item) => item.frame);
+export function unlockedFramesForLevel(level: number, role: string = 'player') {
+  const frames = profileFrameUnlocks.filter((item) => level >= item.level).map((item) => item.frame);
+  if ((role === 'admin' || role === 'owner') && !frames.includes('admin')) frames.push('admin');
+  return frames;
 }
 
 export function nextLevelXpFor(level: number) {
   return xpRequiredForLevel(Math.min(MAX_PLAYER_LEVEL, level + 1));
+}
+
+// Seviye atlama nakit ödülü: geçilen her seviye için artan ödül; her 10. seviyede
+// kilometre taşı bonusu. oldLevel < newLevel değilse 0.
+export function levelUpBonus(oldLevel: number, newLevel: number): number {
+  if (newLevel <= oldLevel) return 0;
+  let total = 0;
+  for (let level = oldLevel + 1; level <= newLevel; level += 1) {
+    total += 50_000 + level * 10_000;
+    if (level % 10 === 0) total += 250_000;
+  }
+  return total;
 }

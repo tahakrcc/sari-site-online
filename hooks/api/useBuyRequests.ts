@@ -1,13 +1,19 @@
-import { useMutation, useQuery } from 'convex/react';
+import { useMutation, useQuery, usePaginatedQuery } from 'convex/react';
 
 import { api } from '@/convex/_generated/api';
 
 export function useBuyRequests() {
-  return useQuery(api.buyRequests.browse) ?? [];
+  return useQuery(api.buyRequests.browse, {}) ?? [];
+}
+
+export function useBuyRequestsState() {
+  const requests = useQuery(api.buyRequests.browse, {});
+  return { items: requests ?? [], isLoading: requests === undefined };
 }
 
 export function useMyBuyRequests() {
-  return useQuery(api.buyRequests.mine) ?? [];
+  const result = usePaginatedQuery(api.buyRequests.minePaged, {}, { initialNumItems: 30 });
+  return { items: result.results, canLoadMore: result.status === 'CanLoadMore', loadMore: () => result.loadMore(30) };
 }
 
 export function useBuyRequestMutations() {

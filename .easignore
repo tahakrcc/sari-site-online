@@ -1,0 +1,79 @@
+# EAS Build'e YÜKLENMEYECEK dosyalar. .gitignore gibi çalışır.
+# Amaç: proje arşivini küçültmek (774 MB → ~30-40 MB) ve build'i hızlandırmak.
+# Buradaki hiçbir şey uygulama tarafından runtime'da kullanılmaz.
+
+# Bağımlılıklar / VCS (EAS zaten hariç tutar; garanti için)
+node_modules/
+.git/
+
+# Ham 3D kaynak modelleri (1.3 GB). Uygulama optimize modelleri Convex storage'dan
+# çeker; bu ham Meshy dosyaları bundle'a girmez.
+assets/models/
+
+# Optimize modeller Convex'e yüklenir (scripts/upload-models-prod.sh); bundle'da değil.
+models-dist/
+
+# Web/derleme çıktıları (iOS build için gereksiz)
+dist/
+dist-web/
+.expo/
+
+# Ayrı web admin paneli (mobil uygulama bunu import etmez)
+admin/
+
+# Geliştirme/araç dosyaları
+graphify-out/
+site/
+docs/
+archive/
+.maestro/
+.vscode/
+.agents/
+.claude/
+
+# Prototipler ve kök HTML taslakları
+*.html
+
+# Kök scratch veri dökümleri (uygulama data/ klasöründen okur, bunları değil)
+catalog_dump.json
+catalog_current.json
+catalog_output.json
+catalog_prices.json
+market_data.json
+
+# Log/scratch script dosyaları
+*.log
+*.txt
+patch_all.js
+patch_all_status.js
+patch_listings_agg.js
+patcher.js
+temp.js
+tempCheck.js
+test_catalog.js
+update_script.js
+update_years.js
+scratch_ads.patch
+
+# Kök taslak logolar (gerçek görseller assets/images/ altında)
+logo-sari-araba.png
+logo-sarı-araba-yeni.png
+
+# Gizli/hassas dosyalar (.easignore .gitignore'un yerine geçebildiği için burada da olmalı)
+*.p8
+*.p12
+*.key
+*.jks
+*.pem
+*.mobileprovision
+.env*.local
+backup-artifacts/
+*.convex-backup.zip
+*.convex-backup.manifest.json
+
+# Üretilen native klasörler ve web çıktısı
+/ios
+/android
+web-build/
+*.tsbuildinfo
+.DS_Store

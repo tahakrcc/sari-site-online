@@ -1,6 +1,10 @@
+import { runtimeLocaleTag } from '@/lib/runtimeLocale';
+
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
@@ -11,41 +15,38 @@ import { usePlayerStore } from '@/store/player';
 import { PresetMessageId } from '@/types/messaging';
 import { VehicleOffer } from '@/types/offer';
 import { formatPrice } from '@/data/mock';
-import { classifiedSections } from '@/data/classifieds';
 import { useMessagingMutations, useMyReports, useOfferMutations, useOffersForListing, useSharedReport, useThread } from '@/hooks/api';
-import { useClassifiedListing } from '@/hooks/useClassifiedData';
 
 export default function ConversationScreen() {
-  const { id, buyerId } = useLocalSearchParams<{ id: string; buyerId?: string }>();
+  const { id, listingId } = useLocalSearchParams<{ id: string; listingId?: string }>();
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
-  const thread = useThread(id, buyerId);
+  const thread = useThread(id);
   const { ensureThread, sendPreset, markRead } = useMessagingMutations();
-  const offers = useOffersForListing(id);
+  const offers = useOffersForListing(listingId);
   const { submitOffer, respondToOffer } = useOfferMutations();
   const [error, setError] = useState('');
   const [offerAmount, setOfferAmount] = useState('');
   const [counterAmount, setCounterAmount] = useState('');
   const [ensureTried, setEnsureTried] = useState(false);
-  const vehicle = useVehicleById(thread?.vehicleId);
-  const listing = useListingById(id);
-  const classifiedListing = useClassifiedListing(id);
-  const audience = thread?.sellerId === player.id ? 'seller' : 'buyer';
+  const listing = useListingById(listingId);
+  const vehicle = useVehicleById(listing?.vehicleId);
+  const audience = listing?.sellerId === player.id ? 'seller' : 'buyer';
   const inspectionReports = useMyReports();
-  const sharedInspection = useSharedReport(thread?.listingKind === 'vehicle' ? id : undefined);
-  const hasInspection = audience === 'buyer' && (
-    inspectionReports.some((report) => report.listingId === id) || Boolean(sharedInspection?.shared)
-  );
-  const presets = useMemo(() => presetsForAudience(audience, hasInspection).filter((preset) => thread?.listingKind !== 'classified' || !['inspection_request', 'inspection_allowed'].includes(preset.id)), [audience, hasInspection, thread?.listingKind]);
-  const threadOffer = offers.filter((offer) => offer.buyerId === thread?.buyerId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-  const canSendOffer = thread?.listingKind === 'vehicle' && audience === 'buyer' && thread.sellerId !== 'system-market' && (!threadOffer || threadOffer.status === 'rejected');
-  const visibleMessages = thread?.messages.filter((message) => message.presetId !== 'system_reply') ?? [];
+  const sharedInspection = useSharedReport(listingId);
+  const hasInspection = Boolean(listingId && audience === 'buyer' && (
+    inspectionReports.some((report) => report.listingId === listingId) || Boolean(sharedInspection?.shared)
+  ));
+  const presets = useMemo(() => presetsForAudience(audience, hasInspection), [audience, hasInspection]);
+  const threadOffer = offers.filter((offer) => offer.buyerId === player.id || offer.sellerId === player.id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  const canSendOffer = Boolean(listingId && thread && audience === 'buyer' && listing?.sellerId && !listing.sellerId.startsWith('system-') && (!threadOffer || threadOffer.status === 'rejected'));
+  const visibleMessages = thread?.messages.filter((message: { presetId: string }) => message.presetId !== 'system_reply') ?? [];
 
   useEffect(() => {
     // Konuşma yoksa (null = yüklendi ama yok) bir kez oluşturmayı dene.
     if (thread !== null || ensureTried || !id) return;
     setEnsureTried(true);
-    ensureThread({ listingGameId: id }).catch((reason) => setError(reason instanceof Error ? reason.message : 'Konuşma açılamadı.'));
+    ensureThread({ otherPlayerId: id as any }).catch((reason) => setError(reason instanceof Error ? reason.message : 'Konuşma açılamadı.'));
   }, [thread, ensureTried, ensureThread, id]);
 
   useEffect(() => {
@@ -53,19 +54,19 @@ export default function ConversationScreen() {
   }, [markRead, thread?.id]);
 
   useEffect(() => {
-    const askingPrice = listing?.price ?? classifiedListing?.price;
+    const askingPrice = listing?.price;
     if (!offerAmount && askingPrice) setOfferAmount(String(Math.round((askingPrice * 0.94) / 1000) * 1000));
-  }, [classifiedListing?.price, listing?.price, offerAmount]);
+  }, [listing?.price, offerAmount]);
 
   const send = (presetId: PresetMessageId) => {
     if (!thread) return;
     setError('');
-    sendPreset({ threadId: thread.id as any, presetId }).catch((reason) => setError(reason instanceof Error ? reason.message : 'Mesaj gönderilemedi.'));
+    sendPreset({ threadId: thread.id as any, presetId, listingGameId: listingId }).catch((reason) => setError(reason instanceof Error ? reason.message : 'Mesaj gönderilemedi.'));
   };
 
   const sendOffer = async () => {
     setError('');
-    try { await submitOffer({ listingGameId: id, amount: Number(offerAmount) }); }
+    try { await submitOffer({ listingGameId: listingId!, amount: Number(offerAmount) }); }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Teklif gönderilemedi.'); }
   };
 
@@ -76,17 +77,18 @@ export default function ConversationScreen() {
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Teklif işlemi tamamlanamadı.'); }
   };
 
-  if (!thread || (thread.listingKind !== 'classified' && !vehicle)) {
+  if (!thread) {
     return <View style={styles.screen}><MarketHeader title="Güvenli Mesajlaşma" compact onBack={() => router.back()} /><View style={styles.missing}>{error ? <Text style={styles.errorText}>{error}</Text> : <Text style={styles.missingText}>Konuşma hazırlanıyor…</Text>}</View></View>;
   }
 
-  const otherName = audience === 'seller' ? thread.buyerName : thread.sellerName;
-  const subjectTitle = thread.listingKind === 'classified' ? thread.listingTitle ?? classifiedListing?.title ?? 'İlan' : `${vehicle!.brand} ${vehicle!.model} ${vehicle!.trim}`;
-  const subjectMeta = thread.listingKind === 'classified' && classifiedListing ? `${classifiedSections[classifiedListing.section].shortLabel} · ${classifiedListing.location}` : vehicle!.id;
+  const otherName = thread.otherName;
+  const otherPlayerId = thread.otherId && !thread.otherId.startsWith('system-') ? thread.otherId : undefined;
+  const subjectTitle = vehicle ? `${vehicle.brand} ${vehicle.model} ${vehicle.trim}` : null;
+  const subjectMeta = vehicle?.id;
 
   return <View style={styles.screen}>
-    <MarketHeader title={otherName} compact onBack={() => router.back()} />
-    <View style={styles.vehicleBar}><View style={styles.vehicleIcon}><AppIcon name={thread.listingKind === 'classified' ? 'document' : 'car'} size={20} color={colors.brandBlue} /></View><View style={styles.subjectCopy}><Text style={styles.vehicleTitle} numberOfLines={1}>{subjectTitle}</Text><Text style={styles.vehicleId}>{subjectMeta}</Text></View><View style={styles.secureBadge}><AppIcon name="lock" size={13} color={colors.success} /><Text style={styles.secureText}>GÜVENLİ</Text></View></View>
+    <MarketHeader title={otherName} compact onBack={() => router.back()} profilePlayerId={otherPlayerId} profileLabel={otherName} />
+    {subjectTitle ? <View style={styles.vehicleBar}><View style={styles.vehicleIcon}><AppIcon name="car" size={20} color={colors.brandBlue} /></View><View style={styles.subjectCopy}><Text style={styles.vehicleTitle} numberOfLines={1}>{subjectTitle}</Text><Text style={styles.vehicleId}>{subjectMeta}</Text></View><View style={styles.secureBadge}><AppIcon name="lock" size={13} color={colors.success} /><Text style={styles.secureText}>GÜVENLİ</Text></View></View> : null}
     <View style={styles.lockNotice}><Text style={styles.lockNoticeText}>Serbest mesaj kapalıdır. Yalnızca aşağıdaki onaylı hazır cümleler gönderilebilir.</Text></View>
     <FlatList
       style={styles.messages}
@@ -96,7 +98,30 @@ export default function ConversationScreen() {
       initialNumToRender={16}
       maxToRenderPerBatch={12}
       windowSize={9}
-      renderItem={({ item: message }) => { const mine = message.senderId === player.id; return <View style={[styles.bubble, mine ? styles.mine : styles.theirs]}><Text style={[styles.sender, mine && styles.mineSender]}>{mine ? 'Sen' : message.senderName}</Text><Text style={[styles.messageText, mine && styles.mineText]}>{message.text}</Text><Text style={[styles.time, mine && styles.mineTime]}>{formatMessageTime(message.sentAt)}</Text></View>; }}
+      renderItem={({ item: message }) => {
+        const mine = message.senderId === player.id;
+        const attachmentContent = message.listingTitle ? <>
+          <AppIcon name="car" size={10} color={mine ? colors.surface : colors.brandBlue} />
+          <Text style={[styles.attachmentText, mine && styles.attachmentTextMine]} numberOfLines={1}>{message.listingTitle}</Text>
+          {message.listingGameId ? <AppIcon name="right" size={11} color={mine ? colors.surface : colors.brandBlue} /> : null}
+        </> : null;
+
+        return <View style={[styles.bubble, mine ? styles.mine : styles.theirs]}>
+          <Text style={[styles.sender, mine && styles.mineSender]}>{mine ? 'Sen' : message.senderName}</Text>
+          {message.listingTitle ? message.listingGameId ? (
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel={`${message.listingTitle} ilanına git`}
+              onPress={() => router.push(`/listing/${message.listingGameId}`)}
+              style={({ pressed }) => [styles.messageAttachment, mine && styles.messageAttachmentMine, pressed && styles.messageAttachmentPressed]}
+            >
+              {attachmentContent}
+            </Pressable>
+          ) : <View style={[styles.messageAttachment, mine && styles.messageAttachmentMine]}>{attachmentContent}</View> : null}
+          <Text style={[styles.messageText, mine && styles.mineText]}>{message.text}</Text>
+          <Text style={[styles.time, mine && styles.mineTime]}>{formatMessageTime(message.sentAt)}</Text>
+        </View>;
+      }}
       ListFooterComponent={threadOffer ? <ConversationOfferCard offer={threadOffer} audience={audience} counterAmount={counterAmount} onCounterAmount={setCounterAmount} onRespond={(action) => respond(threadOffer, action)} /> : null}
       ListEmptyComponent={<View style={styles.emptyMessages}><AppIcon name="document" size={24} color={colors.subtle} /><Text style={styles.emptyTitle}>Henüz mesaj yok</Text><Text style={styles.emptyText}>Aşağıdaki hazır cümlelerden birini seçerek konuşmayı başlat.</Text></View>}
     />
@@ -111,7 +136,7 @@ export default function ConversationScreen() {
   </View>;
 }
 
-const formatMessageTime = (value: string) => new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit' }).format(new Date(value));
+const formatMessageTime = (value: string) => new Intl.DateTimeFormat(runtimeLocaleTag(), { hour: '2-digit', minute: '2-digit' }).format(new Date(value));
 
 function ConversationOfferCard({ offer, audience, counterAmount, onCounterAmount, onRespond }: { offer: VehicleOffer; audience: 'buyer' | 'seller'; counterAmount: string; onCounterAmount: (value: string) => void; onRespond: (action: 'accept' | 'reject' | 'counter' | 'accept_counter') => void }) {
   const suggested = Math.round(((offer.amount + offer.askingPrice) / 2) / 1000) * 1000;
@@ -132,6 +157,8 @@ const styles = StyleSheet.create({
   messages: { flex: 1 }, messageContent: { padding: spacing.lg, gap: spacing.sm },
   bubble: { maxWidth: '82%', padding: spacing.md, borderWidth: 1 }, mine: { alignSelf: 'flex-end', borderColor: colors.brandBlue, backgroundColor: colors.brandBlue }, theirs: { alignSelf: 'flex-start', borderColor: colors.border, backgroundColor: colors.surface },
   sender: { color: colors.brandBlue, fontSize: 7, fontWeight: '700', marginBottom: 4 }, mineSender: { color: '#C9DEE9' }, messageText: { color: colors.text, fontSize: 11, lineHeight: 16 }, mineText: { color: colors.surface }, time: { color: colors.subtle, fontSize: 7, textAlign: 'right', marginTop: 5 }, mineTime: { color: '#C9DEE9' },
+  messageAttachment: { flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4, marginBottom: 4, borderRadius: 4, backgroundColor: '#F4F8FA' }, messageAttachmentMine: { backgroundColor: 'rgba(255,255,255,0.2)' }, attachmentText: { color: colors.brandBlue, fontSize: 8, fontWeight: '700', flex: 1 }, attachmentTextMine: { color: colors.surface },
+  messageAttachmentPressed: { opacity: 0.68 },
   emptyMessages: { alignItems: 'center', padding: spacing.xxxl }, emptyTitle: { color: colors.ink, fontSize: 12, fontWeight: '700', marginTop: spacing.sm }, emptyText: { color: colors.muted, fontSize: 8, lineHeight: 13, textAlign: 'center', marginTop: 4 },
   composer: { padding: spacing.md, paddingBottom: spacing.xl, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface }, composerTitle: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: spacing.sm }, composerLabel: { color: colors.muted, fontSize: 8, fontWeight: '700', letterSpacing: 0.6 }, roleLabel: { color: colors.brandBlue, fontSize: 7, fontWeight: '700' }, presets: { gap: 6, paddingRight: spacing.md },
   preset: { width: 154, minHeight: 48, justifyContent: 'center', padding: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: '#FAFAFA' }, expertPreset: { borderColor: '#D4B84F', backgroundColor: '#FFF9E2' }, presetText: { color: colors.text, fontSize: 9, lineHeight: 13, fontWeight: '600' }, expertLabel: { color: colors.primaryDark, fontSize: 6, fontWeight: '700', marginTop: 4 },

@@ -1,10 +1,15 @@
-import React, { useRef, useState } from 'react';
-import { Modal, StyleSheet, View, Text, Pressable, Image, ScrollView, Platform } from 'react-native';
-import { captureRef } from 'react-native-view-shot';
-import { AssetCanvas } from '../3d/AssetCanvas';
+import { useEffect, useRef, useState } from 'react';
+import { Modal, StyleSheet, View, Pressable, Image, ScrollView, Platform } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { captureRefSafe as captureRef } from '@/lib/viewShot';
+import { ActivityIndicator } from 'react-native';
+import { VehicleCanvas } from '../3d/VehicleCanvas';
+import { WebViewVehicleStudio, type StudioHandle } from '../3d/WebViewVehicleStudio';
+import { vehicleModelSlug } from '@/data/catalog';
+import { useVehicleModelSource, useModelUrl } from '@/hooks/useVehicleModel';
+import * as FileSystemLegacy from 'expo-file-system/legacy';
 import { AppIcon } from '../ui/AppIcon';
 import { colors, radius, spacing } from '@/constants/theme';
-import { VehicleCategory, VehicleColor } from '@/types/vehicle';
 
 type Props = {
   visible: boolean;
@@ -14,40 +19,90 @@ type Props = {
   category: string;
   initialPhotos?: string[];
   maxPhotos?: number;
-  galleryName?: string;
-  plateText?: string;
-  galleryTier?: 1 | 2 | 3;
-  section?: 'vehicle' | 'rental';
   brand?: string;
+  model?: string;
+  vehicleId?: string;
+  studioScene: 'white' | 'showroom';
 };
 
-export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, category, initialPhotos = [], maxPhotos = 4, galleryName, plateText, galleryTier, section = 'vehicle', brand }: Props) {
-  const [photos, setPhotos] = useState<string[]>(initialPhotos);
-  const [viewMode, setViewMode] = useState<'exterior' | 'interior'>('exterior');
+export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, category, initialPhotos = [], maxPhotos = 4, brand, model, vehicleId, studioScene }: Props) {
+  const [photos, setPhotos] = useState<string[]>(initialPhotos.slice(0, maxPhotos));
+  const [capturing, setCapturing] = useState(false);
+  const capturingRef = useRef(false);
   const canvasRef = useRef<View>(null);
+  const studioRef = useRef<StudioHandle>(null);
+  const isWeb = Platform.OS === 'web';
+
+  useEffect(() => {
+    if (visible) {
+      setPhotos(initialPhotos.slice(0, maxPhotos));
+      capturingRef.current = false;
+      setCapturing(false);
+    }
+  }, [visible]);
+
+  // 3D model kaynağı yalnızca modal açıkken çözülür (kapalıyken indirme yok).
+  const slug = visible ? vehicleModelSlug(brand, model) : undefined;
+  const modelSource = useVehicleModelSource(isWeb ? slug : undefined); // web r3f (yerel dosya)
+  const remoteUrl = useModelUrl(!isWeb ? slug : undefined); // native WebView studio (Convex URL)
+  const noModel = visible && slug === undefined; // katalogda 3D modeli yok
+  const loadingModel = visible && !noModel && (isWeb ? modelSource === undefined : !remoteUrl);
 
   const takePhoto = async () => {
-    if (photos.length >= maxPhotos) return;
-    if (!canvasRef.current) return;
+    if (capturingRef.current || photos.length >= maxPhotos) return;
 
+    capturingRef.current = true;
+    setCapturing(true);
+
+    // Native: WebView model-viewer'dan yakala (sonuç handleStudioPhoto'da gelir).
+    if (!isWeb) {
+      studioRef.current?.capture();
+      // Yanıt gelmezse takılı kalmasın:
+      setTimeout(() => {
+        if (capturingRef.current) { capturingRef.current = false; setCapturing(false); }
+      }, 6000);
+      return;
+    }
+
+    if (!canvasRef.current) { capturingRef.current = false; setCapturing(false); return; }
     try {
-      const uri = await captureRef(canvasRef, {
-        format: 'jpg',
-        quality: 0.8,
-        result: Platform.OS === 'web' ? 'data-uri' : 'tmpfile',
-      });
-      setPhotos([...photos, uri]);
+      const uri = await captureRef(canvasRef, { format: 'jpg', quality: 0.8, result: 'data-uri' });
+      setPhotos((current) =>
+        current.length >= maxPhotos ? current : [...current, uri].slice(0, maxPhotos),
+      );
     } catch (e) {
       console.error('Failed to take photo', e);
+    } finally {
+      capturingRef.current = false;
+      setCapturing(false);
+    }
+  };
+
+  // Native WebView stüdyosundan gelen base64 foto'yu geçici dosyaya yazıp listeye ekler.
+  const handleStudioPhoto = async (dataUri: string) => {
+    try {
+      const base64 = dataUri.split(',')[1];
+      if (base64) {
+        const fileUri = `${FileSystemLegacy.cacheDirectory}studio-${Date.now()}.jpg`;
+        await FileSystemLegacy.writeAsStringAsync(fileUri, base64, { encoding: FileSystemLegacy.EncodingType.Base64 });
+        setPhotos((current) =>
+          current.length >= maxPhotos ? current : [...current, fileUri].slice(0, maxPhotos),
+        );
+      }
+    } catch (e) {
+      console.error('Studio photo save failed', e);
+    } finally {
+      capturingRef.current = false;
+      setCapturing(false);
     }
   };
 
   const removePhoto = (index: number) => {
-    setPhotos(photos.filter((_, i) => i !== index));
+    setPhotos((current) => current.filter((_, i) => i !== index));
   };
 
   const handleDone = () => {
-    onPhotosTaken(photos);
+    onPhotosTaken(photos.slice(0, maxPhotos));
     onClose();
   };
 
@@ -56,7 +111,7 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
       <View style={styles.container}>
         <View style={styles.header}>
           <Pressable onPress={handleDone} style={styles.headerBtn}>
-            <AppIcon name="left" size={24} color={colors.ink} />
+            <AppIcon name="left" size={24} color={colors.surface} />
           </Pressable>
           <Text style={styles.title}>Fotoğraf Stüdyosu</Text>
           <Pressable onPress={handleDone} style={styles.headerBtnText}>
@@ -66,21 +121,48 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
 
         <View style={styles.studioArea}>
 
-          <View style={styles.canvasWrapper} ref={canvasRef} collapsable={false}>
-            <AssetCanvas 
-              section={section}
-              brand={brand}
-              color={color} 
-              category={category} 
-              autoRotate={false} 
-              galleryName={galleryName} 
-              plateText={plateText} 
-              galleryTier={galleryTier}
-              viewMode={viewMode}
-              preserveDrawingBuffer
-            />
+          <View
+            style={[
+              styles.canvasWrapper,
+              { backgroundColor: studioScene === 'showroom' ? '#161A1F' : '#FFFFFF' },
+            ]}
+            ref={canvasRef}
+            collapsable={false}
+          >
+            {isWeb ? (
+              <VehicleCanvas
+                brand={brand}
+                model={model}
+                vehicleId={vehicleId}
+                color={color}
+                category={category}
+                autoRotate={false}
+                cameraPosition={[-6, 3.4, 8]}
+                studioScene={studioScene}
+                preserveDrawingBuffer
+              />
+            ) : (
+              <WebViewVehicleStudio
+                ref={studioRef}
+                glbUrl={remoteUrl}
+                onPhoto={handleStudioPhoto}
+                backgroundColor="#FFFFFF"
+              />
+            )}
           </View>
-          
+
+          {loadingModel && (
+            <View style={styles.studioLoading} pointerEvents="none">
+              <ActivityIndicator color={colors.brandBlue} />
+              <Text style={styles.studioLoadingText}>3D model yükleniyor…</Text>
+            </View>
+          )}
+          {noModel && (
+            <View style={styles.studioLoading} pointerEvents="none">
+              <Text style={styles.studioLoadingText}>Bu araç için 3D model bulunmuyor.</Text>
+            </View>
+          )}
+
           <Text style={styles.instruction}>
             Aracı parmağınızla döndürüp istediğiniz açıyı ayarlayın, ardından çekim tuşuna basın.
           </Text>
@@ -88,8 +170,8 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
           {/* Shutter Button */}
           <Pressable 
             onPress={takePhoto} 
-            disabled={photos.length >= maxPhotos}
-            style={[styles.shutterBtn, photos.length >= maxPhotos && styles.shutterBtnDisabled]}
+            disabled={capturing || photos.length >= maxPhotos}
+            style={[styles.shutterBtn, (capturing || photos.length >= maxPhotos) && styles.shutterBtnDisabled]}
           >
             <View style={styles.shutterInner} />
           </Pressable>
@@ -125,12 +207,18 @@ const styles = StyleSheet.create({
   },
   header: {
     height: 56,
+    minHeight: 56,
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: spacing.lg,
     borderBottomWidth: 1,
     borderBottomColor: '#222',
+    backgroundColor: '#111',
+    position: 'relative',
+    zIndex: 20,
+    elevation: 20,
   },
   headerBtn: {
     width: 44,
@@ -144,23 +232,43 @@ const styles = StyleSheet.create({
   title: {
     color: '#fff',
     fontSize: 15,
+    lineHeight: 20,
     fontWeight: '700',
   },
   doneText: {
     color: colors.brandBlue,
     fontSize: 14,
+    lineHeight: 20,
     fontWeight: '700',
   },
   studioArea: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#fff',
   },
+  studioLoading: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  studioLoadingText: { color: colors.muted, fontSize: 10, fontWeight: '700' },
   canvasWrapper: {
     width: '100%',
     aspectRatio: 1.33,
     backgroundColor: '#E9EBEE',
+    position: 'relative',
+    zIndex: 0,
   },
+  doorToggle: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 6, marginTop: spacing.md, paddingHorizontal: 14, height: 34, borderRadius: 17, borderWidth: 1, borderColor: colors.brandBlue, backgroundColor: colors.surface },
+  doorToggleActive: { backgroundColor: colors.brandBlue },
+  doorToggleText: { color: colors.brandBlue, fontSize: 11, fontWeight: '800' },
+  doorToggleTextActive: { color: colors.surface },
   instruction: {
     color: '#888',
     fontSize: 11,
@@ -195,8 +303,9 @@ const styles = StyleSheet.create({
   galleryArea: {
     height: 120,
     borderTopWidth: 1,
-    borderTopColor: '#222',
+    borderTopColor: '#E3E6E8',
     justifyContent: 'center',
+    backgroundColor: '#fff',
   },
   galleryScroll: {
     paddingHorizontal: spacing.lg,

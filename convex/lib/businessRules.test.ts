@@ -1,8 +1,9 @@
 import { convexTest } from 'convex-test';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import schema from '../schema';
 import { Id } from '../_generated/dataModel';
+import { api, internal } from '../_generated/api';
 import { modules } from '../test.setup';
 import { assertVehicleAvailable } from './vehicleAvailability';
 import { hasInspectionAccess } from './inspectionAccess';
@@ -10,7 +11,12 @@ import { levelFromXp, unlockedFramesForLevel, xpRequiredForLevel } from './level
 import { assertAmount } from './validate';
 import { xpPatch } from './xp';
 import { settleDirectSale, settleSale } from './trade';
+import { galleryWeeklyUpkeep } from './economy';
 import { galleryTrustScore, galleryTier, showcaseSlots } from './gallery';
+import { GALLERY_CONTEST_REWARDS, getContestWeek } from './contest';
+import { LISTING_FREE_QUOTA, listingFeeFor } from '../listings';
+import { ACHIEVEMENTS } from './achievements';
+import { assertBuyRequestCriteria, buyRequestExpiry } from '../buyRequests';
 
 describe('vehicle availability', () => {
   it('blocks a vehicle with an active sale listing', async () => {
@@ -43,36 +49,6 @@ describe('vehicle availability', () => {
     });
   });
 
-  it('blocks a vehicle until its confirmed rental is returned', async () => {
-    const t = convexTest(schema, modules);
-
-    await t.run(async (ctx) => {
-      const ownerUserId = await ctx.db.insert('users', { email: 'owner@example.com' });
-      const renterUserId = await ctx.db.insert('users', { email: 'renter@example.com' });
-      const ownerId = await ctx.db.insert('players', playerDocument(ownerUserId, 'Owner'));
-      const renterId = await ctx.db.insert('players', playerDocument(renterUserId, 'Renter'));
-      const bookingId = await ctx.db.insert('rentalBookings', {
-        listingGameId: 'rental-1',
-        section: 'rental',
-        title: 'Auron A5',
-        vehicleGameId: 'vehicle-2',
-        ownerId,
-        renterId,
-        renterName: 'Renter',
-        startDate: Date.now(),
-        endDate: Date.now() + 86_400_000,
-        days: 1,
-        unitPrice: 2_000,
-        total: 2_000,
-        status: 'confirmed',
-        createdAt: Date.now(),
-      });
-
-      await expect(assertVehicleAvailable(ctx, 'vehicle-2')).rejects.toThrow('devam eden bir kiralaması');
-      await ctx.db.patch(bookingId, { status: 'completed' });
-      await expect(assertVehicleAvailable(ctx, 'vehicle-2')).resolves.toBeUndefined();
-    });
-  });
 });
 
 describe('economy and leveling rules', () => {
@@ -93,11 +69,11 @@ describe('economy and leveling rules', () => {
 });
 
 describe('gallery progression rules', () => {
-  it('unlocks larger showcases without changing tier boundaries', () => {
+  it('keeps showcase capacity fixed at three across gallery tiers', () => {
     expect(galleryTier(8)).toBe(1);
     expect(galleryTier(15)).toBe(2);
     expect(galleryTier(25)).toBe(3);
-    expect([showcaseSlots(8), showcaseSlots(15), showcaseSlots(25)]).toEqual([3, 6, 10]);
+    expect([showcaseSlots(8), showcaseSlots(15), showcaseSlots(25)]).toEqual([3, 3, 3]);
   });
 
   it('rewards completed sales, inspections and reliable deals in trust score', () => {
@@ -105,6 +81,24 @@ describe('gallery progression rules', () => {
     const trustedGallery = galleryTrustScore({ rating: 4.8, successfulSales: 20, totalSales: 20, inspectionShareRate: 1, acceptedDeals: 18, cancelledDeals: 2 });
     expect(newGallery).toBeLessThan(30);
     expect(trustedGallery).toBeGreaterThanOrEqual(90);
+  });
+
+  it('limits weekly gallery cash prizes to the first three places', () => {
+    expect(GALLERY_CONTEST_REWARDS.map((reward) => reward.rank)).toEqual([1, 2, 3]);
+    expect(GALLERY_CONTEST_REWARDS.map((reward) => reward.amount)).toEqual([250_000, 125_000, 75_000]);
+  });
+
+  it('keeps gallery voting on a seven-day real calendar window', () => {
+    const week = getContestWeek(Date.UTC(2026, 7, 13, 12));
+    expect(week.endsAt - week.startsAt).toBe(7 * 24 * 60 * 60 * 1000);
+  });
+});
+
+describe('real-time buy request expiry', () => {
+  it('upgrades legacy short expirations to seven real days', () => {
+    const createdAt = Date.UTC(2026, 7, 14, 12);
+    const legacyExpiry = createdAt + 14 * 60 * 60 * 1000;
+    expect(buyRequestExpiry({ createdAt, expiresAt: legacyExpiry })).toBe(createdAt + 7 * 24 * 60 * 60 * 1000);
   });
 });
 
@@ -174,8 +168,10 @@ describe('consignment settlement', () => {
       const vehicle = (await ctx.db.get(vehicleId))!;
       await settleSale(ctx, { buyer, listing, vehicle, price: 1_000_000, source: 'listing' });
 
+      // 1.000.000 ₺ satış: galeri komisyonu %10 → 100.000 galeriye, 900.000 asıl sahibe.
+      // Asıl sahibin payından ayrıca %2 piyasa komisyonu (18.000) kesilir → net 882.000.
       expect((await ctx.db.get(buyerId))?.balance).toBe(1_500_000);
-      expect((await ctx.db.get(ownerId))?.balance).toBe(3_400_000);
+      expect((await ctx.db.get(ownerId))?.balance).toBe(3_382_000);
       expect((await ctx.db.get(galleryId))?.balance).toBe(2_600_000);
       expect((await ctx.db.get(vehicleId))?.ownerId).toBe(buyerId);
       expect((await ctx.db.get(listingId))?.status).toBe('closed');
@@ -210,6 +206,290 @@ describe('direct settlement safeguards', () => {
       expect((await ctx.db.get(buyerId))?.balance).toBe(2_500_000);
     });
   });
+
+  it('refuses a direct sale between blocked players', async () => {
+    const t = convexTest(schema, modules);
+
+    await t.run(async (ctx) => {
+      const sellerUserId = await ctx.db.insert('users', { email: 'blocked-seller@example.com' });
+      const buyerUserId = await ctx.db.insert('users', { email: 'blocked-buyer@example.com' });
+      const sellerId = await ctx.db.insert('players', playerDocument(sellerUserId, 'Blocked Seller'));
+      const buyerId = await ctx.db.insert('players', playerDocument(buyerUserId, 'Blocked Buyer'));
+      const now = Date.now();
+      const vehicleId = await ctx.db.insert('vehicles', {
+        gameId: 'vehicle-blocked', brand: 'Nord', model: 'XR', trim: 'GT', year: 2025,
+        mileage: 1_000, color: 'blue', colorName: 'Mavi', fuel: 'Hibrit', transmission: 'Otomatik',
+        marketValue: 900_000, lastSalePrice: 700_000, rarity: 'standard', ownerType: 'player',
+        ownerId: sellerId, ownerName: 'Blocked Seller',
+        ownershipHistory: [{ id: 'own-blocked', ownerType: 'player', ownerId: sellerId, ownerName: 'Blocked Seller', acquiredAt: now, acquiredPrice: 700_000 }],
+        createdAt: now,
+      });
+      await ctx.db.insert('playerBlocks', { blockerId: sellerId, blockedId: buyerId, createdAt: now });
+      const seller = (await ctx.db.get(sellerId))!;
+      const buyer = (await ctx.db.get(buyerId))!;
+      const vehicle = (await ctx.db.get(vehicleId))!;
+
+      await expect(settleDirectSale(ctx, { buyer, seller, vehicle, price: 900_000, source: 'direct' }))
+        .rejects.toThrow('Engellenen oyuncular');
+      expect((await ctx.db.get(vehicleId))?.ownerId).toBe(sellerId);
+    });
+  });
+});
+
+describe('offer state transitions', () => {
+  it('does not let a seller accept their own counteroffer as the original amount', async () => {
+    const t = convexTest(schema, modules);
+    let sellerUserId!: Id<'users'>;
+    let offerId!: Id<'offers'>;
+
+    await t.run(async (ctx) => {
+      sellerUserId = await ctx.db.insert('users', { email: 'offer-seller@example.com' });
+      const buyerUserId = await ctx.db.insert('users', { email: 'offer-buyer@example.com' });
+      const sellerId = await ctx.db.insert('players', playerDocument(sellerUserId, 'Offer Seller'));
+      const buyerId = await ctx.db.insert('players', playerDocument(buyerUserId, 'Offer Buyer'));
+      offerId = await ctx.db.insert('offers', {
+        listingGameId: 'listing-countered',
+        vehicleGameId: 'vehicle-countered',
+        buyerId,
+        buyerName: 'Offer Buyer',
+        sellerType: 'player',
+        sellerId,
+        sellerName: 'Offer Seller',
+        askingPrice: 1_000_000,
+        amount: 700_000,
+        counterAmount: 850_000,
+        status: 'countered',
+        events: [],
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    });
+
+    const asSeller = t.withIdentity({ subject: sellerUserId });
+    await expect(asSeller.mutation(api.offers.respond, { offerId, action: 'accept' }))
+      .rejects.toThrow('Bekleyen teklifi yalnızca satıcı kabul edebilir');
+  });
+});
+
+describe('account deletion integrity', () => {
+  it('closes listings immediately, blocks normal APIs and restores garage without reopening listings', async () => {
+    const t = convexTest(schema, modules);
+    let userId!: Id<'users'>;
+    let playerId!: Id<'players'>;
+    let listingId!: Id<'listings'>;
+    let vehicleId!: Id<'vehicles'>;
+    await t.run(async (ctx) => {
+      userId = await ctx.db.insert('users', { email: 'lifecycle@example.com' });
+      playerId = await ctx.db.insert('players', { ...playerDocument(userId, 'Lifecycle'), profileFrame: 'gold', equippedBadgeId: 'founder' });
+      vehicleId = await ctx.db.insert('vehicles', {
+        gameId: 'lifecycle-vehicle', brand: 'Test', model: 'Keep', trim: 'Base', year: 2025, mileage: 1,
+        color: 'yellow', colorName: 'Sarı', fuel: 'Benzin', transmission: 'Otomatik', marketValue: 1_000,
+        lastSalePrice: 900, rarity: 'standard', ownerType: 'player', ownerId: playerId, ownerName: 'Lifecycle',
+        ownershipHistory: [{ id: 'own-life', ownerType: 'player', ownerId: playerId, ownerName: 'Lifecycle', acquiredAt: Date.now(), acquiredPrice: 900 }], createdAt: Date.now(),
+      });
+      listingId = await ctx.db.insert('listings', {
+        gameId: 'lifecycle-listing', vehicleGameId: 'lifecycle-vehicle', brand: 'Test', model: 'Keep', trim: 'Base', year: 2025,
+        mileage: 1, price: 1_000, location: 'İstanbul', sellerType: 'player', sellerId: playerId, sellerName: 'Lifecycle',
+        sellerRating: 5, status: 'active', fuel: 'Benzin', transmission: 'Otomatik', color: 'yellow', searchTokens: 'test keep', postedAtLabel: 'Şimdi', publishedAt: Date.now(),
+      });
+    });
+    const client = t.withIdentity({ subject: userId });
+    const request = await client.mutation(api.players.requestAccountDeletion, { confirm: 'HESABIMI SİL' });
+    expect(request.deadlineAt - request.requestedAt).toBe(30 * 24 * 60 * 60 * 1000);
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(listingId))?.status).toBe('closed');
+      expect((await ctx.db.get(vehicleId))?.deletionArchiveState).toBe('grace');
+    });
+    await expect(client.mutation(api.players.updatePreferences, { locale: 'en' })).rejects.toThrow('ACCOUNT_CLOSED');
+    await expect(client.query(api.listings.searchGlobal, { query: 'test' })).resolves.toEqual([]);
+    await expect(client.mutation(api.players.restoreAccount, { confirm: 'ONAYLIYORUM' })).rejects.toThrow('ACCOUNT_RELOGIN_REQUIRED');
+    const restoreSessionId = await t.run((ctx) => ctx.db.insert('authSessions', { userId, expirationTime: Date.now() + 100_000 }));
+    const reloggedClient = t.withIdentity({ subject: `${userId}|${restoreSessionId}` });
+    await expect(reloggedClient.mutation(api.players.restoreAccount, { confirm: 'ONAYLIYORUM' })).resolves.toEqual({ restored: true });
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(listingId))?.status).toBe('closed');
+      expect((await ctx.db.get(vehicleId))?.deletionArchiveState).toBeUndefined();
+      expect((await ctx.db.get(playerId))?.profileFrame).toBe('gold');
+      expect((await ctx.db.get(playerId))?.equippedBadgeId).toBe('founder');
+    });
+  });
+
+  it('refuses restore after the server deadline', async () => {
+    const t = convexTest(schema, modules);
+    let userId!: Id<'users'>;
+    let playerId!: Id<'players'>;
+    await t.run(async (ctx) => {
+      userId = await ctx.db.insert('users', { email: 'expired-lifecycle@example.com' });
+      playerId = await ctx.db.insert('players', playerDocument(userId, 'Expired'));
+    });
+    const client = t.withIdentity({ subject: userId });
+    await client.mutation(api.players.requestAccountDeletion, { confirm: 'HESABIMI SİL' });
+    await t.run(async (ctx) => ctx.db.patch(playerId, { deletionDeadlineAt: Date.now() - 1 }));
+    const restoreSessionId = await t.run((ctx) => ctx.db.insert('authSessions', { userId, expirationTime: Date.now() + 100_000 }));
+    await expect(t.withIdentity({ subject: `${userId}|${restoreSessionId}` }).mutation(api.players.restoreAccount, { confirm: 'ONAYLIYORUM' })).rejects.toThrow('süresi sona erdi');
+  });
+
+  it('cleans social counters, reputation aggregates and private account data', async () => {
+    const t = convexTest(schema, modules);
+    let deletedUserId!: Id<'users'>;
+    let deletedPlayerId!: Id<'players'>;
+    let followedPlayerId!: Id<'players'>;
+    let personalListingId!: Id<'listings'>;
+    let transactionId!: Id<'transactions'>;
+    let vehicleId!: Id<'vehicles'>;
+    let messageThreadId!: Id<'messageThreads'>;
+    let authSessionId!: Id<'authSessions'>;
+
+    await t.run(async (ctx) => {
+      deletedUserId = await ctx.db.insert('users', { email: 'delete-me@example.com' });
+      const followedUserId = await ctx.db.insert('users', { email: 'followed@example.com' });
+      followedPlayerId = await ctx.db.insert('players', { ...playerDocument(followedUserId, 'Followed'), followerCount: 1, reputationRating: 5, reputationReviewCount: 1 });
+      deletedPlayerId = await ctx.db.insert('players', { ...playerDocument(deletedUserId, 'Delete Me'), followingPlayerIds: [followedPlayerId] });
+      await ctx.db.patch(followedPlayerId, { followingPlayerIds: [deletedPlayerId] });
+      personalListingId = await ctx.db.insert('listings', {
+        gameId: 'personal-delete-listing', vehicleGameId: 'personal-delete-vehicle', brand: 'Test', model: 'Privacy', trim: 'Base',
+        year: 2025, mileage: 1, price: 1_000_000, location: 'İstanbul', sellerType: 'player', sellerId: deletedPlayerId,
+        sellerName: 'Delete Me', sellerRating: 5, status: 'active', fuel: 'Benzin', transmission: 'Otomatik', color: 'Sarı',
+        description: 'Kişisel telefon bilgisi', mediaCount: 1, postedAtLabel: 'Şimdi', publishedAt: Date.now(),
+      });
+      await ctx.db.insert('supportThreads', {
+        playerId: deletedPlayerId, playerName: 'Delete Me', status: 'open',
+        messages: [{ id: 'support-private', text: 'Kişisel destek içeriği', senderRole: 'player', sentAt: Date.now(), readByAdmin: false, readByPlayer: true }],
+        createdAt: Date.now(), updatedAt: Date.now(),
+      });
+      transactionId = await ctx.db.insert('transactions', {
+        listingGameId: 'deleted-review-listing', vehicleGameId: 'deleted-review-vehicle',
+        buyerType: 'player', buyerId: followedPlayerId, buyerName: 'Followed', sellerType: 'player',
+        sellerId: deletedPlayerId, sellerName: 'Delete Me', price: 500_000, source: 'listing', completedAt: Date.now(),
+      });
+      await ctx.db.insert('reviews', {
+        transactionId, vehicleGameId: 'deleted-review-vehicle', reviewerId: deletedPlayerId,
+        reviewerName: 'Delete Me', revieweeId: followedPlayerId, revieweeName: 'Followed',
+        rating: 5, tagIds: [], createdAt: Date.now(),
+      });
+      await ctx.db.insert('rateLimits', { key: `${deletedPlayerId}:submitOffer`, count: 2, windowStart: Date.now() });
+      vehicleId = await ctx.db.insert('vehicles', {
+        gameId: 'delete-archive-vehicle', brand: 'Test', model: 'Archive', trim: 'Base', year: 2024, mileage: 2,
+        color: 'black', colorName: 'Siyah', fuel: 'Benzin', transmission: 'Otomatik', marketValue: 500_000,
+        lastSalePrice: 450_000, rarity: 'standard', ownerType: 'player', ownerId: deletedPlayerId, ownerName: 'Delete Me',
+        ownershipHistory: [{ id: 'delete-own', ownerType: 'player', ownerId: deletedPlayerId, ownerName: 'Delete Me', acquiredAt: Date.now(), acquiredPrice: 450_000 }], createdAt: Date.now(),
+      });
+      messageThreadId = await ctx.db.insert('messageThreads', {
+        participant1Id: deletedPlayerId, participant2Id: followedPlayerId, participant1Name: 'Delete Me', participant2Name: 'Followed',
+        messages: [{ id: 'kept-message', presetId: 'hello', text: 'Merhaba', senderId: deletedPlayerId, senderName: 'Delete Me', sentAt: Date.now(), readByIds: [deletedPlayerId, followedPlayerId] }],
+        createdAt: Date.now(), updatedAt: Date.now(),
+      });
+      authSessionId = await ctx.db.insert('authSessions', { userId: deletedUserId, expirationTime: Date.now() + 100_000 });
+      await ctx.db.insert('adminMfaCredentials', { playerId: deletedPlayerId, encryptedSecret: 'encrypted', recoveryCodeHashes: ['hash'], enabledAt: Date.now(), updatedAt: Date.now() });
+      await ctx.db.insert('adminMfaSessions', { playerId: deletedPlayerId, authSessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 100_000, method: 'totp' });
+    });
+
+    await t.withIdentity({ subject: deletedUserId }).mutation(api.players.requestAccountDeletion, { confirm: 'HESABIMI SİL' });
+    await t.run(async (ctx) => ctx.db.patch(deletedPlayerId, { deletionDeadlineAt: Date.now() - 1 }));
+    await t.mutation(internal.players.processSoftDeletions, {});
+    await t.finishAllScheduledFunctions(() => {});
+    await t.finishAllScheduledFunctions(() => {});
+    await t.finishAllScheduledFunctions(() => {});
+    const completedJobId = await t.run(async (ctx) => (await ctx.db.query('accountDeletionJobs').withIndex('by_user', (q) => q.eq('userId', deletedUserId)).unique())!._id);
+    await expect(t.mutation(internal.players.processAccountDeletion, { jobId: completedJobId })).resolves.toBe(true);
+
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(deletedPlayerId))?.accountStatus).toBe('deleted');
+      expect((await ctx.db.get(deletedPlayerId))?.displayName).toBe('Hesap kaldırıldı');
+      expect((await ctx.db.get(followedPlayerId))?.followerCount).toBe(0);
+      expect((await ctx.db.get(followedPlayerId))?.followingPlayerIds).toEqual([]);
+      expect((await ctx.db.get(followedPlayerId))?.reputationReviewCount).toBe(0);
+      expect((await ctx.db.get(followedPlayerId))?.reputationRating).toBe(0);
+      expect((await ctx.db.get(personalListingId))?.description).toBeUndefined();
+      expect((await ctx.db.get(personalListingId))?.mediaCount).toBe(0);
+      expect(await ctx.db.query('supportThreads').collect()).toEqual([]);
+      expect(await ctx.db.query('rateLimits').collect()).toEqual([]);
+      const transaction = await ctx.db.get(transactionId);
+      expect(transaction?.price).toBe(500_000);
+      expect(transaction?.sellerName).toBe('Hesap kaldırıldı');
+      const thread = await ctx.db.get(messageThreadId);
+      expect(thread?.messages[0]?.text).toBe('Merhaba');
+      expect(thread?.participant1Name).toBe('Hesap kaldırıldı');
+      expect(thread?.messages[0]?.senderName).toBe('Hesap kaldırıldı');
+      expect((await ctx.db.get(vehicleId))?.deletionArchiveState).toBe('pool');
+      expect((await ctx.db.get(vehicleId))?.eligibleForReplenishment).toBe(true);
+      expect(await ctx.db.get(authSessionId)).toBeNull();
+      expect(await ctx.db.query('adminMfaCredentials').withIndex('by_player', (q) => q.eq('playerId', deletedPlayerId)).unique()).toBeNull();
+      expect(await ctx.db.query('accountDeletionTombstones').collect()).toHaveLength(1);
+    });
+  });
+});
+
+describe('market fee', () => {
+  it('takes the market commission from the seller and keeps it out of circulation', async () => {
+    const t = convexTest(schema, modules);
+
+    await t.run(async (ctx) => {
+      const sellerUserId = await ctx.db.insert('users', { email: 'fee-seller@example.com' });
+      const buyerUserId = await ctx.db.insert('users', { email: 'fee-buyer@example.com' });
+      const sellerId = await ctx.db.insert('players', playerDocument(sellerUserId, 'FeeSeller'));
+      const buyerId = await ctx.db.insert('players', playerDocument(buyerUserId, 'FeeBuyer'));
+      const now = Date.now();
+      const vehicleId = await ctx.db.insert('vehicles', {
+        gameId: 'vehicle-fee', brand: 'Aurin', model: 'A4', trim: 'Advanced', year: 2024,
+        mileage: 5_000, color: 'blue', colorName: 'Mavi', fuel: 'Benzin', transmission: 'Otomatik',
+        marketValue: 1_000_000, lastSalePrice: 500_000, rarity: 'standard', ownerType: 'player',
+        ownerId: sellerId, ownerName: 'FeeSeller',
+        ownershipHistory: [{ id: 'own-fee', ownerType: 'player', ownerId: sellerId, ownerName: 'FeeSeller', acquiredAt: now, acquiredPrice: 500_000 }],
+        createdAt: now,
+      });
+      const listingId = await ctx.db.insert('listings', {
+        gameId: 'listing-fee', vehicleGameId: 'vehicle-fee', brand: 'Aurin', model: 'A4', trim: 'Advanced',
+        year: 2024, mileage: 5_000, price: 1_000_000, location: 'İstanbul', sellerType: 'player',
+        sellerId, sellerName: 'FeeSeller', sellerRating: 5, status: 'active', fuel: 'Benzin',
+        transmission: 'Otomatik', color: 'blue', postedAtLabel: 'Şimdi', publishedAt: now,
+      });
+
+      const buyer = (await ctx.db.get(buyerId))!;
+      const listing = (await ctx.db.get(listingId))!;
+      const vehicle = (await ctx.db.get(vehicleId))!;
+      await settleSale(ctx, { buyer, listing, vehicle, price: 1_000_000, source: 'listing' });
+
+      // Alıcı tam fiyatı öder; satıcı %2 komisyon düşülmüş net tutarı alır.
+      expect((await ctx.db.get(buyerId))?.balance).toBe(1_500_000);
+      expect((await ctx.db.get(sellerId))?.balance).toBe(3_480_000);
+      // Kesilen 20.000 ₺ hiçbir hesaba geçmez: toplam para arzı satış öncesine göre azalır.
+      const totalAfter = ((await ctx.db.get(buyerId))!.balance) + ((await ctx.db.get(sellerId))!.balance);
+      expect(totalAfter).toBe(5_000_000 - 20_000);
+    });
+  });
+});
+
+describe('listing publication fee', () => {
+  it('keeps the first listings free and charges a capped fee afterwards', () => {
+    // Ücretsiz kota dolana kadar bedel alınmaz.
+    expect(listingFeeFor(0, 1_000_000)).toBe(0);
+    expect(listingFeeFor(LISTING_FREE_QUOTA - 1, 1_000_000)).toBe(0);
+    // Kota dolunca ilk ücretli ilanda fiyatın %0,75'i alınır (3.000.000 ₺ ilan → 22.500 ₺).
+    expect(listingFeeFor(LISTING_FREE_QUOTA, 3_000_000)).toBe(22_500);
+    // Çok ucuz ilanlarda taban bedel, çok pahalı ilanlarda mutlak tavan geçerlidir.
+    expect(listingFeeFor(LISTING_FREE_QUOTA, 100_000)).toBe(2_500);
+    expect(listingFeeFor(LISTING_FREE_QUOTA, 900_000_000)).toBe(100_000);
+  });
+});
+
+describe('buy request criteria', () => {
+  it('rejects impossible ranges and malformed numeric limits', () => {
+    expect(() => assertBuyRequestCriteria({ minYear: 2025, maxYear: 2020 })).toThrow('Yıl aralığı');
+    expect(() => assertBuyRequestCriteria({ minYear: 1800 })).toThrow('Minimum yıl');
+    expect(() => assertBuyRequestCriteria({ maxMileage: -1 })).toThrow('Kilometre');
+    expect(() => assertBuyRequestCriteria({ model: 'A5' })).toThrow('marka');
+    expect(() => assertBuyRequestCriteria({ brand: 'Auron', model: 'A5', minYear: 2020, maxYear: 2026, maxMileage: 100_000 })).not.toThrow();
+  });
+});
+
+
+describe('economy balancing', () => {
+  it('sets weekly gallery upkeep by tier', () => {
+    expect(galleryWeeklyUpkeep(5)).toBe(10_000);  // tier 1
+    expect(galleryWeeklyUpkeep(20)).toBe(25_000); // tier 2
+    expect(galleryWeeklyUpkeep(30)).toBe(50_000); // tier 3
+  });
 });
 
 function playerDocument(userId: Id<'users'>, name: string) {
@@ -221,10 +501,11 @@ function playerDocument(userId: Id<'users'>, name: string) {
     avatarInitials: name.slice(0, 2).toUpperCase(),
     city: 'İstanbul',
     balance: 2_500_000,
-    reservedBalance: 0,
-    xp: 0,
-    level: 1,
-    levelTitle: 'Acemi Satıcı',
+    // Testler çekirdek ticaret matematiğini doğrular; seviye atlama nakit ödülü ve
+    // başarım ödülü karışmasın diye oyuncular maksimum seviye ve tüm başarımlar açık başlar.
+    xp: 6_000_000,
+    level: 100,
+    levelTitle: 'Efsane Galerici',
     reputationRating: 0,
     reputationReviewCount: 0,
     purchaseCount: 0,
@@ -234,7 +515,9 @@ function playerDocument(userId: Id<'users'>, name: string) {
     totalProfit: 0,
     followerCount: 0,
     followingPlayerIds: [],
-    achievements: [],
+    // Başarım listesi koddan türetilir: yeni bir başarım eklendiğinde ticaret
+    // testleri (beklenmedik ödül nakdi yüzünden) kırılmaz.
+    achievements: ACHIEVEMENTS.map(({ id }) => ({ id, title: id, description: id, unlockedAt: '2026-01-01' })),
     profileFrame: 'standard',
     unlockedProfileFrames: ['standard'],
     showcaseVehicleIds: [],

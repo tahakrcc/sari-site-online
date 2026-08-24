@@ -1,0 +1,1 @@
+app/(tabs)/create.tsx(303,36): error TS2339: Property 'FileSystemUploadType' does not exist on type 'typeof import("/Users/tk/Desktop/Projeler/sahibinden-oyun/node_modules/expo-file-system/build/index")'.

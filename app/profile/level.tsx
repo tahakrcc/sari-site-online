@@ -1,20 +1,25 @@
+import { runtimeLocaleTag } from '@/lib/runtimeLocale';
+
 import { useRouter } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
+import { PlayerAvatar } from '@/components/ui/PlayerAvatar';
 import { colors, spacing } from '@/constants/theme';
 import { levelProgressPercent, profileFrameUnlocks, xpRewards, xpRequiredForLevel } from '@/data/levels';
 import { useSelectFrameMutation } from '@/hooks/api';
 import { usePlayerStore } from '@/store/player';
 import { PlayerXpReason, ProfileFrame } from '@/types/player';
+import { notifyActionError } from '@/lib/errors';
+import { GuideScrollView, GuideTarget } from '@/components/tutorial/GuideTargets';
 
 const rewardRows: { reason: PlayerXpReason; label: string }[] = [
   { reason: 'purchase', label: 'Başarılı araç satın alma' },
   { reason: 'sale', label: 'Başarılı araç satışı' },
   { reason: 'first_sale', label: 'İlk satış bonusu' },
   { reason: 'inspection', label: 'Ekspertiz kullanımı' },
-  { reason: 'auction_win', label: 'Açık artırma kazanma' },
   { reason: 'sales_milestone', label: 'Her 10 başarılı satış' },
   { reason: 'achievement', label: 'Başarım tamamlama' },
 ];
@@ -23,7 +28,7 @@ export default function LevelScreen() {
   const router = useRouter();
   const player = usePlayerStore((state) => state.player);
   const selectFrame = useSelectFrameMutation();
-  const selectProfileFrame = (frame: ProfileFrame) => { selectFrame({ frame }).catch(() => {}); };
+  const selectProfileFrame = (frame: ProfileFrame) => { selectFrame({ frame }).catch((error) => notifyActionError('Çerçeve seçilemedi', error)); };
   const progress = levelProgressPercent(player.xp, player.level);
   const currentFloor = xpRequiredForLevel(player.level);
   const remainingXp = Math.max(0, player.nextLevelXp - player.xp);
@@ -31,25 +36,25 @@ export default function LevelScreen() {
   return (
     <View style={styles.screen}>
       <MarketHeader title="Seviye ve XP" compact onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <GuideScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.hero}>
           <Text style={styles.heroEyebrow}>OYUNCU SEVİYESİ</Text>
-          <View style={styles.heroRow}><Text style={styles.level}>{player.level}</Text><View style={styles.heroCopy}><Text style={styles.title}>{player.levelTitle}</Text><Text style={styles.xp}>{player.xp.toLocaleString('tr-TR')} toplam XP</Text></View></View>
+          <View style={styles.heroRow}><Text style={styles.level}>{player.level}</Text><View style={styles.heroCopy}><Text style={styles.title}>{player.levelTitle}</Text><Text style={styles.xp}>{player.xp.toLocaleString(runtimeLocaleTag())} toplam XP</Text></View></View>
           <View style={styles.progress}><View style={[styles.progressFill, { width: `${progress}%` }]} /></View>
-          <View style={styles.progressMeta}><Text style={styles.progressText}>{(player.xp - currentFloor).toLocaleString('tr-TR')} XP</Text><Text style={styles.progressText}>{remainingXp.toLocaleString('tr-TR')} XP kaldı</Text></View>
+          <View style={styles.progressMeta}><Text style={styles.progressText}>{(player.xp - currentFloor).toLocaleString(runtimeLocaleTag())} XP</Text><Text style={styles.progressText}>{remainingXp.toLocaleString(runtimeLocaleTag())} XP kaldı</Text></View>
         </View>
 
-        <SectionTitle title="XP Kazanma Yolları" />
+        <GuideTarget id="profile.level.xpSources"><View><SectionTitle title="XP Kazanma Yolları" />
         <View style={styles.table}>
           {rewardRows.map((reward, index) => <View key={reward.reason} style={[styles.rewardRow, index > 0 && styles.rowBorder]}><View style={styles.rewardIcon}><AppIcon name="verified" size={15} color={colors.brandBlue} /></View><Text style={styles.rewardLabel}>{reward.label}</Text><Text style={styles.rewardAmount}>+{xpRewards[reward.reason]} XP</Text></View>)}
-        </View>
+        </View></View></GuideTarget>
 
         <SectionTitle title="Profil Çerçeveleri" />
         <View style={styles.frames}>
           {profileFrameUnlocks.map((unlock) => {
             const unlocked = player.unlockedProfileFrames.includes(unlock.frame);
             const selected = player.profileFrame === unlock.frame;
-            return <Pressable accessibilityLabel={`${unlock.label}${unlocked ? selected ? ' seçili' : ' seç' : ` Seviye ${unlock.level} kilitli`}`} key={unlock.frame} disabled={!unlocked} onPress={() => selectProfileFrame(unlock.frame)} style={[styles.frameRow, selected && styles.selectedFrame, !unlocked && styles.lockedFrame]}><FramePreview frame={unlock.frame} /><View style={styles.frameCopy}><Text style={styles.frameTitle}>{unlock.label}</Text><Text style={styles.frameMeta}>Seviye {unlock.level} itibarıyla açılır</Text></View>{selected ? <Text style={styles.selectedText}>KULLANILIYOR</Text> : <AppIcon name={unlocked ? 'right' : 'lock'} size={14} color={unlocked ? colors.brandBlue : colors.subtle} />}</Pressable>;
+            return <Pressable accessibilityLabel={`${unlock.label}${unlocked ? selected ? ' seçili' : ' seç' : ` Seviye ${unlock.level} kilitli`}`} key={unlock.frame} disabled={!unlocked} onPress={() => selectProfileFrame(unlock.frame)} style={[styles.frameRow, selected && styles.selectedFrame, !unlocked && styles.lockedFrame]}><PlayerAvatar style={player.avatarStyle} frame={unlock.frame} size={58} /><View style={styles.frameCopy}><Text style={styles.frameTitle}>{unlock.label}</Text><Text style={styles.frameMeta}>Seviye {unlock.level} itibarıyla açılır</Text></View>{selected ? <Text style={styles.selectedText}>KULLANILIYOR</Text> : <AppIcon name={unlocked ? 'right' : 'lock'} size={14} color={unlocked ? colors.brandBlue : colors.subtle} />}</Pressable>;
           })}
         </View>
 
@@ -58,7 +63,7 @@ export default function LevelScreen() {
           {player.xpEvents.slice(0, 10).map((event, index) => <View key={event.id} style={[styles.eventRow, index > 0 && styles.rowBorder]}><View style={styles.eventCopy}><Text style={styles.eventLabel}>{event.label}</Text><Text style={styles.eventTime}>{formatEventTime(event.createdAt)}</Text></View><Text style={styles.rewardAmount}>+{event.amount} XP</Text></View>)}
           {player.xpEvents.length === 0 && <View style={styles.empty}><Text style={styles.emptyText}>Yeni bir oyun içi işlem yaptığında XP hareketleri burada görünecek.</Text></View>}
         </View>
-      </ScrollView>
+      </GuideScrollView>
     </View>
   );
 }
@@ -67,11 +72,7 @@ function SectionTitle({ title }: { title: string }) {
   return <Text style={styles.sectionTitle}>{title}</Text>;
 }
 
-function FramePreview({ frame }: { frame: ProfileFrame }) {
-  return <View style={[styles.framePreview, frame === 'silver' && styles.silver, frame === 'gold' && styles.gold, frame === 'platinum' && styles.platinum, frame === 'legend' && styles.legend]}><Text style={styles.frameInitials}>SS</Text></View>;
-}
-
-const formatEventTime = (value: string) => new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
+const formatEventTime = (value: string) => new Intl.DateTimeFormat(runtimeLocaleTag(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
@@ -79,7 +80,7 @@ const styles = StyleSheet.create({
   hero: { padding: spacing.lg, borderTopWidth: 3, borderTopColor: colors.primary, backgroundColor: colors.brandBlue },
   heroEyebrow: { color: '#C8DCE7', fontSize: 8, fontWeight: '800', letterSpacing: 0.8 },
   heroRow: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm },
-  level: { width: 56, color: colors.surface, fontSize: 42, fontWeight: '900' },
+  level: { minWidth: 80, color: colors.surface, fontSize: 42, fontWeight: '900' },
   heroCopy: { flex: 1, marginLeft: spacing.md },
   title: { color: colors.surface, fontSize: 17, fontWeight: '800' },
   xp: { color: '#C8DCE7', fontSize: 9, marginTop: 4 },

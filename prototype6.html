@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Araç Şeması Prototipi v6 - Camlı</title>
+    <style>
+        body { background: #f5f5f5; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
+        .canvas { width: 360px; height: 470px; background: white; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        .part { stroke: #FFFFFF; stroke-width: 3.5; stroke-linejoin: round; stroke-linecap: round; fill: #DDE2E6; cursor: pointer; transition: opacity 0.2s; fill-rule: evenodd; }
+        .part:hover { opacity: 0.8; }
+        .part.painted { fill: #3B82C4; } .part.local-paint { fill: #F59232; } .part.replaced { fill: #E25241; }
+        .wheel { fill: #DDE2E6; }
+        .headlight { fill: #FFFFFF; }
+        .label { fill: #FFFFFF; font-size: 13px; font-weight: 900; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+    </style>
+</head>
+<body>
+    <div class="canvas">
+        <svg viewBox="0 0 360 470" width="100%" height="100%">
+            <!-- TEKERLEKLER -->
+            <!-- Left side wheels -->
+            <circle class="wheel" cx="62" cy="120" r="18" />
+            <circle class="wheel" cx="62" cy="340" r="18" />
+            <!-- Right side wheels -->
+            <circle class="wheel" cx="298" cy="120" r="18" />
+            <circle class="wheel" cx="298" cy="340" r="18" />
+
+            <!-- ORTA SÜTUN (Üstten Görünüş) -->
+            <path class="part" d="M 135 50 Q 180 40 225 50 A 8 8 0 0 1 225 66 Q 180 56 135 66 A 8 8 0 0 1 135 50 Z" />
+            <path class="part replaced" d="M 140 85 Q 180 75 220 85 Q 228 115 230 150 L 130 150 Q 132 115 140 85 Z" />
+            <path class="part replaced" d="M 130 150 L 230 150 Q 240 235 230 320 L 130 320 Q 120 235 130 150 Z" />
+            <path class="part" d="M 130 320 L 230 320 Q 228 355 220 385 Q 180 395 140 385 Q 132 355 130 320 Z" />
+            <path class="part" d="M 135 404 Q 180 414 225 404 A 8 8 0 0 1 225 420 Q 180 430 135 420 A 8 8 0 0 1 135 404 Z" />
+
+            <!-- FARLAR VE STOPLAR -->
+            <rect class="headlight" x="145" y="52" width="16" height="6" rx="2" />
+            <rect class="headlight" x="199" y="52" width="16" height="6" rx="2" />
+            <rect class="headlight" x="145" y="412" width="16" height="6" rx="2" />
+            <rect class="headlight" x="199" y="412" width="16" height="6" rx="2" />
+
+            <!-- SOL SÜTUN -->
+            <!-- Left Front Fender -->
+            <path class="part" d="M 100 65 L 110 105 L 120 160 L 55 160 L 58 145 A 25 25 0 0 1 58 95 L 60 70 Q 80 60 100 65 Z" />
+            <!-- Left Front Door with Window Hole -->
+            <!-- Outer: Clockwise (M 120 160 -> 122 230 -> 50 230 -> 55 160 Z) -->
+            <!-- Inner (Window): Counter-clockwise (M 110 165 -> 80 165 -> 80 225 -> 113 225 Z) -->
+            <path class="part replaced" d="
+                M 120 160 L 122 230 L 50 230 L 55 160 Z 
+                M 110 165 L 80 165 L 80 225 L 113 225 Z" />
+            <!-- Left Rear Door with Window Hole -->
+            <!-- Outer: Clockwise (M 122 230 -> 120 295 -> 50 295 -> 50 230 Z) -->
+            <!-- Inner (Window): Counter-clockwise (M 113 235 -> 80 235 -> 80 290 -> 108 290 Z) -->
+            <path class="part" d="
+                M 122 230 L 120 295 L 50 295 L 50 230 Z
+                M 113 235 L 80 235 L 80 290 L 108 290 Z" />
+            <!-- Left Rear Fender -->
+            <path class="part" d="M 120 295 L 105 355 L 100 400 Q 80 410 60 395 L 58 365 A 25 25 0 0 1 58 315 L 50 295 Z" />
+
+            <!-- SAĞ SÜTUN -->
+            <!-- Right Front Fender -->
+            <path class="part" d="M 260 65 L 250 105 L 240 160 L 305 160 L 302 145 A 25 25 0 0 0 302 95 L 300 70 Q 280 60 260 65 Z" />
+            <!-- Right Front Door with Window Hole -->
+            <path class="part replaced" d="
+                M 240 160 L 238 230 L 310 230 L 305 160 Z 
+                M 250 165 L 280 165 L 280 225 L 247 225 Z" />
+            <!-- Right Rear Door with Window Hole -->
+            <path class="part" d="
+                M 238 230 L 240 295 L 310 295 L 310 230 Z
+                M 247 235 L 280 235 L 280 290 L 252 290 Z" />
+            <!-- Right Rear Fender -->
+            <path class="part" d="M 240 295 L 255 355 L 260 400 Q 280 410 300 395 L 302 365 A 25 25 0 0 0 302 315 L 310 295 Z" />
+
+            <text x="180" y="120" class="label">D</text>
+            <text x="180" y="235" class="label">D</text>
+            <text x="85" y="195" class="label">D</text>
+            <text x="275" y="195" class="label">D</text>
+        </svg>
+    </div>
+</body>
+</html>

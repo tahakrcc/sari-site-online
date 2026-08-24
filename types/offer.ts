@@ -11,8 +11,6 @@ export type OfferEvent = {
 export type VehicleOffer = {
   id: string;
   listingId: string;
-  listingKind?: 'vehicle' | 'classified';
-  classifiedSection?: string;
   vehicleId?: string;
   buyerId: string;
   buyerName: string;
@@ -25,6 +23,9 @@ export type VehicleOffer = {
   createdAt: string;
   updatedAt: string;
   events: OfferEvent[];
+  otherAvatar?: string;
+  otherFrame?: string;
+  otherBadge?: string;
 };
 
 export type OfferResponseAction = 'accept' | 'reject' | 'counter' | 'accept_counter';

@@ -23,8 +23,9 @@ export function activeConsignmentLimit(level: number): number {
   return { 1: 15, 2: 30, 3: 60 }[galleryTier(level)];
 }
 
-export function showcaseSlots(level: number): number {
-  return { 1: 3, 2: 6, 3: 10 }[galleryTier(level)];
+// Profil ve galeri vitrini tüm seviyelerde en fazla üç araç gösterir.
+export function showcaseSlots(_level: number): number {
+  return 3;
 }
 
 export function galleryTrustScore(input: {

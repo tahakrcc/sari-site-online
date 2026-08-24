@@ -1,0 +1,115 @@
+import { useRouter } from 'expo-router';
+import { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
+
+import { AppIcon } from '@/components/ui/AppIcon';
+import { MarketHeader } from '@/components/ui/MarketHeader';
+import { ScreenState } from '@/components/ui/ScreenState';
+import { colors, radius, spacing } from '@/constants/theme';
+import { formatPrice } from '@/data/mock';
+import { useClaimWeeklyMission, useWeeklyMissions } from '@/hooks/api';
+
+export default function MissionsScreen() {
+  const router = useRouter();
+  const data = useWeeklyMissions();
+  const claim = useClaimWeeklyMission();
+  const [busy, setBusy] = useState<string | null>(null);
+
+  if (data === undefined) {
+    return <View style={styles.screen}><MarketHeader title="Haftalık Görevler" compact onBack={() => router.back()} /><View style={styles.loading}><ScreenState kind="loading" title="Görevler yükleniyor" description="Bu haftanın görevleri ve ilerlemen getiriliyor." /></View></View>;
+  }
+  if (data === null) {
+    return <View style={styles.screen}><MarketHeader title="Haftalık Görevler" compact onBack={() => router.back()} /><View style={styles.loading}><ScreenState kind="empty" icon="lock" title="Önce profilini oluştur" description="Görevler için oyuncu profilin gerekli." /></View></View>;
+  }
+
+  const onClaim = async (missionId: string) => {
+    if (busy) return;
+    setBusy(missionId);
+    try {
+      const result = await claim({ missionId });
+      Alert.alert('Görev ödülü alındı', `+${formatPrice(result.cash)} ve +${result.xp} XP hesabına eklendi.`);
+    } catch (error) {
+      Alert.alert('Ödül alınamadı', error instanceof Error ? error.message : 'Beklenmeyen bir hata oluştu.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const done = data.missions.filter((m) => m.claimed).length;
+
+  return (
+    <View style={styles.screen}>
+      <MarketHeader title="Haftalık Görevler" compact onBack={() => router.back()} />
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <View style={styles.hero}>
+          <Text style={styles.heroEyebrow}>HER HAFTA YENİLENİR</Text>
+          <Text style={styles.heroTitle}>Görevleri tamamla, ödülleri topla</Text>
+          <View style={styles.difficultyBadge}><Text style={styles.difficultyText}>GÖREV SEVİYESİ · {data.difficultyLabel.toLocaleUpperCase('tr-TR')}</Text></View>
+          <Text style={styles.heroHint}>Görevler her Pazartesi gerçek takvime göre sıfırlanır. Yeni oyuncular daha kolay hedeflerle başlar; piyasa deneyimin arttıkça görevler kademeli zorlaşır.</Text>
+          <Text style={styles.heroCount}>{done}/{data.missions.length} görev tamamlandı</Text>
+        </View>
+
+        {data.missions.map((mission) => {
+          const pct = Math.min(100, Math.round((mission.progress / mission.target) * 100));
+          const isVolume = mission.metric === 'volume';
+          const progressLabel = isVolume ? `${formatPrice(mission.progress)} / ${formatPrice(mission.target)}` : `${mission.progress} / ${mission.target}`;
+          return (
+            <View key={mission.id} style={styles.card}>
+              <View style={styles.cardTop}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.cardTitle}>{mission.title}</Text>
+                  <Text style={styles.cardDesc}>{mission.description}</Text>
+                </View>
+                <View style={styles.reward}><Text style={styles.rewardCash}>{formatPrice(mission.cash)}</Text><Text style={styles.rewardXp}>+{mission.xp} XP</Text></View>
+              </View>
+              <View style={styles.track}><View style={[styles.fill, { width: `${pct}%` as `${number}%` }, mission.completed && styles.fillDone]} /></View>
+              <View style={styles.cardBottom}>
+                <Text style={styles.progressText}>{progressLabel}</Text>
+                {mission.claimed ? (
+                  <View style={styles.claimedTag}><AppIcon name="verified" size={13} color={colors.success} /><Text style={styles.claimedText}>Alındı</Text></View>
+                ) : (
+                  <Pressable accessibilityLabel={`${mission.title} ödülünü al`} disabled={!mission.completed || busy === mission.id} onPress={() => onClaim(mission.id)} style={[styles.claimBtn, (!mission.completed || busy === mission.id) && styles.claimBtnDisabled]}>
+                    <Text style={[styles.claimBtnText, !mission.completed && styles.claimBtnTextDisabled]}>{mission.completed ? 'Ödülü Al' : 'Devam ediyor'}</Text>
+                  </Pressable>
+                )}
+              </View>
+            </View>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.background },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  content: { padding: spacing.lg, paddingBottom: spacing.xxxl, gap: spacing.sm },
+  hero: { padding: spacing.xl, borderRadius: radius.md, backgroundColor: colors.ink, marginBottom: spacing.sm },
+  heroEyebrow: { color: colors.primary, fontSize: 8, fontWeight: '900', letterSpacing: 1 },
+  heroTitle: { color: colors.surface, fontSize: 16, fontWeight: '900', marginTop: 6 },
+  difficultyBadge: { alignSelf: 'flex-start', marginTop: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: 5, borderWidth: 1, borderColor: colors.primary },
+  difficultyText: { color: colors.primary, fontSize: 8, fontWeight: '900', letterSpacing: 0.5 },
+  heroHint: { color: '#BFC6CA', fontSize: 9, lineHeight: 14, marginTop: spacing.sm },
+  heroCount: { color: colors.primary, fontSize: 10, fontWeight: '900', marginTop: spacing.md },
+  card: { padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  cardTitle: { color: colors.ink, fontSize: 12, fontWeight: '900' },
+  cardDesc: { color: colors.muted, fontSize: 9, marginTop: 3 },
+  reward: { alignItems: 'flex-end' },
+  rewardCash: { color: colors.brandBlue, fontSize: 11, fontWeight: '900' },
+  rewardXp: { color: colors.muted, fontSize: 8, fontWeight: '700', marginTop: 2 },
+  track: { height: 6, marginTop: spacing.md, backgroundColor: '#E4E8EA' },
+  fill: { height: '100%', backgroundColor: colors.brandBlue },
+  fillDone: { backgroundColor: colors.success },
+  cardBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.sm },
+  progressText: { color: colors.ink, fontSize: 9, fontWeight: '800' },
+  claimBtn: { paddingHorizontal: spacing.md, height: 34, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue },
+  claimBtnDisabled: { backgroundColor: colors.border },
+  claimBtnText: { color: colors.surface, fontSize: 9, fontWeight: '900' },
+  claimBtnTextDisabled: { color: colors.muted },
+  claimedTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  claimedText: { color: colors.success, fontSize: 9, fontWeight: '900' },
+});

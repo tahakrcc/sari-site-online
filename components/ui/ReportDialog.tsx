@@ -1,13 +1,16 @@
 import { useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { colors, spacing } from '@/constants/theme';
-import { useDidReport, useReportMutations } from '@/hooks/api';
+import { useDidReport, useDidReportContent, useReportMutations } from '@/hooks/api';
 
 const REASONS = ['Yanıltıcı bilgi / sahte ilan', 'Yanlış kategori veya konum', 'Uygunsuz içerik', 'Fiyat gerçekçi değil', 'Dolandırıcılık şüphesi', 'Diğer'];
+const CONTENT_REASONS = ['Uygunsuz ad veya açıklama', 'Taklit / yanıltıcı profil', 'Taciz veya kötüye kullanım', 'Dolandırıcılık şüphesi', 'Diğer'];
 
-export function ReportButton({ listingGameId, listingKind, style, textStyle }: { listingGameId: string; listingKind: 'vehicle' | 'classified'; style?: any; textStyle?: any }) {
+export function ReportButton({ listingGameId, style, textStyle }: { listingGameId: string; style?: any; textStyle?: any }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
@@ -19,14 +22,14 @@ export function ReportButton({ listingGameId, listingKind, style, textStyle }: {
   const send = async () => {
     if (!reason) { setError('Bir neden seçin.'); return; }
     setBusy(true); setError('');
-    try { await submit({ listingGameId, listingKind, reason, note: note.trim() || undefined }); setOpen(false); setReason(''); setNote(''); }
+    try { await submit({ listingGameId, reason, note: note.trim() || undefined }); setOpen(false); setReason(''); setNote(''); }
     catch (e) { setError(e instanceof Error ? e.message : 'Şikâyet gönderilemedi.'); }
     finally { setBusy(false); }
   };
 
   return (
     <>
-      <Pressable accessibilityLabel="İlanı şikâyet et" onPress={() => setOpen(true)} disabled={already} style={style}>
+      <Pressable accessibilityRole="button" accessibilityLabel="İlanı şikâyet et" onPress={() => setOpen(true)} disabled={already} style={style}>
         <AppIcon name="warning" size={18} color={already ? colors.subtle : colors.danger} />
         <Text style={textStyle}>{already ? 'Şikâyet Edildi' : 'Şikâyet Et'}</Text>
       </Pressable>
@@ -35,18 +38,54 @@ export function ReportButton({ listingGameId, listingKind, style, textStyle }: {
           <View style={styles.sheet}>
             <Text style={styles.title}>İlanı Şikâyet Et</Text>
             <Text style={styles.subtitle}>Neden seç, istersen açıklama ekle. İnceleme ekibine iletilir.</Text>
-            {REASONS.map((r) => <Pressable key={r} accessibilityLabel={r} onPress={() => setReason(r)} style={[styles.reason, reason === r && styles.reasonActive]}><View style={[styles.radio, reason === r && styles.radioOn]}>{reason === r ? <View style={styles.dot} /> : null}</View><Text style={styles.reasonText}>{r}</Text></Pressable>)}
+            {REASONS.map((r) => <Pressable accessibilityRole="radio" accessibilityState={{ checked: reason === r }} key={r} accessibilityLabel={r} onPress={() => setReason(r)} style={[styles.reason, reason === r && styles.reasonActive]}><View style={[styles.radio, reason === r && styles.radioOn]}>{reason === r ? <View style={styles.dot} /> : null}</View><Text style={styles.reasonText}>{r}</Text></Pressable>)}
             <TextInput accessibilityLabel="Şikâyet açıklaması" value={note} onChangeText={setNote} placeholder="Ek açıklama (isteğe bağlı)" placeholderTextColor={colors.subtle} multiline style={styles.note} />
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <View style={styles.actions}>
-              <Pressable accessibilityLabel="Vazgeç" onPress={() => setOpen(false)} style={[styles.button, styles.cancel]}><Text style={styles.cancelText}>Vazgeç</Text></Pressable>
-              <Pressable accessibilityLabel="Şikâyeti gönder" disabled={busy} onPress={send} style={[styles.button, styles.send]}><Text style={styles.sendText}>{busy ? 'Gönderiliyor…' : 'Gönder'}</Text></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Vazgeç" onPress={() => setOpen(false)} style={[styles.button, styles.cancel]}><Text style={styles.cancelText}>Vazgeç</Text></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Şikâyeti gönder" disabled={busy} onPress={send} style={[styles.button, styles.send]}><Text style={styles.sendText}>{busy ? 'Gönderiliyor…' : 'Gönder'}</Text></Pressable>
             </View>
           </View>
         </View>
       </Modal>
     </>
   );
+}
+
+export function ContentReportButton({ targetType, targetPlayerId, style, textStyle }: { targetType: 'profile' | 'gallery'; targetPlayerId: string; style?: any; textStyle?: any }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const already = useDidReportContent(targetType, targetPlayerId) ?? false;
+  const { submitContentReport } = useReportMutations();
+  const label = targetType === 'gallery' ? 'Galeriyi' : 'Profili';
+  const send = async () => {
+    if (!reason) { setError('Bir neden seçin.'); return; }
+    setBusy(true); setError('');
+    try {
+      await submitContentReport({ targetType, targetPlayerId: targetPlayerId as any, reason, note: note.trim() || undefined });
+      setOpen(false); setReason(''); setNote('');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Şikâyet gönderilemedi.'); }
+    finally { setBusy(false); }
+  };
+  return <>
+    <Pressable accessibilityRole="button" accessibilityLabel={`${label} şikâyet et`} onPress={() => setOpen(true)} disabled={already} style={style}>
+      <AppIcon name="warning" size={16} color={already ? colors.subtle : colors.danger} />
+      <Text style={textStyle}>{already ? 'Şikâyet Edildi' : `${label} Şikâyet Et`}</Text>
+    </Pressable>
+    <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+      <View style={styles.overlay}><View style={styles.sheet}>
+        <Text style={styles.title}>{label} Şikâyet Et</Text>
+        <Text style={styles.subtitle}>Neden seç, istersen açıklama ekle. İnceleme ekibine iletilir.</Text>
+        {CONTENT_REASONS.map((item) => <Pressable accessibilityRole="radio" accessibilityState={{ checked: reason === item }} key={item} accessibilityLabel={item} onPress={() => setReason(item)} style={styles.reason}><View style={[styles.radio, reason === item && styles.radioOn]}>{reason === item ? <View style={styles.dot} /> : null}</View><Text style={styles.reasonText}>{item}</Text></Pressable>)}
+        <TextInput accessibilityLabel="Şikâyet açıklaması" value={note} onChangeText={setNote} placeholder="Ek açıklama (isteğe bağlı)" placeholderTextColor={colors.subtle} multiline style={styles.note} />
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+        <View style={styles.actions}><Pressable accessibilityRole="button" accessibilityLabel="Vazgeç" onPress={() => setOpen(false)} style={[styles.button, styles.cancel]}><Text style={styles.cancelText}>Vazgeç</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Şikâyeti gönder" disabled={busy} onPress={send} style={[styles.button, styles.send]}><Text style={styles.sendText}>{busy ? 'Gönderiliyor…' : 'Gönder'}</Text></Pressable></View>
+      </View></View>
+    </Modal>
+  </>;
 }
 
 const styles = StyleSheet.create({

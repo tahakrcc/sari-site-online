@@ -1,13 +1,27 @@
+import { runtimeLocaleTag } from '@/lib/runtimeLocale';
+
 import { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { colors, spacing } from '@/constants/theme';
 import { districtsFor, formatLocation, provinces } from '@/data/locations';
+import { useLocale } from '@/providers/LocaleProvider';
 
-type Props = { value?: string; onChange: (location: string) => void; label?: string; accessibilityLabel?: string };
+type Props = {
+  value?: string;
+  onChange: (location: string) => void;
+  label?: string;
+  accessibilityLabel?: string;
+  provinceOnly?: boolean;
+  placeholder?: string;
+};
 
-export function LocationPicker({ value, onChange, label = 'KONUM', accessibilityLabel = 'Konum seç' }: Props) {
+export function LocationPicker({ value, onChange, label = 'KONUM', accessibilityLabel = 'Konum seç', provinceOnly = false, placeholder = 'İl ve ilçe seç' }: Props) {
+  const { locale } = useLocale();
+  const tr = locale === 'tr';
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<'province' | 'district'>('province');
   const [province, setProvince] = useState('');
@@ -15,13 +29,18 @@ export function LocationPicker({ value, onChange, label = 'KONUM', accessibility
 
   const districts = useMemo(() => districtsFor(province), [province]);
   const filteredProvinces = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase('tr-TR');
-    return q ? provinces.filter((p) => p.toLocaleLowerCase('tr-TR').includes(q)) : provinces;
+    const q = query.trim().toLocaleLowerCase(runtimeLocaleTag());
+    return q ? provinces.filter((p) => p.toLocaleLowerCase(runtimeLocaleTag()).includes(q)) : provinces;
   }, [query]);
 
   const openPicker = () => { setStep('province'); setProvince(''); setQuery(''); setOpen(true); };
   const pickProvince = (p: string) => {
     setProvince(p);
+    if (provinceOnly) {
+      onChange(formatLocation(p));
+      setOpen(false);
+      return;
+    }
     const list = districtsFor(p);
     if (list.length) { setStep('district'); setQuery(''); }
     else { onChange(formatLocation(p)); setOpen(false); }
@@ -31,9 +50,9 @@ export function LocationPicker({ value, onChange, label = 'KONUM', accessibility
   return (
     <View>
       {label ? <Text style={styles.label}>{label}</Text> : null}
-      <Pressable accessibilityLabel={accessibilityLabel} onPress={openPicker} style={styles.field}>
+      <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={openPicker} style={styles.field}>
         <AppIcon name="location" size={16} color={colors.brandBlue} />
-        <Text style={[styles.fieldText, !value && styles.placeholder]}>{value || 'İl ve ilçe seç'}</Text>
+        <Text style={[styles.fieldText, !value && styles.placeholder]}>{value || placeholder}</Text>
         <AppIcon name="right" size={14} color={colors.subtle} />
       </Pressable>
 
@@ -41,18 +60,18 @@ export function LocationPicker({ value, onChange, label = 'KONUM', accessibility
         <View style={styles.overlay}>
           <View style={styles.sheet}>
             <View style={styles.header}>
-              {step === 'district' ? <Pressable accessibilityLabel="İl seçimine dön" onPress={() => setStep('province')} style={styles.back}><AppIcon name="back" size={18} color={colors.surface} /></Pressable> : null}
-              <Text style={styles.headerTitle}>{step === 'province' ? 'İl Seç' : `${province} · İlçe Seç`}</Text>
-              <Pressable accessibilityLabel="Kapat" onPress={() => setOpen(false)}><Text style={styles.close}>Kapat</Text></Pressable>
+              {step === 'district' ? <Pressable accessibilityRole="button" accessibilityLabel="İl seçimine dön" onPress={() => setStep('province')} style={styles.back}><AppIcon name="back" size={18} color={colors.surface} /></Pressable> : null}
+              <Text style={styles.headerTitle}>{step === 'province' ? (tr ? 'İl Seç' : 'Select Province') : `${province} · ${tr ? 'İlçe Seç' : 'Select District'}`}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={tr ? 'Kapat' : 'Close'} onPress={() => setOpen(false)}><Text style={styles.close}>{tr ? 'Kapat' : 'Close'}</Text></Pressable>
             </View>
             {step === 'province' ? (
-              <View style={styles.search}><AppIcon name="search" size={15} color={colors.muted} /><TextInput accessibilityLabel="İl ara" value={query} onChangeText={setQuery} placeholder="İl ara" placeholderTextColor={colors.subtle} style={styles.searchInput} /></View>
+              <View style={styles.search}><AppIcon name="search" size={15} color={colors.muted} /><TextInput accessibilityLabel={tr ? 'İl ara' : 'Search province'} value={query} onChangeText={setQuery} placeholder={tr ? 'İl ara' : 'Search province'} placeholderTextColor={colors.subtle} style={styles.searchInput} /></View>
             ) : null}
             <ScrollView contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled">
               {step === 'province'
-                ? filteredProvinces.map((p) => <Pressable key={p} accessibilityLabel={`${p} ili`} onPress={() => pickProvince(p)} style={styles.row}><Text style={styles.rowText}>{p}</Text><AppIcon name="right" size={13} color={colors.subtle} /></Pressable>)
-                : [<Pressable key="__all" accessibilityLabel={`${province} tümü`} onPress={() => pickDistrict(undefined)} style={styles.row}><Text style={[styles.rowText, styles.allText]}>Tüm {province}</Text></Pressable>,
-                   ...districts.map((d) => <Pressable key={d} accessibilityLabel={`${d} ilçesi`} onPress={() => pickDistrict(d)} style={styles.row}><Text style={styles.rowText}>{d}</Text></Pressable>)]}
+                ? filteredProvinces.map((p) => <Pressable accessibilityRole="button" key={p} accessibilityLabel={`${p} ili`} onPress={() => pickProvince(p)} style={styles.row}><Text style={styles.rowText}>{p}</Text><AppIcon name="right" size={13} color={colors.subtle} /></Pressable>)
+                : [<Pressable accessibilityRole="button" key="__all" accessibilityLabel={`${province} ${tr ? 'tümü' : 'all'}`} onPress={() => pickDistrict(undefined)} style={styles.row}><Text style={[styles.rowText, styles.allText]}>{tr ? `Tüm ${province}` : `All ${province}`}</Text></Pressable>,
+                   ...districts.map((d) => <Pressable accessibilityRole="button" key={d} accessibilityLabel={`${d} ilçesi`} onPress={() => pickDistrict(d)} style={styles.row}><Text style={styles.rowText}>{d}</Text></Pressable>)]}
             </ScrollView>
           </View>
         </View>

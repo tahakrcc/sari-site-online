@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Platform } from 'react-native';
+import { useEffect, useState } from 'react';
+import { View, StyleSheet, Platform } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Battery from 'expo-battery';
 import { colors } from '@/constants/theme';
-import { gameClock, gameDateNumeric, gameWeekday } from '@/data/gameTime';
+import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
 export function SystemStatusBar() {
   const insets = useSafeAreaInsets();
@@ -36,17 +37,17 @@ export function SystemStatusBar() {
     };
     initBattery();
 
-    // Initialize Game Time
     const updateTime = () => {
-      const now = Date.now();
       if (isMounted) {
-        // e.g. "11.05.2033 Çar 06:16"
-        const shortDay = gameWeekday(now).slice(0, 3);
-        setTime(`${gameDateNumeric(now)} ${shortDay} ${gameClock(now)}`);
+        setTime(new Intl.DateTimeFormat(runtimeLocaleTag(), {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        }).format(new Date()));
       }
     };
     updateTime();
-    const timeInterval = setInterval(updateTime, 1000);
+    const timeInterval = setInterval(updateTime, 30_000);
 
     return () => {
       isMounted = false;
@@ -62,11 +63,8 @@ export function SystemStatusBar() {
   return (
     <View style={[styles.container, { paddingTop }]}>
       <View style={styles.content}>
-        <Text style={styles.time}>{time}</Text>
         <View style={styles.right}>
-          {batteryLevel !== null && (
-            <Text style={styles.batteryText}>{Math.round(batteryLevel * 100)}%</Text>
-          )}
+          <Text style={styles.time}>{time}</Text>
           <View style={styles.batteryOutline}>
             <View
               style={[
@@ -84,21 +82,22 @@ export function SystemStatusBar() {
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: '#2D2D2D', // Match MarketHeader background
+    backgroundColor: '#000000', // Match MarketHeader background
     zIndex: 9999,
   },
   content: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     paddingHorizontal: 16,
     paddingBottom: 4,
     height: 24, // Thinner height
   },
   time: {
     color: colors.surface,
-    fontSize: 12, // Slightly smaller text
+    fontSize: 11,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   right: {
     flexDirection: 'row',

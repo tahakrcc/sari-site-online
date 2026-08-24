@@ -34,6 +34,25 @@ export const radius = {
   pill: 999,
 } as const;
 
+// Mobil ekranlarda tekrar kullanılacak okunabilirlik ve dokunma standartları.
+// Eski ekranlar aşamalı olarak bu değerleri kullanacak; böylece tasarım dili
+// tek seferde kırılmadan ortak bir ölçeğe taşınabilir.
+export const typography = {
+  caption: 11,
+  meta: 12,
+  body: 14,
+  bodyStrong: 14,
+  section: 16,
+  title: 20,
+  display: 28,
+} as const;
+
+export const controlSize = {
+  touch: 44,
+  input: 48,
+  button: 50,
+} as const;
+
 export const shadow = {
   boxShadow: '0 1px 3px rgba(17, 17, 17, 0.04)',
 } as const;

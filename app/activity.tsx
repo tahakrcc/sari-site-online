@@ -1,13 +1,14 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { useMarketActivity } from '@/hooks/useMarketActivity';
-import { formatGameRelative } from '@/data/gameTime';
+import { formatRelativeTime } from '@/lib/dateTime';
 
 export default function MarketActivityScreen() {
   const router = useRouter();
@@ -26,8 +27,8 @@ export default function MarketActivityScreen() {
       <ScrollView contentContainerStyle={styles.content}>
         {activity.map((item) => (
           <Pressable accessibilityLabel={`${item.text} aracını aç`} key={item.id} onPress={() => router.push(`/vehicle/${item.vehicleId}`)} style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
-            <View style={[styles.icon, item.type === 'sale' ? styles.saleIcon : styles.listingIcon]}><AppIcon name={item.type === 'sale' ? 'verified' : item.type === 'auction' ? 'bell' : 'document'} size={18} color={item.type === 'sale' ? colors.success : item.type === 'auction' ? colors.primaryDark : colors.brandBlue} /></View>
-            <View style={styles.copy}><View style={styles.titleRow}><Text style={[styles.accent, item.type === 'listing' && styles.listingAccent]}>{item.accent}</Text><Text style={styles.time}>{formatGameRelative(Date.parse(item.occurredAt), now)}</Text></View><Text style={styles.text}>{item.text}</Text><Text style={styles.price}>{formatPrice(item.price)}</Text></View>
+            <View style={[styles.icon, item.type === 'sale' ? styles.saleIcon : styles.listingIcon]}><AppIcon name={item.type === 'sale' ? 'verified' : 'document'} size={18} color={item.type === 'sale' ? colors.success : colors.brandBlue} /></View>
+            <View style={styles.copy}><View style={styles.titleRow}><Text style={[styles.accent, item.type === 'listing' && styles.listingAccent]}>{item.accent}</Text><Text style={styles.time}>{formatRelativeTime(Date.parse(item.occurredAt), now)}</Text></View><Text style={styles.text}>{item.text}</Text><Text style={styles.price}>{formatPrice(item.price)}</Text></View>
             <AppIcon name="right" size={14} color={colors.subtle} />
           </Pressable>
         ))}

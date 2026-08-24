@@ -5,9 +5,11 @@ export type PlayerAchievement = {
   unlockedAt?: string;
 };
 
-export type ProfileFrame = 'standard' | 'silver' | 'gold' | 'platinum' | 'legend';
+export type ProfileFrame = 'standard' | 'silver' | 'gold' | 'platinum' | 'legend' | 'admin';
+export type { AvatarStyle } from '@/lib/avatarProgression';
+import type { AvatarStyle } from '@/lib/avatarProgression';
 
-export type PlayerXpReason = 'purchase' | 'sale' | 'first_sale' | 'inspection' | 'auction_win' | 'sales_milestone' | 'achievement';
+export type PlayerXpReason = 'purchase' | 'sale' | 'first_sale' | 'inspection' | 'sales_milestone' | 'achievement';
 
 export type PlayerXpEvent = {
   id: string;
@@ -32,10 +34,12 @@ export type PlayerStats = {
 
 export type Player = {
   id: string;
-  role: 'player' | 'admin';
+  role: 'player' | 'admin' | 'owner';
   displayName: string;
   username: string;
   avatarInitials: string;
+  avatarStyle: AvatarStyle;
+  unlockedAvatarStyles: AvatarStyle[];
   city: string;
   balance: number;
   level: number;
@@ -49,11 +53,17 @@ export type Player = {
   achievements: PlayerAchievement[];
   profileFrame: ProfileFrame;
   unlockedProfileFrames: ProfileFrame[];
+  equippedBadgeId?: string;
+  temporaryBadgeId?: string;
+  temporaryBadgeExpiresAt?: number;
   xpEvents: PlayerXpEvent[];
   gallery?: PlayerGallery;
   garageContestAwards: GarageContestAward[];
   ownedVehicleIds: string[];
   showcaseVehicleIds: string[];
+  locale?: 'tr' | 'en';
+  tutorialVersion?: number;
+  tutorialCompletedSteps?: string[];
 };
 
 export type PublicPlayerProfile = {
@@ -61,6 +71,7 @@ export type PublicPlayerProfile = {
   displayName: string;
   username: string;
   avatarInitials: string;
+  avatarStyle: AvatarStyle;
   city: string;
   level: number;
   levelTitle: string;

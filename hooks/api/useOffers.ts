@@ -13,6 +13,9 @@ const toVehicleOffer = (offer: any): VehicleOffer => ({
     ...event,
     createdAt: new Date(event.createdAt).toISOString(),
   })),
+  otherAvatar: offer.otherAvatar,
+  otherFrame: offer.otherFrame,
+  otherBadge: offer.otherBadge,
 });
 
 export function useOffersForListing(listingId?: string): VehicleOffer[] {
@@ -23,6 +26,11 @@ export function useOffersForListing(listingId?: string): VehicleOffer[] {
 export function useMyOffers(): VehicleOffer[] {
   const offers = useQuery(api.offers.mine);
   return (offers ?? []).map(toVehicleOffer);
+}
+
+export function useMyOffersState() {
+  const offers = useQuery(api.offers.mine);
+  return { items: (offers ?? []).map(toVehicleOffer), isLoading: offers === undefined };
 }
 
 export function useOfferMutations() {

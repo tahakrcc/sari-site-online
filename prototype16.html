@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Nihai Sahibinden Kopyası - Prototip 16</title>
+<style>
+  :root {
+    --bg:#fffdf0; --border:#efd46a; --text:#333; --orange:#ff983f; --blue:#3a83c6; --red:#ff5b3f; --gray:#DDE2E6;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#f5f5f5; font-family:Arial, Helvetica, sans-serif; color:var(--text); }
+  .wrap { width:min(1130px, calc(100vw - 32px)); margin:32px auto; }
+  .section-title { color:#0099e5; font-size:14px; font-weight:700; margin-bottom:8px; }
+  .card { background:var(--bg); border:1px solid var(--border); min-height:495px; display:grid; grid-template-columns: 390px 1fr; gap:55px; padding:38px 50px 26px; }
+  .legend { display:flex; align-items:center; gap:14px; margin-bottom:12px; font-size:12px; font-weight:700; white-space:nowrap; }
+  .legend-item { display:flex; align-items:center; gap:6px; }
+  .swatch { width:18px; height:18px; display:inline-block; }
+  .gray { background:#aaa; } .orange { background:var(--orange); } .blue { background:var(--blue); } .red { background:var(--red); }
+  .car-stage { position:relative; width:325px; margin-top:6px; }
+
+  /* SVG STİLLERİ */
+  .canvas { width: 100%; height: auto; display: block; }
+  .part { stroke: #FFFFFF; stroke-width: 4.5; stroke-linejoin: round; stroke-linecap: round; fill: var(--gray); cursor: pointer; transition: fill 0.2s, opacity 0.2s; }
+  .part:hover { opacity: 0.8; }
+  .wheel { fill: #DDE2E6; stroke: #FFFFFF; stroke-width: 2.5; pointer-events: none; }
+  
+  /* DURUM RENKLERİ */
+  .part[data-state="original"] { fill: var(--gray); }
+  .part[data-state="local"] { fill: var(--orange); }
+  .part[data-state="paint"] { fill: var(--blue); }
+  .part[data-state="changed"] { fill: var(--red); }
+
+  /* ETİKETLER (D, B, L) */
+  .badge { display: none; pointer-events: none; }
+  .badge[data-state="changed"], .badge[data-state="paint"], .badge[data-state="local"] { display: block; }
+  .badge-bg { fill: #fff; }
+  .badge-bg[data-state="changed"] { fill: var(--red); }
+  .badge-bg[data-state="paint"] { fill: var(--blue); }
+  .badge-bg[data-state="local"] { fill: var(--orange); }
+  .badge-text { fill: #FFFFFF; font-size: 11px; font-weight: bold; text-anchor: middle; dominant-baseline: central; font-family: Arial, sans-serif; }
+
+  .side { padding-top:7px; font-size:13px; }
+  .side-title { display:flex; align-items:center; gap:8px; font-weight:700; margin-bottom:13px; }
+  .side-title .tiny { width:8px;height:8px;background:var(--red); }
+  #changedList { margin:0; padding-left:18px; line-height:2; }
+
+  .popup { position:fixed; z-index:1000; display:none; min-width:175px; padding:8px; border:1px solid #cfcfcf; border-radius:6px; background:#fff; box-shadow:0 10px 30px rgba(0,0,0,.18); }
+  .popup strong { display:block; padding:7px 8px 8px; font-size:13px; }
+  .popup button { width:100%; display:flex; align-items:center; gap:8px; border:0; background:#fff; border-radius:4px; padding:8px; cursor:pointer; text-align:left; font-size:13px; }
+  .popup button:hover { background:#f3f3f3; }
+  .dot { width:11px; height:11px; display:inline-block; }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <div class="section-title">Boyalı veya Değişen Parça (Orijinal Kopyası)</div>
+  <section class="card">
+    <div>
+      <div class="car-stage" id="stage">
+        <svg viewBox="0 0 360 470" class="canvas">
+          <!-- TEKERLEKLER -->
+          <circle cx="55" cy="110" r="22" class="wheel" />
+          <circle cx="55" cy="360" r="22" class="wheel" />
+          <circle cx="305" cy="110" r="22" class="wheel" />
+          <circle cx="305" cy="360" r="22" class="wheel" />
+
+          <!-- ORTA SÜTUN -->
+          <path id="Ön Tampon" class="part" fill-rule="evenodd" data-state="original" d="M 125 35 Q 180 25 235 35 Q 240 45 235 50 Q 180 40 125 50 Q 120 45 125 35 Z M 140 40 L 160 40 L 160 45 L 140 45 Z M 200 40 L 220 40 L 220 45 L 200 45 Z" />
+          <path id="Motor Kaputu" class="part" data-state="original" d="M 130 55 Q 180 45 230 55 L 240 145 Q 180 135 120 145 Z" />
+          <path id="Tavan" class="part" data-state="original" d="M 122 155 Q 180 145 238 155 Q 248 245 238 335 Q 180 345 122 335 Q 112 245 122 155 Z" />
+          <path id="Bagaj Kapağı" class="part" data-state="original" d="M 120 345 Q 180 335 240 345 L 230 415 Q 180 425 130 415 Z" />
+          <path id="Arka Tampon" class="part" fill-rule="evenodd" data-state="original" d="M 125 425 Q 180 435 235 425 Q 240 435 235 440 Q 180 450 125 440 Q 120 435 125 425 Z M 140 430 L 160 430 L 160 435 L 140 435 Z M 200 430 L 220 430 L 220 435 L 200 435 Z" />
+
+          <!-- SOL SÜTUN -->
+          <path id="Sol Ön Çamurluk" class="part" data-state="original" d="M 124 55 L 115 130 Q 125 137 114 145 L 40 145 L 45 135 A 25 25 0 0 0 45 85 L 60 55 Z" />
+          <path id="Sol Ön Kapı" class="part" fill-rule="evenodd" data-state="paint" d="M 116 155 L 40 155 Q 35 200 35 245 L 111 245 Q 115 200 116 155 Z M 108 165 L 60 165 Q 56 200 55 235 L 103 235 Z" />
+          <path id="Sol Arka Kapı" class="part" fill-rule="evenodd" data-state="paint" d="M 111 255 L 35 255 Q 35 300 40 335 L 116 335 Q 115 300 111 255 Z M 103 265 L 55 265 Q 56 300 60 325 L 108 325 Z" />
+          <path id="Sol Arka Çamurluk" class="part" data-state="original" d="M 116 345 L 40 345 L 42 350 A 25 25 0 0 0 42 390 L 60 415 L 124 415 Z" />
+
+          <!-- SAĞ SÜTUN -->
+          <path id="Sağ Ön Çamurluk" class="part" data-state="original" d="M 236 55 L 245 130 Q 235 137 246 145 L 320 145 L 315 135 A 25 25 0 0 1 315 85 L 300 55 Z" />
+          <path id="Sağ Ön Kapı" class="part" fill-rule="evenodd" data-state="paint" d="M 244 155 L 320 155 Q 325 200 325 245 L 249 245 Q 245 200 244 155 Z M 252 165 L 300 165 Q 304 200 305 235 L 257 235 Z" />
+          <path id="Sağ Arka Kapı" class="part" fill-rule="evenodd" data-state="paint" d="M 249 255 L 325 255 Q 325 300 320 335 L 244 335 Q 245 300 249 255 Z M 257 265 L 305 265 Q 304 300 300 325 L 252 325 Z" />
+          <path id="Sağ Arka Çamurluk" class="part" data-state="original" d="M 244 345 L 320 345 L 318 350 A 25 25 0 0 1 318 390 L 300 415 L 236 415 Z" />
+
+          <!-- ROZETLER -->
+          <g class="badge" id="badge-Sol Ön Kapı" data-state="paint"><circle class="badge-bg" data-state="paint" cx="65" cy="200" r="10"/><text x="65" y="201" class="badge-text" id="text-Sol Ön Kapı">B</text></g>
+          <g class="badge" id="badge-Sol Arka Kapı" data-state="paint"><circle class="badge-bg" data-state="paint" cx="65" cy="290" r="10"/><text x="65" y="291" class="badge-text" id="text-Sol Arka Kapı">B</text></g>
+          <g class="badge" id="badge-Sağ Ön Kapı" data-state="paint"><circle class="badge-bg" data-state="paint" cx="295" cy="200" r="10"/><text x="295" y="201" class="badge-text" id="text-Sağ Ön Kapı">B</text></g>
+          <g class="badge" id="badge-Sağ Arka Kapı" data-state="paint"><circle class="badge-bg" data-state="paint" cx="295" cy="290" r="10"/><text x="295" y="291" class="badge-text" id="text-Sağ Arka Kapı">B</text></g>
+        </svg>
+      </div>
+    </div>
+    <aside class="side"><div class="side-title"><span class="tiny"></span>Değişen Parçalar</div><ul id="changedList"></ul></aside>
+  </section>
+</div>
+
+<div class="popup" id="popup">
+  <strong id="popupTitle">Parça</strong>
+  <button data-state="original"><span class="dot gray"></span>Orijinal</button>
+  <button data-state="local"><span class="dot orange"></span>Lokal Boyalı</button>
+  <button data-state="paint"><span class="dot blue"></span>Boyalı</button>
+  <button data-state="changed"><span class="dot red"></span>Değişen</button>
+</div>
+
+<script>
+const popup = document.getElementById("popup");
+const popupTitle = document.getElementById("popupTitle");
+const list = document.getElementById("changedList");
+let currentPartId = null;
+
+const labelMap = { "original": "", "local": "L", "paint": "B", "changed": "D" };
+
+document.querySelectorAll(".part").forEach(path => {
+  path.addEventListener("click", e => {
+    currentPartId = path.id;
+    popupTitle.textContent = currentPartId;
+    popup.style.display = "block";
+    popup.style.left = Math.min(e.clientX + 12, innerWidth - 190) + "px";
+    popup.style.top = Math.min(e.clientY + 12, innerHeight - 220) + "px";
+    e.stopPropagation();
+  });
+});
+
+document.querySelectorAll("#popup button").forEach(btn => {
+  btn.addEventListener("click", e => {
+    if (!currentPartId) return;
+    const newState = btn.dataset.state;
+    document.getElementById(currentPartId).setAttribute("data-state", newState);
+    const badgeEl = document.getElementById("badge-" + currentPartId);
+    if(badgeEl) {
+      badgeEl.setAttribute("data-state", newState);
+      const badgeBg = badgeEl.querySelector('.badge-bg');
+      if(badgeBg) badgeBg.setAttribute("data-state", newState);
+      const badgeText = document.getElementById("text-" + currentPartId);
+      if(badgeText) badgeText.textContent = labelMap[newState];
+    }
+    renderList();
+    popup.style.display = "none";
+    e.stopPropagation();
+  });
+});
+
+document.addEventListener("click", e => { if (!popup.contains(e.target)) popup.style.display = "none"; });
+
+function renderList(){
+  list.innerHTML = "";
+  document.querySelectorAll(".part").forEach(path => {
+    if (path.getAttribute("data-state") === "changed") {
+      const li = document.createElement("li");
+      li.textContent = path.id;
+      list.appendChild(li);
+    }
+  });
+}
+renderList();
+</script>
+</body>
+</html>
