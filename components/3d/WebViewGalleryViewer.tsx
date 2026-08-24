@@ -85,6 +85,7 @@ function mat(color, rough, metal, opts){
   return m;
 }
 function box(w,h,d,material){ return new THREE.Mesh(new THREE.BoxGeometry(w,h,d), material); }
+function at(mesh,x,y,z){ mesh.position.set(x,y,z); return mesh; }
 function textPlane(text, w, h, fontSize, color, bgc){
   const cv = document.createElement('canvas'); cv.width = 1024; cv.height = Math.round(1024*h/w);
   const ctx = cv.getContext('2d');
@@ -115,23 +116,23 @@ const ground = box(200,0.1,200, mat(0x151518,0.9,0.2)); ground.position.y=-0.05;
 const building = new THREE.Group(); building.position.z = -5; scene.add(building);
 const sr = new THREE.Group(); sr.position.z = -d/2; building.add(sr);
 
-sr.add(Object.assign(box(w,0.02,d, mat(0xc0c5ce,0.2,0.1)), { position: new THREE.Vector3(0,0.01,0) }));
-sr.add(Object.assign(box(w,h,0.5, wallMat()), { position:new THREE.Vector3(0,h2,-d2) }));
-sr.add(Object.assign(box(0.5,h,d, wallMat()), { position:new THREE.Vector3(-w2,h2,0) }));
-sr.add(Object.assign(box(0.5,h,d, wallMat()), { position:new THREE.Vector3(w2,h2,0) }));
-sr.add(Object.assign(box(w+1,0.5,d+1, roofMat()), { position:new THREE.Vector3(0,h,0) }));
-sr.add(Object.assign(box(w+1,0.5,3, roofMat()), { position:new THREE.Vector3(0,h,d2+1.5) }));
-sr.add(Object.assign(box(0.8,h,0.8, pillarMat()), { position:new THREE.Vector3(-w2,h2,d2) }));
-sr.add(Object.assign(box(0.8,h,0.8, pillarMat()), { position:new THREE.Vector3(w2,h2,d2) }));
-sr.add(Object.assign(box(w-0.5,h-0.2,0.1, glassMat()), { position:new THREE.Vector3(0,h2,d2-0.2) }));
-sr.add(Object.assign(box(w,0.15,0.2, frameMat()), { position:new THREE.Vector3(0,0.2,d2-0.2) }));
-if (T.second) sr.add(Object.assign(box(w,0.3,0.2, frameMat()), { position:new THREE.Vector3(0,h/2,d2-0.2) }));
-sr.add(Object.assign(box(w,0.2,0.2, frameMat()), { position:new THREE.Vector3(0,h-0.2,d2-0.2) }));
-for (let i=0;i<cols-1;i++) sr.add(Object.assign(box(0.15,h,0.2, frameMat()), { position:new THREE.Vector3(-w2+(i+1)*(w/cols),h2,d2-0.2) }));
+sr.add(at(box(w,0.02,d, mat(0xc0c5ce,0.2,0.1)), 0,0.01,0));
+sr.add(at(box(w,h,0.5, wallMat()), 0,h2,-d2));
+sr.add(at(box(0.5,h,d, wallMat()), -w2,h2,0));
+sr.add(at(box(0.5,h,d, wallMat()), w2,h2,0));
+sr.add(at(box(w+1,0.5,d+1, roofMat()), 0,h,0));
+sr.add(at(box(w+1,0.5,3, roofMat()), 0,h,d2+1.5));
+sr.add(at(box(0.8,h,0.8, pillarMat()), -w2,h2,d2));
+sr.add(at(box(0.8,h,0.8, pillarMat()), w2,h2,d2));
+sr.add(at(box(w-0.5,h-0.2,0.1, glassMat()), 0,h2,d2-0.2));
+sr.add(at(box(w,0.15,0.2, frameMat()), 0,0.2,d2-0.2));
+if (T.second) sr.add(at(box(w,0.3,0.2, frameMat()), 0,h/2,d2-0.2));
+sr.add(at(box(w,0.2,0.2, frameMat()), 0,h-0.2,d2-0.2));
+for (let i=0;i<cols-1;i++) sr.add(at(box(0.15,h,0.2, frameMat()), -w2+(i+1)*(w/cols),h2,d2-0.2));
 // resepsiyon
 const desk = box(3,1,0.8, mat(0x3d2b1f,0.8,0.1)); desk.position.set(0,0.5,-d2+2); sr.add(desk);
 // tabela arka plaka + isim
-sr.add(Object.assign(box(w*0.4,1.2,0.2, mat(0x111111,0.8,0.1)), { position:new THREE.Vector3(0,h+0.8,d2+1.6) }));
+sr.add(at(box(w*0.4,1.2,0.2, mat(0x111111,0.8,0.1)), 0,h+0.8,d2+1.6));
 const sign = textPlane(D.name.toUpperCase(), Math.min(w*0.4,10), 1.0, 0, '#ffffff', null);
 sign.position.set(0,h+0.8,d2+1.75); sr.add(sign);
 // iç ışıklar
@@ -161,9 +162,9 @@ if (cust.includes('roof-flag')){
 }
 if (cust.includes('annex')){
   const g = new THREE.Group(); g.position.set(w2+4.4,0,-0.4);
-  g.add(Object.assign(box(6.2,2.7,d*0.72, mat(0x202328,0.65,0.1)), { position:new THREE.Vector3(0,1.35,0) }));
-  g.add(Object.assign(box(5.55,2.25,0.08, glassMat()), { position:new THREE.Vector3(0,1.35,d*0.36+0.03) }));
-  g.add(Object.assign(box(6.5,0.25,d*0.78, roofMat()), { position:new THREE.Vector3(0,2.85,0) }));
+  g.add(at(box(6.2,2.7,d*0.72, mat(0x202328,0.65,0.1)), 0,1.35,0));
+  g.add(at(box(5.55,2.25,0.08, glassMat()), 0,1.35,d*0.36+0.03));
+  g.add(at(box(6.5,0.25,d*0.78, roofMat()), 0,2.85,0));
   sr.add(g);
 }
 
