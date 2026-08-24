@@ -4,29 +4,34 @@ type Props = {
   size?: number;
 };
 
-const newLogo = require('../../assets/images/logo-sari-araba-yeni.png');
+// Yeni marka görselleri (2026-08 güncellemesi):
+// - brandSymbol: dairesel amblem (araba + fiyat etiketi), 1:1 kare — küçük marka işareti.
+// - brandHeader: amblem + "SARI ARABA" yazısı, ~3.2:1 geniş — login/başlık logosu.
+const brandSymbol = require('../../assets/images/brand-symbol.png');
+const brandHeader = require('../../assets/images/brand-header.png');
 
 export function BrandMark({ size = 38 }: Props) {
   return (
     <Image
       accessibilityLabel="Sarı Araba logosu"
       resizeMode="contain"
-      source={newLogo}
-      style={{ width: size * 2, height: size }}
+      source={brandSymbol}
+      style={{ width: size, height: size }}
     />
   );
 }
 
 export function BrandHeaderLogo({ height = 40, style }: { height?: number; style?: StyleProp<ImageStyle> }) {
-  // Görselin oranı tam olarak 2:1 (1774x887). Bu oranı koruyarak boyut veriyoruz.
-  const imgHeight = height * 1.5; // 60
-  const imgWidth = imgHeight * 2; // 120
+  // brand-header oranı ~3.2:1. Yüksekliği verip genişliği orana göre ayarlıyoruz;
+  // resizeMode="contain" ile her koşulda oranını korur.
+  const imgHeight = height * 1.5;
+  const imgWidth = imgHeight * 3.2;
 
   return (
     <Image
       accessibilityLabel="Sarı Araba logosu"
       resizeMode="contain"
-      source={newLogo}
+      source={brandHeader}
       style={[{ width: imgWidth, height: imgHeight, marginLeft: -8 }, style]}
     />
   );

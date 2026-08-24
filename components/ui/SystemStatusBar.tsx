@@ -65,9 +65,6 @@ export function SystemStatusBar() {
       <View style={styles.content}>
         <View style={styles.right}>
           <Text style={styles.time}>{time}</Text>
-          {batteryLevel !== null && (
-            <Text style={styles.batteryText}>{Math.round(batteryLevel * 100)}%</Text>
-          )}
           <View style={styles.batteryOutline}>
             <View
               style={[
