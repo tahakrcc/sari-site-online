@@ -9,7 +9,7 @@ import { ThreeBoundary } from '../3d/ThreeBoundary';
 import { AppIcon } from '@/components/ui/AppIcon';
 import { colors, spacing } from '@/constants/theme';
 
-// 3D (expo-gl) native release'de çöküyor; native'de 3D yerine statik bina ikonu.
+// 3D (expo-gl) native'de çöküyor (three.js RN'de dokuları yükleyemiyor); native'de statik.
 const ENABLE_3D = Platform.OS === 'web';
 
 const TIERS = [

@@ -132,6 +132,7 @@ export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, 
   // 3D (expo-gl/three) native release build'inde JS-fatal çökmeye yol açıyor
   // (bkz. memory: 3d-expo-gl-release-crash). Native'de 3D render EDİLMEZ; statik
   // yer tutucu gösterilir. 3D yalnızca web'de çalışır (admin foto üretimi de web'de).
+  // r3f Canvas yalnızca web'de. Native'de statik (araç "3D Gör" WebView kullanır; bkz. Vehicle3DModal).
   if (Platform.OS !== 'web') {
     return (
       <View ref={ref} collapsable={false} style={[styles.container, { backgroundColor: effectiveBg }, style]}>

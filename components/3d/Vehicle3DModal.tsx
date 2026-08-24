@@ -1,9 +1,10 @@
-import { Modal, View, Pressable, ActivityIndicator, StyleSheet } from 'react-native';
+import { Modal, View, Pressable, ActivityIndicator, StyleSheet, Platform } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { AppIcon } from '@/components/ui/AppIcon';
 import { VehicleCanvas } from './VehicleCanvas';
+import { WebViewVehicleViewer } from './WebViewVehicleViewer';
 import { vehicleModelSlug } from '@/data/catalog';
-import { useVehicleModelSource } from '@/hooks/useVehicleModel';
+import { useVehicleModelSource, useModelUrl } from '@/hooks/useVehicleModel';
 import { colors, spacing } from '@/constants/theme';
 
 type Props = {
@@ -20,9 +21,13 @@ type Props = {
 // Convex'ten indirilir/render edilir — hiçbir ekran açılışında otomatik yüklenmez.
 export function Vehicle3DModal({ visible, onClose, brand, model, model3dSlug, condition }: Props) {
   const slug = model3dSlug ?? vehicleModelSlug(brand, model);
+  // Web'de r3f Canvas (yerel dosya), native'de WebView + model-viewer (Convex URL).
   // Kaynak yalnızca modal açıkken çözülür (kapalıyken indirme yok).
-  const source = useVehicleModelSource(visible ? slug : undefined);
+  const isWeb = Platform.OS === 'web';
+  const source = useVehicleModelSource(visible && isWeb ? slug : undefined);
+  const remoteUrl = useModelUrl(visible && !isWeb ? slug : undefined);
   const unavailable = visible && slug === undefined;
+  const ready = isWeb ? !!source : !!remoteUrl;
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -38,14 +43,20 @@ export function Vehicle3DModal({ visible, onClose, brand, model, model3dSlug, co
         </View>
 
         <View style={styles.stage}>
-          {visible && !unavailable ? <VehicleCanvas brand={brand} model={model} model3dSlug={model3dSlug} condition={condition} autoRotate quality="high" /> : null}
+          {visible && !unavailable ? (
+            isWeb ? (
+              <VehicleCanvas brand={brand} model={model} model3dSlug={model3dSlug} condition={condition} autoRotate quality="high" />
+            ) : (
+              <WebViewVehicleViewer glbUrl={remoteUrl} />
+            )
+          ) : null}
 
           {unavailable ? (
             <View style={styles.overlay}>
               <AppIcon name="close" size={28} color={colors.subtle} />
               <Text style={styles.overlayText}>Bu araç için 3D model bulunmuyor.</Text>
             </View>
-          ) : !source ? (
+          ) : !ready ? (
             <View style={styles.overlay} pointerEvents="none">
               <ActivityIndicator color={colors.brandBlue} />
               <Text style={styles.overlayText}>3D model yükleniyor…</Text>
