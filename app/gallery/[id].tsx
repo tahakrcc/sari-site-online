@@ -136,6 +136,9 @@ export default function GalleryProfileScreen() {
     .filter((vehicle) => vehicle?.currentOwner.id === id);
   const rating = (ownerProfile as any)?.rating ?? 5.0;
 
+  // 3D hero'ya dokunulurken sayfanın (FlatList) kaymasını engelle.
+  const [heroActive, setHeroActive] = useState(false);
+
   return (
     <View style={styles.screen}>
       <MarketHeader title={gallery?.name ?? "Galeri"} compact onBack={() => router.back()} />
@@ -143,6 +146,7 @@ export default function GalleryProfileScreen() {
         data={displayListings}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.content}
+        scrollEnabled={!heroActive}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={
           <>
@@ -153,7 +157,12 @@ export default function GalleryProfileScreen() {
                 gallery?.theme === "heritage" && styles.heroHeritage,
               ]}
             >
-              <View style={StyleSheet.absoluteFill}>
+              <View
+                style={StyleSheet.absoluteFill}
+                onTouchStart={() => setHeroActive(true)}
+                onTouchEnd={() => setHeroActive(false)}
+                onTouchCancel={() => setHeroActive(false)}
+              >
             {/* 3D (expo-gl) native release'de çöküyor; yalnızca web'de render edilir.
                 Native'de galeri logosu ile sade bir hero gösterilir. */}
             {Platform.OS === "web" ? (

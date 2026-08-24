@@ -65,12 +65,15 @@ const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth/window.innerHeight, 0.1, 400);
-camera.position.set(-8, 6, 14);
+camera.position.set(0, 3.5, 16); // karşıdan (önden) bakış
 const controls = new OrbitControls(camera, canvas);
 controls.enablePan = false; controls.enableZoom = false;
-controls.autoRotate = true; controls.autoRotateSpeed = 1.2;
+controls.autoRotate = false; // otomatik dönme kapalı
+controls.rotateSpeed = 0.4; // elle çevirme daha yavaş
+controls.enableDamping = true; controls.dampingFactor = 0.1;
+controls.minPolarAngle = Math.PI * 0.28;
 controls.maxPolarAngle = Math.PI/2 - 0.05;
-controls.target.set(0, 1.5, 0);
+controls.target.set(0, 2, -6); // bina cephesine odak
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x505050, 0.7));
 const dir = new THREE.DirectionalLight(0xffffff, 1.2);
