@@ -33,6 +33,17 @@ export function useVehicleModelSource(slug: string | undefined): string | undefi
   return source;
 }
 
+// Birden çok slug için REMOTE (Convex) URL — indirme yapmaz. WebView tabanlı
+// görüntüleyiciler (model-viewer / three.js HTML) glb'yi kendisi URL'den çeker.
+export function useVehicleModelUrls(slugs: (string | undefined)[]): (string | undefined)[] {
+  const models = useQuery(api.vehicleModels.getAll);
+  const urlMap = useMemo(
+    () => new Map((models ?? []).map((m) => [m.slug, localAsset(m.url) ?? undefined] as const)),
+    [models],
+  );
+  return slugs.map((s) => (s ? urlMap.get(s) : undefined));
+}
+
 // Birden çok slug için kaynak (tek Canvas'ta çoklu araç — ör. galeri vitrini).
 // Tek Convex aboneliği kurar, her slug'ı ayrı cache'ler.
 export function useVehicleModelSources(slugs: (string | undefined)[]): (string | undefined)[] {

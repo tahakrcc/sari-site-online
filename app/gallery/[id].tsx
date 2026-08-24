@@ -17,7 +17,8 @@ import {
 import { GalleryTiersPreview } from "@/components/gallery/GalleryTiersPreview";
 import { VehicleModel } from "@/components/3d/VehicleModel";
 import { vehicleModelSlug, vehicleModelYaw, GALLERY_CAR_HEADING } from "@/data/catalog";
-import { useVehicleModelSources } from "@/hooks/useVehicleModel";
+import { useVehicleModelSources, useVehicleModelUrls } from "@/hooks/useVehicleModel";
+import { WebViewGalleryViewer } from "@/components/3d/WebViewGalleryViewer";
 import { useEffect, useState, Suspense } from "react";
 import { usePowerState } from "expo-battery";
 import { Modal, SafeAreaView } from "react-native";
@@ -69,9 +70,9 @@ export default function GalleryProfileScreen() {
     .filter((vehicle) => vehicle?.currentOwner.id === id)
     .slice(0, MAX_SHOWCASE_VEHICLES);
   const stagedShowcase = showcaseForModels.slice(0, lowPower3D ? 1 : visibleModelCount);
-  const showcaseSources = useVehicleModelSources(
-    stagedShowcase.map((vehicle) => vehicle?.model3d ?? vehicleModelSlug(vehicle?.brand, vehicle?.model)),
-  );
+  const showcaseSlugs = stagedShowcase.map((vehicle) => vehicle?.model3d ?? vehicleModelSlug(vehicle?.brand, vehicle?.model));
+  const showcaseSources = useVehicleModelSources(showcaseSlugs); // web r3f (yerel dosya)
+  const showcaseUrls = useVehicleModelUrls(showcaseSlugs); // native WebView (Convex URL)
 
   useEffect(() => {
     if (!isFocused || lowPower3D) {
@@ -196,11 +197,12 @@ export default function GalleryProfileScreen() {
               />
             </Canvas>
             ) : (
-              <View style={styles.heroStatic}>
-                <View style={styles.heroStaticBadge}>
-                  <Text style={styles.heroStaticMonogram}>{gallery.logoText ?? "SA"}</Text>
-                </View>
-              </View>
+              <WebViewGalleryViewer
+                carUrls={showcaseUrls.filter((u): u is string => !!u)}
+                galleryName={gallery.name}
+                monogram={gallery.logoText}
+                tier={getGalleryTier((ownerProfile as any).level)}
+              />
             )}
             <View style={styles.heroOverlay} pointerEvents="none" />
           </View>
