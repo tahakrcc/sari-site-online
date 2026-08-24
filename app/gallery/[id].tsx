@@ -62,6 +62,9 @@ export default function GalleryProfileScreen() {
   const powerState = usePowerState();
   const lowPower3D = powerState.lowPowerMode || (powerState.batteryLevel >= 0 && powerState.batteryLevel < 0.2);
   const [visibleModelCount, setVisibleModelCount] = useState(1);
+  // 3D hero'ya dokunulurken sayfanın (FlatList) kaymasını engelle. (Erken return'lerden
+  // ÖNCE tanımlı olmalı — rules-of-hooks; aksi halde release'de "hooks" hatası verir.)
+  const [heroActive, setHeroActive] = useState(false);
 
   // Vitrin araçlarının 3D kaynakları (erken return'lerden önce — rules-of-hooks).
   // Profil ve galeri vitrini sunucuyla aynı sabit üst sınıra sahiptir.
@@ -135,9 +138,6 @@ export default function GalleryProfileScreen() {
     .map((vehicleId) => vehicles.find((vehicle) => vehicle.id === vehicleId))
     .filter((vehicle) => vehicle?.currentOwner.id === id);
   const rating = (ownerProfile as any)?.rating ?? 5.0;
-
-  // 3D hero'ya dokunulurken sayfanın (FlatList) kaymasını engelle.
-  const [heroActive, setHeroActive] = useState(false);
 
   return (
     <View style={styles.screen}>

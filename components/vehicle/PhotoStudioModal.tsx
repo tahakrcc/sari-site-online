@@ -146,7 +146,7 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
                 ref={studioRef}
                 glbUrl={remoteUrl}
                 onPhoto={handleStudioPhoto}
-                backgroundColor={studioScene === 'showroom' ? '#161A1F' : '#FFFFFF'}
+                backgroundColor="#FFFFFF"
               />
             )}
           </View>
