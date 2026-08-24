@@ -661,6 +661,7 @@ const marketAggregationValidator = v.object({
   brand: v.string(),
   model: v.string(),
   count: v.number(),
+  category: v.optional(v.string()),
 });
 
 export const marketAggregationsPaged = query({
