@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
 import { useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
@@ -12,7 +12,7 @@ import { useMyBlockedPlayers, useToggleBlockMutation } from '@/hooks/api';
 import { notifyActionError } from '@/lib/errors';
 
 export default function BlockedPlayersScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const { items, isLoading, canLoadMore, loadMore } = useMyBlockedPlayers();
   const toggleBlock = useToggleBlockMutation();
   const [busyId, setBusyId] = useState<string | null>(null);

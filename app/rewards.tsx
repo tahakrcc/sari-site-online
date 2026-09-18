@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
 import { haptics } from '@/lib/haptics';
 import { sfx } from '@/lib/sound';
 import { useState } from 'react';
@@ -12,20 +12,26 @@ import { ScreenState } from '@/components/ui/ScreenState';
 import { colors, radius, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { useClaimDailyReward, useDailyReward, useWeeklyMissions } from '@/hooks/api';
+import { useDailyWheel } from '@/hooks/api';
+import { useDailyWheelModal } from '@/components/rewards/DailyWheelProvider';
+import { WheelGlyph } from '@/components/rewards/DailyPrizeWheel';
+import { errorMessage } from '@/lib/errors';
 
 export default function RewardsScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const data = useDailyReward();
   const claim = useClaimDailyReward();
   const weekly = useWeeklyMissions();
+  const wheel = useDailyWheel();
+  const { openWheel } = useDailyWheelModal();
   const [busy, setBusy] = useState(false);
   // Haftalık görevlerde alınmayı bekleyen ödül sayısı (tamamlanmış ama alınmamış).
   const claimableMissions = weekly && weekly !== null ? weekly.missions.filter((m) => m.completed && !m.claimed).length : 0;
 
-  if (data === undefined) {
+  if (data === undefined || wheel === undefined) {
     return <View style={styles.screen}><MarketHeader title="Ödül Merkezi" compact onBack={() => router.back()} /><View style={styles.loading}><ScreenState kind="loading" title="Ödül takvimi yükleniyor" description="Günlük giriş ödülleri getiriliyor." /></View></View>;
   }
-  if (data === null) {
+  if (data === null || wheel === null) {
     return <View style={styles.screen}><MarketHeader title="Ödül Merkezi" compact onBack={() => router.back()} /><View style={styles.loading}><ScreenState kind="empty" icon="lock" title="Önce profilini oluştur" description="Günlük ödüller için oyuncu profilin gerekli." /></View></View>;
   }
 
@@ -39,7 +45,7 @@ export default function RewardsScreen() {
       Alert.alert('Günlük ödül alındı', `${result.dayIndex}. gün: +${formatPrice(result.cash)} ve +${result.xp} XP hesabına eklendi.`);
     } catch (error) {
       haptics.error();
-      Alert.alert('Ödül alınamadı', error instanceof Error ? error.message : 'Beklenmeyen bir hata oluştu.');
+      Alert.alert('Ödül alınamadı', errorMessage(error, 'Ödül şu anda alınamadı. Lütfen tekrar dene.'));
     } finally {
       setBusy(false);
     }
@@ -49,10 +55,20 @@ export default function RewardsScreen() {
     <View style={styles.screen}>
       <MarketHeader title="Ödül Merkezi" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <View style={styles.wheelLauncher}>
+          <View style={styles.wheelLauncherIcon}><WheelGlyph size={25} /></View>
+          <View style={styles.wheelLauncherCopy}>
+            <Text style={styles.wheelLauncherEyebrow}>GÜNLÜK ŞANS ÇARKI</Text>
+            <Text style={styles.wheelLauncherTitle}>{wheel.canSpin ? 'Bugünkü ödülün hazır' : 'Bugünkü ödülünü aldın'}</Text>
+            <Text style={styles.wheelLauncherMeta}>{wheel.canSpin ? 'Çarkı aç ve ödülünü kazan.' : 'Yarın yeni bir ödül için tekrar gel.'}</Text>
+          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel="Şans çarkını aç" onPress={openWheel} style={({ pressed }) => [styles.openWheelButton, pressed && styles.openWheelButtonPressed]}>
+            <Text style={styles.openWheelButtonText}>ÇARKI AÇ</Text>
+          </Pressable>
+        </View>
         <View style={styles.hero}>
           <Text style={styles.heroEyebrow}>HAFTALIK ÖDÜL TAKVİMİ</Text>
           <Text style={styles.heroTitle}>Her gün giriş yap, ödülünü al</Text>
-          <Text style={styles.heroHint}>Ardışık günlerde giriş yaparsan ödüller büyür. Bir günü kaçırırsan takvim 1. güne döner. 7. günde büyük ödül seni bekliyor.</Text>
           <View style={styles.streakPill}><Text style={styles.streakText}>Güncel seri: {data.streak} gün</Text></View>
         </View>
 
@@ -94,11 +110,19 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   content: { padding: spacing.lg, paddingBottom: spacing.xxxl },
-  hero: { padding: spacing.xl, borderRadius: radius.md, backgroundColor: colors.brandBlue },
+  wheelLauncher: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 112, marginBottom: spacing.xl, padding: spacing.lg, borderRadius: radius.lg, borderWidth: 1, borderColor: '#334550', backgroundColor: '#07131B' },
+  wheelLauncherIcon: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary },
+  wheelLauncherCopy: { flex: 1 },
+  wheelLauncherEyebrow: { color: colors.primary, fontSize: 8, fontWeight: '900', letterSpacing: 1 },
+  wheelLauncherTitle: { color: colors.surface, fontSize: 14, fontWeight: '900', marginTop: 4 },
+  wheelLauncherMeta: { color: '#AFC0C9', fontSize: 9, lineHeight: 13, marginTop: 3 },
+  openWheelButton: { minHeight: 42, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, backgroundColor: colors.primary },
+  openWheelButtonPressed: { opacity: 0.76, transform: [{ scale: 0.98 }] },
+  openWheelButtonText: { color: '#111111', fontSize: 9, fontWeight: '900' },
+  hero: { padding: spacing.lg, borderRadius: radius.md, backgroundColor: colors.brandBlue },
   heroEyebrow: { color: colors.primary, fontSize: 8, fontWeight: '900', letterSpacing: 1 },
   heroTitle: { color: colors.surface, fontSize: 16, fontWeight: '900', marginTop: 6 },
-  heroHint: { color: '#D7E3E9', fontSize: 9, lineHeight: 14, marginTop: spacing.sm },
-  streakPill: { alignSelf: 'flex-start', marginTop: spacing.md, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, backgroundColor: '#0000002e' },
+  streakPill: { alignSelf: 'flex-start', marginTop: spacing.sm, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, backgroundColor: '#0000002e' },
   streakText: { color: colors.primary, fontSize: 9, fontWeight: '900' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.lg },
   cell: { width: '31%', minHeight: 92, padding: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },

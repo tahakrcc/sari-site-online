@@ -1,28 +1,44 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeRouter } from '@/lib/navigation';
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
+import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
+import { GalleryVehiclePickerModal } from '@/components/vehicle/GalleryVehiclePickerModal';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
-import { useGalleryDealMutations, usePublicProfile } from '@/hooks/api';
-import { useMyVehiclesPaged } from '@/hooks/useMarketData';
+import { useActiveBuyRequest, useGalleryDealMutations, usePublicProfile } from '@/hooks/api';
+import { useGallerySaleCandidatesPaged } from '@/hooks/useMarketData';
+import { runtimeLocaleTag } from '@/lib/runtimeLocale';
+import type { Vehicle } from '@/types/vehicle';
+import { KeyboardSafeForm } from '@/components/ui/keyboard-safe-layout';
+import { errorMessage } from '@/lib/errors';
+import { useWithdrawGalleryDeal } from '@/hooks/useWithdrawGalleryDeal';
 
 const commissionCapForLevel = (level: number) => (level >= 25 ? 6 : level >= 15 ? 8 : 10);
 
 export default function GallerySellScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const params = useLocalSearchParams<{ galleryId?: string; vehicleId?: string; buyRequestId?: string; maxPrice?: string }>();
-  const galleryId = params.galleryId;
   const buyRequestId = params.buyRequestId;
+  const activeBuyRequest = useActiveBuyRequest(buyRequestId);
+  const galleryId = activeBuyRequest?.galleryOwnerId ?? params.galleryId;
   const gallery = usePublicProfile(galleryId);
-  const { items: myVehicles, canLoadMore, loadMore } = useMyVehiclesPaged(undefined, 40);
   const { requestToGallery: request } = useGalleryDealMutations();
 
-  const [vehicleId, setVehicleId] = useState<string | undefined>(params.vehicleId);
+  const [vehicleSearch, setVehicleSearch] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | undefined>();
+  const candidateState = useGallerySaleCandidatesPaged(vehicleSearch, buyRequestId, 40);
+  const eligibleCandidates = useMemo(
+    () => candidateState.items.filter((vehicle) => !vehicle.activeGalleryDeal),
+    [candidateState.items],
+  );
+  const { busyDealId, withdraw: withdrawGalleryDeal } = useWithdrawGalleryDeal();
   const [mode, setMode] = useState<'outright' | 'consignment'>(buyRequestId ? 'outright' : 'outright');
   const [price, setPrice] = useState('');
   const [commission, setCommission] = useState('');
@@ -30,8 +46,31 @@ export default function GallerySellScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const cap = commissionCapForLevel(gallery?.level ?? 1);
-  const maxPrice = params.maxPrice ? Number(params.maxPrice) : undefined;
-  const selectedVehicle = useMemo(() => myVehicles.find((v) => v.id === vehicleId), [myVehicles, vehicleId]);
+  const maxPrice = activeBuyRequest?.maxPrice ?? (params.maxPrice ? Number(params.maxPrice) : undefined);
+
+  const selectVehicle = (vehicle: Vehicle) => {
+    setSelectedVehicle(vehicle);
+    setPickerOpen(false);
+    setError(null);
+    if (!price) setPrice(String(maxPrice ? Math.min(vehicle.marketValue, maxPrice) : vehicle.marketValue));
+  };
+
+  useEffect(() => {
+    if (selectedVehicle) return;
+    const requested = eligibleCandidates.find((vehicle) => vehicle.id === params.vehicleId);
+    if (requested) {
+      selectVehicle(requested);
+      return;
+    }
+    if (buyRequestId && candidateState.status === 'Exhausted' && eligibleCandidates.length === 1) {
+      selectVehicle(eligibleCandidates[0]);
+    }
+  }, [buyRequestId, candidateState.status, eligibleCandidates, params.vehicleId, selectedVehicle]);
+
+  useEffect(() => {
+    if (!buyRequestId || selectedVehicle || candidateState.isLoadingFirst) return;
+    if (eligibleCandidates.length !== 1 || candidateState.canLoadMore) setPickerOpen(true);
+  }, [buyRequestId, candidateState.canLoadMore, candidateState.isLoadingFirst, eligibleCandidates.length, selectedVehicle]);
 
   if (!galleryId) {
     return <View style={styles.screen}><MarketHeader title="Galeriye Sat" compact onBack={() => router.back()} /><View style={styles.center}><Text style={styles.muted}>Galeri seçilmedi.</Text></View></View>;
@@ -39,7 +78,8 @@ export default function GallerySellScreen() {
 
   const submit = async () => {
     setError(null);
-    if (!vehicleId) { setError('Bir araç seçin.'); return; }
+    if (buyRequestId && activeBuyRequest === null) { setError('Bu alım talebi artık aktif değil.'); return; }
+    if (!selectedVehicle) { setError('Bir araç seçin.'); return; }
     const p = Number(price);
     if (!p || p <= 0) { setError('Geçerli bir fiyat girin.'); return; }
     if (maxPrice && p > maxPrice) { setError(`Fiyat galerinin bütçesini (${formatPrice(maxPrice)}) aşamaz.`); return; }
@@ -51,10 +91,10 @@ export default function GallerySellScreen() {
     }
     setBusy(true);
     try {
-      await request({ vehicleGameId: vehicleId, galleryOwnerId: galleryId as any, mode, price: p, commissionRate, buyRequestId: buyRequestId as any });
+      await request({ vehicleGameId: selectedVehicle.id, galleryOwnerId: galleryId as any, mode, price: p, commissionRate, buyRequestId: buyRequestId as any });
       router.back();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Teklif gönderilemedi.');
+      setError(errorMessage(e, 'Teklif gönderilemedi. Lütfen tekrar dene.'));
     } finally {
       setBusy(false);
     }
@@ -63,29 +103,42 @@ export default function GallerySellScreen() {
   return (
     <View style={styles.screen}>
       <MarketHeader title={gallery?.gallery?.name ? `${gallery.gallery.name}` : 'Galeriye Sat'} compact onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={styles.content}>
+      <KeyboardSafeForm contentPadding={false} contentContainerStyle={styles.content} showKeyboardToolbar>
         <Text style={styles.intro}>
           {buyRequestId
             ? 'Bu galerinin alım talebine aracınızla teklif verin. Galeri kabul ederse araç doğrudan galeriye satılır.'
             : 'Aracınızı bu galeriye doğrudan satın veya konsinye verin. Galeri değerlendirip kabul/karşı teklif yapar.'}
         </Text>
 
-        <Text style={styles.label}>ARAÇ SEÇ</Text>
-        {myVehicles.length === 0 ? (
-          <View style={styles.emptyBox}><Text style={styles.muted}>Satılabilecek aracınız yok.</Text></View>
+        <View style={styles.vehicleSectionHeader}>
+          <Text style={styles.label}>SEÇİLEN ARAÇ</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={selectedVehicle ? 'Seçili aracı değiştir' : 'Araç seç'} onPress={() => setPickerOpen(true)}>
+            <Text style={styles.changeVehicle}>{selectedVehicle ? 'ARACI DEĞİŞTİR' : 'ARAÇ SEÇ'}</Text>
+          </Pressable>
+        </View>
+        {selectedVehicle ? (
+          <View style={styles.selectedVehicleCard}>
+            <VehiclePhoto photoUrls={selectedVehicle.photoUrls} label={selectedVehicle.categoryLabel ?? 'Araç'} style={styles.selectedVehiclePhoto} />
+            <View style={styles.selectedVehicleCopy}>
+              <Text style={styles.selectedVehicleTitle} numberOfLines={1}>{selectedVehicle.brand} {selectedVehicle.model} {selectedVehicle.trim}</Text>
+              <Text style={styles.selectedVehicleMeta}>{selectedVehicle.year} · {selectedVehicle.mileage.toLocaleString(runtimeLocaleTag())} km</Text>
+              <Text style={styles.selectedVehicleId}>{selectedVehicle.id}</Text>
+              <Text style={styles.selectedVehicleValue}>Tahmini değer: {formatPrice(selectedVehicle.marketValue)}</Text>
+            </View>
+            <AppIcon name="verified" size={19} color={colors.brandBlue} />
+          </View>
         ) : (
-          myVehicles.map((v) => (
-            <Pressable key={v.id} accessibilityLabel={`${v.brand} ${v.model}`} onPress={() => setVehicleId(v.id)} style={[styles.vehicleCard, vehicleId === v.id && styles.vehicleCardActive]}>
-              <View style={styles.vehMark}><Text style={styles.vehMarkText}>{v.brand.slice(0, 2).toUpperCase()}</Text></View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.vehTitle}>{v.brand} {v.model} {v.trim}</Text>
-                <Text style={styles.vehMeta}>{v.year} · {v.id}</Text>
-              </View>
-              {vehicleId === v.id ? <AppIcon name="verified" size={18} color={colors.brandBlue} /> : null}
-            </Pressable>
-          ))
+          <Pressable accessibilityRole="button" accessibilityLabel="Araç seçim penceresini aç" onPress={() => setPickerOpen(true)} style={styles.emptyVehicleCard}>
+            <View style={styles.emptyVehicleIcon}><AppIcon name="car" size={24} color={colors.subtle} /></View>
+            <View style={styles.emptyVehicleCopy}>
+              <Text style={styles.emptyVehicleTitle}>{candidateState.isLoadingFirst ? 'Uygun araçlar hazırlanıyor…' : 'Henüz araç seçmedin'}</Text>
+              <Text style={styles.emptyVehicleText}>{buyRequestId ? 'Bu alım talebine uyan araçlarından birini seç.' : 'Satmak veya konsinye vermek istediğin aracı seç.'}</Text>
+            </View>
+            <AppIcon name="right" size={16} color={colors.brandBlue} />
+          </Pressable>
         )}
-        {canLoadMore ? <Pressable accessibilityLabel="Daha fazla araç yükle" onPress={() => loadMore(40)} style={styles.vehicleCard}><Text style={styles.vehTitle}>Daha Fazla Araç Yükle</Text></Pressable> : null}
+
+        {buyRequestId && activeBuyRequest === null ? <Text style={styles.error}>Bu alım talebi kapanmış veya süresi dolmuş.</Text> : null}
 
         {!buyRequestId ? (
           <>
@@ -111,7 +164,11 @@ export default function GallerySellScreen() {
           <>
             <Text style={styles.label}>KOMİSYON (%) · en fazla %{cap}</Text>
             <TextInput accessibilityLabel="Komisyon yüzdesi" value={commission} onChangeText={(t) => setCommission(t.replace(/[^0-9]/g, ''))} keyboardType="number-pad" placeholder={`${cap}`} placeholderTextColor={colors.subtle} style={styles.input} />
-            <Text style={styles.preview}>{commission && price ? `Satışta galeriye ~${formatPrice(Math.round(Number(price) * Number(commission) / 100))} komisyon` : ' '}</Text>
+            <Text style={styles.preview}>
+              {commission && price
+                ? `Satışta ve sen iptal edersen galeriye ${formatPrice(Math.round(Number(price) * Number(commission) / 100))} komisyon`
+                : 'İptalde, anlaşmadaki komisyon tutarı bakiyenden galeriye aktarılır.'}
+            </Text>
           </>
         ) : null}
 
@@ -120,7 +177,31 @@ export default function GallerySellScreen() {
         <Pressable accessibilityLabel="Teklifi gönder" disabled={busy} onPress={submit} style={[styles.submit, busy && { opacity: 0.6 }]}>
           {busy ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.submitText}>{selectedVehicle ? 'Teklifi Gönder' : 'Araç Seç ve Gönder'}</Text>}
         </Pressable>
-      </ScrollView>
+      </KeyboardSafeForm>
+      <GalleryVehiclePickerModal
+        visible={pickerOpen}
+        vehicles={candidateState.items}
+        selectedId={selectedVehicle?.id}
+        search={vehicleSearch}
+        loading={candidateState.isLoadingFirst}
+        loadingMore={candidateState.isLoadingMore}
+        canLoadMore={candidateState.canLoadMore}
+        emptyMessage={buyRequestId ? 'Galerinin talebine uygun aracın yok.' : 'İlanda veya takas işleminde olmayan aracın yok.'}
+        onSearch={setVehicleSearch}
+        onLoadMore={() => candidateState.loadMore(40)}
+        onRetry={candidateState.refresh}
+        onSelect={selectVehicle}
+        busyDealId={busyDealId}
+        onDealDetails={(vehicle) => {
+          if (!vehicle.activeGalleryDeal) return;
+          setPickerOpen(false);
+          router.push(`/gallery/deal/${vehicle.activeGalleryDeal.id}`);
+        }}
+        onWithdrawDeal={(vehicle) => {
+          if (vehicle.activeGalleryDeal) withdrawGalleryDeal(vehicle.activeGalleryDeal);
+        }}
+        onClose={() => setPickerOpen(false)}
+      />
     </View>
   );
 }
@@ -132,22 +213,29 @@ const styles = StyleSheet.create({
   muted: { color: colors.muted, fontSize: 10 },
   intro: { color: colors.muted, fontSize: 10, lineHeight: 15, marginBottom: spacing.lg },
   label: { color: colors.subtle, fontSize: 9, fontWeight: '900', letterSpacing: 0.6, marginTop: spacing.lg, marginBottom: spacing.sm },
-  emptyBox: { padding: spacing.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  vehicleCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, marginBottom: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  vehicleCardActive: { borderColor: colors.brandBlue, backgroundColor: '#F4F8FA' },
-  vehMark: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F2F7F9' },
-  vehMarkText: { color: colors.brandBlue, fontSize: 10, fontWeight: '900' },
-  vehTitle: { color: colors.ink, fontSize: 11, fontWeight: '800' },
-  vehMeta: { color: colors.muted, fontSize: 8, marginTop: 3 },
+  vehicleSectionHeader: { marginTop: spacing.lg, marginBottom: spacing.sm, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
+  changeVehicle: { color: colors.brandBlue, fontSize: 9, fontWeight: '900' },
+  selectedVehicleCard: { minHeight: 104, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: colors.brandBlue, backgroundColor: '#F4F8FA' },
+  selectedVehiclePhoto: { width: 116, height: 82 },
+  selectedVehicleCopy: { flex: 1, marginHorizontal: spacing.md },
+  selectedVehicleTitle: { color: colors.ink, fontSize: 11, fontWeight: '900' },
+  selectedVehicleMeta: { color: colors.muted, fontSize: 8, marginTop: 4 },
+  selectedVehicleId: { color: colors.subtle, fontSize: 7, marginTop: 3 },
+  selectedVehicleValue: { color: colors.brandBlue, fontSize: 9, fontWeight: '800', marginTop: 6 },
+  emptyVehicleCard: { minHeight: 96, padding: spacing.md, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  emptyVehicleIcon: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1F3F4' },
+  emptyVehicleCopy: { flex: 1, marginHorizontal: spacing.md },
+  emptyVehicleTitle: { color: colors.ink, fontSize: 11, fontWeight: '900' },
+  emptyVehicleText: { color: colors.muted, fontSize: 8, lineHeight: 13, marginTop: 4 },
   modeRow: { flexDirection: 'row', gap: spacing.sm },
   modeBtn: { flex: 1, padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   modeBtnActive: { borderColor: colors.brandBlue, backgroundColor: '#F4F8FA' },
   modeTitle: { color: colors.ink, fontSize: 11, fontWeight: '900' },
   modeTitleActive: { color: colors.brandBlue },
   modeSub: { color: colors.muted, fontSize: 8, marginTop: 4, lineHeight: 12 },
-  input: { height: 50, paddingHorizontal: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, color: colors.ink, fontSize: 18, fontWeight: '800' },
+  input: { minHeight: 50, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, color: colors.ink, fontSize: 18, fontWeight: '800' },
   preview: { minHeight: 14, color: colors.brandBlue, fontSize: 10, fontWeight: '700', marginTop: 5 },
   error: { color: colors.danger, fontSize: 10, marginTop: spacing.md },
-  submit: { height: 52, marginTop: spacing.xl, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue },
+  submit: { minHeight: 52, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, marginTop: spacing.xl, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue },
   submitText: { color: colors.surface, fontSize: 12, fontWeight: '900', letterSpacing: 0.5 },
 });

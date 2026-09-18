@@ -1,10 +1,8 @@
 import { LocalizedAlert } from '@/lib/localizedAlert';
-import { serverErrorNotice } from '@/lib/convexLogger';
+import { userFacingErrorMessage } from '@/lib/errorPresentation';
 
 export function errorMessage(error: unknown, fallback = 'İşlem tamamlanamadı.') {
-  if (!(error instanceof Error) || !error.message.trim()) return fallback;
-  if (error.message.includes('[CONVEX')) return serverErrorNotice(error.message).message;
-  return error.message;
+  return userFacingErrorMessage(error, fallback);
 }
 
 export function notifyActionError(title: string, error: unknown, fallback?: string) {

@@ -7,12 +7,12 @@ import { api, internal } from '../_generated/api';
 import { modules } from '../test.setup';
 import { assertVehicleAvailable } from './vehicleAvailability';
 import { hasInspectionAccess } from './inspectionAccess';
-import { levelFromXp, unlockedFramesForLevel, xpRequiredForLevel } from './leveling';
+import { levelFromXp, levelUpBonus, marketValueXpBonus, unlockedFramesForLevel, xpRequiredForLevel, xpRewards } from './leveling';
 import { assertAmount } from './validate';
 import { xpPatch } from './xp';
-import { settleDirectSale, settleSale } from './trade';
+import { publicBuyerName, settleDirectSale, settleSale } from './trade';
 import { galleryWeeklyUpkeep } from './economy';
-import { galleryTrustScore, galleryTier, showcaseSlots } from './gallery';
+import { galleryTrustScore, galleryTier, inventorySlots, showcaseSlots } from './gallery';
 import { GALLERY_CONTEST_REWARDS, getContestWeek } from './contest';
 import { LISTING_FREE_QUOTA, listingFeeFor } from '../listings';
 import { ACHIEVEMENTS } from './achievements';
@@ -23,6 +23,12 @@ describe('vehicle availability', () => {
     const t = convexTest(schema, modules);
 
     await t.run(async (ctx) => {
+      await ctx.db.insert('vehicles', {
+        gameId: 'vehicle-1', brand: 'Auron', model: 'A5', trim: 'Prime', year: 2024,
+        mileage: 10_000, color: 'blue', colorName: 'Mavi', fuel: 'Benzin', transmission: 'Otomatik',
+        marketValue: 2_000_000, lastSalePrice: 2_000_000, rarity: 'standard', ownerType: 'system',
+        ownerId: 'system-market', ownerName: 'Sistem Pazarı', ownershipHistory: [], createdAt: Date.now(),
+      });
       await ctx.db.insert('listings', {
         gameId: 'listing-active',
         vehicleGameId: 'vehicle-1',
@@ -49,9 +55,50 @@ describe('vehicle availability', () => {
     });
   });
 
+  it('finds an unexpired trade even behind multiple expired rows', async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      const proposerUser = await ctx.db.insert('users', {});
+      const recipientUser = await ctx.db.insert('users', {});
+      const proposerId = await ctx.db.insert('players', playerDocument(proposerUser, 'Proposer'));
+      const recipientId = await ctx.db.insert('players', playerDocument(recipientUser, 'Recipient'));
+      const now = Date.now();
+      await ctx.db.insert('vehicles', {
+        gameId: 'vehicle-traded', brand: 'Auron', model: 'A5', trim: 'Prime', year: 2024,
+        mileage: 5_000, color: 'blue', colorName: 'Mavi', fuel: 'Benzin', transmission: 'Otomatik',
+        marketValue: 400_000, lastSalePrice: 400_000, rarity: 'standard', ownerType: 'player',
+        ownerId: proposerId, ownerName: 'Proposer',
+        ownershipHistory: [{ id: 'own-1', ownerType: 'player', ownerId: proposerId, ownerName: 'Proposer', acquiredAt: now, acquiredPrice: 400_000 }],
+        createdAt: now,
+      });
+      const insertTrade = (suffix: string, expiresAt: number) => ctx.db.insert('tradeOffers', {
+        listingGameId: `listing-${suffix}`, targetVehicleGameId: `target-${suffix}`,
+        offeredVehicleGameId: 'vehicle-traded', proposerId, proposerName: 'Proposer',
+        recipientId, recipientName: 'Recipient', targetVehicleTitle: 'Target',
+        offeredVehicleTitle: 'Offered', targetVehicleValue: 500_000, offeredVehicleValue: 400_000,
+        offeredVehicleScrapHistory: false, cashAmount: 0, feeEstimate: 10_000,
+        status: 'pending' as const, events: [], expiresAt, createdAt: now, updatedAt: now,
+      });
+      await insertTrade('expired-1', now - 3000);
+      await insertTrade('expired-2', now - 2000);
+      await insertTrade('expired-3', now - 1000);
+      await insertTrade('valid', now + 60_000);
+      await expect(assertVehicleAvailable(ctx, 'vehicle-traded')).rejects.toThrow('takas teklifi');
+    });
+  });
+
 });
 
 describe('economy and leveling rules', () => {
+  it('keeps normal player names and gives staff a stable per-vehicle market alias', () => {
+    const player = { _id: 'player-1' as Id<'players'>, role: 'player' as const, displayName: 'Gerçek Oyuncu' };
+    const admin = { _id: 'admin-1' as Id<'players'>, role: 'admin' as const, displayName: 'ADMİN' };
+    expect(publicBuyerName(player, 'CAR-1')).toBe('Gerçek Oyuncu');
+    expect(publicBuyerName(admin, 'CAR-1')).toBe(publicBuyerName(admin, 'CAR-1'));
+    expect(publicBuyerName(admin, 'CAR-1')).not.toBe('ADMİN');
+    expect(publicBuyerName(admin, 'CAR-2')).not.toBe(publicBuyerName(admin, 'CAR-1'));
+  });
+
   it('rejects invalid economy amounts', () => {
     expect(() => assertAmount(Number.NaN)).toThrow('geçersiz');
     expect(() => assertAmount(0)).toThrow('sıfırdan büyük');
@@ -66,6 +113,48 @@ describe('economy and leveling rules', () => {
     expect(patch.unlockedProfileFrames).toEqual(unlockedFramesForLevel(patch.level));
     expect(xpRequiredForLevel(patch.level)).toBeLessThanOrEqual(patch.xp);
   });
+
+  it('starts at level 4-5 after the first vehicle and reaches level 10 in 6-7 balanced trades', () => {
+    const firstPurchaseAchievement = xpRewards.achievement;
+    const firstSaleAwards = xpRewards.sale + xpRewards.first_sale + xpRewards.achievement;
+    const lowPurchase = xpRewards.purchase + marketValueXpBonus(400_000);
+    const lowSale = xpRewards.sale + marketValueXpBonus(400_000);
+    const premiumPurchase = xpRewards.purchase + marketValueXpBonus(7_000_000);
+    const premiumSale = xpRewards.sale + marketValueXpBonus(7_000_000);
+
+    expect(levelFromXp(lowPurchase + firstPurchaseAchievement)).toBe(4);
+    expect(levelFromXp(premiumPurchase + firstPurchaseAchievement)).toBe(5);
+
+    const lowAfterSix = lowPurchase + firstPurchaseAchievement + firstSaleAwards + lowPurchase + lowSale + lowPurchase + lowSale;
+    expect(levelFromXp(lowAfterSix)).toBe(9);
+    expect(levelFromXp(lowAfterSix + lowPurchase)).toBe(10);
+
+    const premiumAfterSix = premiumPurchase + firstPurchaseAchievement
+      + firstSaleAwards + marketValueXpBonus(7_000_000)
+      + premiumPurchase + premiumSale + premiumPurchase + premiumSale;
+    expect(levelFromXp(premiumAfterSix)).toBe(10);
+  });
+
+  it('caps market-value XP and reduces cumulative level cash rewards', () => {
+    expect([400_000, 1_000_000, 2_000_000, 4_000_000, 7_000_000].map(marketValueXpBonus)).toEqual([0, 25, 50, 75, 100]);
+    expect(levelUpBonus(1, 10)).toBe(397_000);
+    expect(levelUpBonus(1, 100)).toBe(17_632_000);
+  });
+
+  it('does not downgrade an existing player when the XP curve changes', () => {
+    const migrated = xpPatch(2_200, 'gold', [{ amount: 40 }], ['driver'], 10);
+    expect(migrated.level).toBe(10);
+    expect(migrated.xp).toBeGreaterThanOrEqual(xpRequiredForLevel(10));
+  });
+
+  it('keeps early levels intact and softens the late-game XP curve', () => {
+    expect(xpRequiredForLevel(10)).toBe(2_700);
+    expect(xpRequiredForLevel(25)).toBe(18_300);
+    expect(xpRequiredForLevel(50)).toBe(71_800);
+    expect(xpRequiredForLevel(70)).toBe(139_350);
+    expect(xpRequiredForLevel(90)).toBe(228_900);
+    expect(xpRequiredForLevel(100)).toBe(281_925);
+  });
 });
 
 describe('gallery progression rules', () => {
@@ -74,6 +163,11 @@ describe('gallery progression rules', () => {
     expect(galleryTier(15)).toBe(2);
     expect(galleryTier(25)).toBe(3);
     expect([showcaseSlots(8), showcaseSlots(15), showcaseSlots(25)]).toEqual([3, 3, 3]);
+  });
+
+  it('adds five gallery inventory slots at level 75', () => {
+    expect(inventorySlots(74)).toBe(40);
+    expect(inventorySlots(75)).toBe(45);
   });
 
   it('rewards completed sales, inspections and reliable deals in trust score', () => {
@@ -85,7 +179,8 @@ describe('gallery progression rules', () => {
 
   it('limits weekly gallery cash prizes to the first three places', () => {
     expect(GALLERY_CONTEST_REWARDS.map((reward) => reward.rank)).toEqual([1, 2, 3]);
-    expect(GALLERY_CONTEST_REWARDS.map((reward) => reward.amount)).toEqual([250_000, 125_000, 75_000]);
+    expect(GALLERY_CONTEST_REWARDS.map((reward) => reward.amount)).toEqual([1_000_000, 600_000, 350_000]);
+    expect(GALLERY_CONTEST_REWARDS.map((reward) => reward.xp)).toEqual([1_000, 650, 400]);
   });
 
   it('keeps gallery voting on a seven-day real calendar window', () => {
@@ -147,6 +242,7 @@ describe('consignment settlement', () => {
       const galleryId = await ctx.db.insert('players', playerDocument(galleryUserId, 'Gallery'));
       const buyerId = await ctx.db.insert('players', playerDocument(buyerUserId, 'Buyer'));
       const now = Date.now();
+      const listingCoverId = await ctx.storage.store(new Blob(['listing-cover'], { type: 'image/jpeg' }));
       const vehicleId = await ctx.db.insert('vehicles', {
         gameId: 'vehicle-consigned', brand: 'Auron', model: 'A5', trim: 'Prime', year: 2024,
         mileage: 5_000, color: 'blue', colorName: 'Mavi', fuel: 'Benzin', transmission: 'Otomatik',
@@ -161,6 +257,7 @@ describe('consignment settlement', () => {
         sellerId: galleryId, sellerName: 'Gallery', sellerRating: 5, status: 'active', fuel: 'Benzin',
         transmission: 'Otomatik', color: 'blue', consignedById: ownerId, listedByGalleryId: galleryId,
         commissionRate: 0.1, postedAtLabel: 'Şimdi', publishedAt: now,
+        mediaStorageIds: [listingCoverId], mediaCount: 1,
       });
 
       const buyer = (await ctx.db.get(buyerId))!;
@@ -174,6 +271,8 @@ describe('consignment settlement', () => {
       expect((await ctx.db.get(ownerId))?.balance).toBe(3_382_000);
       expect((await ctx.db.get(galleryId))?.balance).toBe(2_600_000);
       expect((await ctx.db.get(vehicleId))?.ownerId).toBe(buyerId);
+      expect((await ctx.db.get(vehicleId))?.acquisitionPhotoStorageId).toBe(listingCoverId);
+      expect((await ctx.db.get(vehicleId))?.showcasePhotoStorageId).toBeUndefined();
       expect((await ctx.db.get(listingId))?.status).toBe('closed');
     });
   });
@@ -232,6 +331,48 @@ describe('direct settlement safeguards', () => {
       await expect(settleDirectSale(ctx, { buyer, seller, vehicle, price: 900_000, source: 'direct' }))
         .rejects.toThrow('Engellenen oyuncular');
       expect((await ctx.db.get(vehicleId))?.ownerId).toBe(sellerId);
+    });
+  });
+
+  it('allows a seven-day return sale without granting repeat progression', async () => {
+    const t = convexTest(schema, modules);
+
+    await t.run(async (ctx) => {
+      const firstOwnerUserId = await ctx.db.insert('users', { email: 'return-owner@example.com' });
+      const currentOwnerUserId = await ctx.db.insert('users', { email: 'return-seller@example.com' });
+      const firstOwnerId = await ctx.db.insert('players', playerDocument(firstOwnerUserId, 'Return Owner'));
+      const currentOwnerId = await ctx.db.insert('players', playerDocument(currentOwnerUserId, 'Return Seller'));
+      const now = Date.now();
+      const vehicleId = await ctx.db.insert('vehicles', {
+        gameId: 'vehicle-return', brand: 'Nord', model: 'XR', trim: 'GT', year: 2025,
+        mileage: 1_000, color: 'blue', colorName: 'Mavi', fuel: 'Hibrit', transmission: 'Otomatik',
+        marketValue: 900_000, lastSalePrice: 900_000, rarity: 'standard', ownerType: 'player',
+        ownerId: currentOwnerId, ownerName: 'Return Seller',
+        ownershipHistory: [
+          { id: 'own-return-1', ownerType: 'player', ownerId: firstOwnerId, ownerName: 'Return Owner', acquiredAt: now - 10_000, acquiredPrice: 900_000, releasedAt: now - 5_000 },
+          { id: 'own-return-2', ownerType: 'player', ownerId: currentOwnerId, ownerName: 'Return Seller', acquiredAt: now - 5_000, acquiredPrice: 900_000 },
+        ],
+        createdAt: now - 10_000,
+      });
+      await ctx.db.insert('transactions', {
+        listingGameId: 'previous-return-sale', vehicleGameId: 'vehicle-return',
+        buyerType: 'player', buyerId: currentOwnerId, buyerName: 'Return Seller',
+        sellerType: 'player', sellerId: firstOwnerId, sellerName: 'Return Owner',
+        price: 900_000, source: 'direct', completedAt: now - 5_000,
+      });
+
+      const buyer = (await ctx.db.get(firstOwnerId))!;
+      const seller = (await ctx.db.get(currentOwnerId))!;
+      const vehicle = (await ctx.db.get(vehicleId))!;
+      await settleDirectSale(ctx, { buyer, seller, vehicle, price: 900_000, source: 'direct' });
+
+      const buyerAfter = (await ctx.db.get(firstOwnerId))!;
+      const sellerAfter = (await ctx.db.get(currentOwnerId))!;
+      expect(buyerAfter.purchaseCount).toBe(0);
+      expect(sellerAfter.saleCount).toBe(0);
+      expect(buyerAfter.xp).toBe(buyer.xp);
+      expect(sellerAfter.xp).toBe(seller.xp);
+      expect((await ctx.db.get(vehicleId))?.ownerId).toBe(firstOwnerId);
     });
   });
 });
@@ -300,7 +441,7 @@ describe('account deletion integrity', () => {
       expect((await ctx.db.get(listingId))?.status).toBe('closed');
       expect((await ctx.db.get(vehicleId))?.deletionArchiveState).toBe('grace');
     });
-    await expect(client.mutation(api.players.updatePreferences, { locale: 'en' })).rejects.toThrow('ACCOUNT_CLOSED');
+    await expect(client.mutation(api.players.updatePreferences, { locale: 'tr' })).rejects.toThrow('ACCOUNT_CLOSED');
     await expect(client.query(api.listings.searchGlobal, { query: 'test' })).resolves.toEqual([]);
     await expect(client.mutation(api.players.restoreAccount, { confirm: 'ONAYLIYORUM' })).rejects.toThrow('ACCOUNT_RELOGIN_REQUIRED');
     const restoreSessionId = await t.run((ctx) => ctx.db.insert('authSessions', { userId, expirationTime: Date.now() + 100_000 }));
@@ -380,8 +521,7 @@ describe('account deletion integrity', () => {
         createdAt: Date.now(), updatedAt: Date.now(),
       });
       authSessionId = await ctx.db.insert('authSessions', { userId: deletedUserId, expirationTime: Date.now() + 100_000 });
-      await ctx.db.insert('adminMfaCredentials', { playerId: deletedPlayerId, encryptedSecret: 'encrypted', recoveryCodeHashes: ['hash'], enabledAt: Date.now(), updatedAt: Date.now() });
-      await ctx.db.insert('adminMfaSessions', { playerId: deletedPlayerId, authSessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 100_000, method: 'totp' });
+      await ctx.db.insert('adminWebSessions', { playerId: deletedPlayerId, authSessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 100_000 });
     });
 
     await t.withIdentity({ subject: deletedUserId }).mutation(api.players.requestAccountDeletion, { confirm: 'HESABIMI SİL' });
@@ -414,7 +554,7 @@ describe('account deletion integrity', () => {
       expect((await ctx.db.get(vehicleId))?.deletionArchiveState).toBe('pool');
       expect((await ctx.db.get(vehicleId))?.eligibleForReplenishment).toBe(true);
       expect(await ctx.db.get(authSessionId)).toBeNull();
-      expect(await ctx.db.query('adminMfaCredentials').withIndex('by_player', (q) => q.eq('playerId', deletedPlayerId)).unique()).toBeNull();
+      expect(await ctx.db.query('adminWebSessions').withIndex('by_player', (q) => q.eq('playerId', deletedPlayerId)).unique()).toBeNull();
       expect(await ctx.db.query('accountDeletionTombstones').collect()).toHaveLength(1);
     });
   });

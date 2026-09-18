@@ -1,4 +1,5 @@
 import { v } from 'convex/values';
+import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 import { mutation, query, MutationCtx, QueryCtx } from './_generated/server';
 import { requireAdmin, recordAdminAction } from './lib/admin';
 import { CATALOG_SEED } from './lib/catalogSeed';
@@ -18,22 +19,57 @@ const BODY_TYPES = new Set([
 const FUELS = new Set(['Benzin', 'Dizel', 'Hibrit', 'Elektrik']);
 const TRANSMISSIONS = new Set(['Otomatik', 'Manuel']);
 const normalizedKey = (brand: string, model: string) => `${brand.trim()}__${model.trim()}`.toLocaleLowerCase('tr-TR');
+const normalizedSearch = (value: string) => value.trim().toLocaleLowerCase('tr-TR');
+const catalogListItemValidator = v.object({
+  id: v.id('vehicleCatalog'),
+  brand: v.string(),
+  model: v.string(),
+  model3d: v.string(),
+  category: v.string(),
+  bodyType: v.string(),
+  defaultFuel: v.string(),
+  defaultTransmission: v.string(),
+  baseMarketValue: v.number(),
+  photos: v.array(v.object({ id: v.id('_storage'), url: v.union(v.string(), v.null()) })),
+  createdAt: v.number(),
+  updatedAt: v.optional(v.number()),
+  modelUrl: v.union(v.string(), v.null()),
+  originalSize: v.optional(v.number()),
+  optimizedSize: v.optional(v.number()),
+  optimization: v.optional(v.string()),
+});
+const catalogPhotoItemValidator = v.object({
+  id: v.id('vehicleCatalog'),
+  brand: v.string(),
+  model: v.string(),
+  model3d: v.string(),
+  photoCount: v.number(),
+});
 
-// Admin katalog listesi (marka+model+3D+temel özellikler).
-export const list = query({
-  args: {},
-  handler: async (ctx) => {
+// Admin katalog listesi (marka+model+3D+temel özellikler). Katalog büyüdükçe
+// istemci cursor ile devam eder; 501. model de ilk 500'ün arkasında kaybolmaz.
+export const listPaged = query({
+  args: { paginationOpts: paginationOptsValidator, search: v.optional(v.string()) },
+  returns: paginationResultValidator(catalogListItemValidator),
+  handler: async (ctx, args) => {
     await assertAdmin(ctx);
-    const [rows, modelFiles] = await Promise.all([
-      ctx.db.query('vehicleCatalog').take(500),
-      ctx.db.query('vehicleModels').take(500),
-    ]);
-    const filesBySlug = new Map(modelFiles.map((file) => [file.slug, file]));
-    const sorted = rows.sort((a, b) => a.brand.localeCompare(b.brand, 'tr') || a.model.localeCompare(b.model, 'tr'));
-    return Promise.all(
-      sorted.map(async (r) => {
-        const modelFile = filesBySlug.get(r.model3d);
-        return ({
+    const search = args.search ? normalizedSearch(args.search) : '';
+    const result = search
+      ? await ctx.db
+        .query('vehicleCatalog')
+        .withSearchIndex('search_normalizedKey', (q) => q.search('normalizedKey', search))
+        .paginate(args.paginationOpts)
+      : await ctx.db
+        .query('vehicleCatalog')
+        .withIndex('by_brand_and_model')
+        .paginate(args.paginationOpts);
+    const page = await Promise.all(
+      result.page.map(async (r) => {
+        const modelFile = await ctx.db
+          .query('vehicleModels')
+          .withIndex('by_slug', (q) => q.eq('slug', r.model3d))
+          .unique();
+        return {
         id: r._id,
         brand: r.brand,
         model: r.model,
@@ -52,8 +88,10 @@ export const list = query({
         originalSize: modelFile?.originalSize,
         optimizedSize: modelFile?.optimizedSize,
         optimization: modelFile?.optimization,
-      });}),
+      };
+      }),
     );
+    return { ...result, page };
   },
 });
 
@@ -76,13 +114,15 @@ export const addPhoto = mutation({
 
 export const removePhoto = mutation({
   args: { id: v.id('vehicleCatalog'), storageId: v.id('_storage') },
+  returns: v.null(),
   handler: async (ctx, { id, storageId }) => {
     const admin = await assertAdmin(ctx);
     const row = await ctx.db.get(id);
-    if (!row) return;
+    if (!row) return null;
     await ctx.db.patch(id, { photos: (row.photos ?? []).filter((p) => p !== storageId) });
     await ctx.storage.delete(storageId).catch(() => {});
     await recordAdminAction(ctx, admin, { action: 'catalog_photo_remove', detail: `${id} · ${row.brand} ${row.model}` });
+    return null;
   },
 });
 
@@ -106,14 +146,35 @@ export const setPhotos = mutation({
 });
 
 // İçinde en az bir modelin fotoğrafı eksik olanları (uygulama fotoğrafçısı için) listeler.
-export const listForPhotos = query({
-  args: { onlyMissing: v.optional(v.boolean()) },
-  handler: async (ctx, { onlyMissing }) => {
+export const listForPhotosPaged = query({
+  args: {
+    paginationOpts: paginationOptsValidator,
+    onlyMissing: v.optional(v.boolean()),
+    search: v.optional(v.string()),
+  },
+  returns: paginationResultValidator(catalogPhotoItemValidator),
+  handler: async (ctx, args) => {
     await assertAdmin(ctx);
-    const rows = await ctx.db.query('vehicleCatalog').take(500);
-    return rows
-      .filter((r) => (onlyMissing ? (r.photos?.length ?? 0) === 0 : true))
-      .map((r) => ({ id: r._id, brand: r.brand, model: r.model, model3d: r.model3d, photoCount: r.photos?.length ?? 0 }));
+    const search = args.search ? normalizedSearch(args.search) : '';
+    const result = search
+      ? await ctx.db
+        .query('vehicleCatalog')
+        .withSearchIndex('search_normalizedKey', (q) => q.search('normalizedKey', search))
+        .paginate(args.paginationOpts)
+      : await ctx.db
+        .query('vehicleCatalog')
+        .withIndex('by_brand_and_model')
+        .paginate(args.paginationOpts);
+    const page = result.page
+      .filter((r) => (args.onlyMissing ? (r.photos?.length ?? 0) === 0 : true))
+      .map((r) => ({
+        id: r._id,
+        brand: r.brand,
+        model: r.model,
+        model3d: r.model3d,
+        photoCount: r.photos?.length ?? 0,
+      }));
+    return { ...result, page };
   },
 });
 
@@ -130,6 +191,7 @@ export const addModel = mutation({
     defaultTransmission: v.string(),
     baseMarketValue: v.number(),
   },
+  returns: v.id('vehicleCatalog'),
   handler: async (ctx, args) => {
     const admin = await assertAdmin(ctx);
     const brand = args.brand.trim();
@@ -148,8 +210,10 @@ export const addModel = mutation({
     const indexedDuplicate = await ctx.db.query('vehicleCatalog').withIndex('by_normalizedKey', (q) => q.eq('normalizedKey', key)).unique();
     const legacyDuplicate = indexedDuplicate
       ? null
-      : (await ctx.db.query('vehicleCatalog').take(500))
-        .find((row) => normalizedKey(row.brand, row.model) === key);
+      : await ctx.db
+        .query('vehicleCatalog')
+        .withIndex('by_brand_and_model', (q) => q.eq('brand', brand).eq('model', model))
+        .unique();
     const duplicate = indexedDuplicate ?? legacyDuplicate ?? null;
     if (duplicate && duplicate._id !== args.id) throw new Error('Bu marka/model katalogda zaten kayıtlı.');
     const existing = args.id ? await ctx.db.get(args.id) : duplicate;
@@ -178,6 +242,7 @@ export const addModel = mutation({
 
 export const removeModel = mutation({
   args: { id: v.id('vehicleCatalog') },
+  returns: v.object({ removed: v.boolean(), modelFileRemoved: v.boolean() }),
   handler: async (ctx, { id }) => {
     const admin = await assertAdmin(ctx);
     const row = await ctx.db.get(id);
@@ -205,13 +270,16 @@ export const removeModel = mutation({
 // Idempotent: aynı marka+model varsa atlanır. 3D'leri zaten vehicleModels'te kayıtlı.
 export const importDefaults = mutation({
   args: {},
+  returns: v.object({ added: v.number(), total: v.number() }),
   handler: async (ctx) => {
     const admin = await assertAdmin(ctx);
-    const existing = await ctx.db.query('vehicleCatalog').take(500);
-    const have = new Set(existing.map((r) => `${r.brand}__${r.model}`));
     let added = 0;
     for (const s of CATALOG_SEED) {
-      if (have.has(`${s.brand}__${s.model}`)) continue;
+      const existing = await ctx.db
+        .query('vehicleCatalog')
+        .withIndex('by_brand_and_model', (q) => q.eq('brand', s.brand).eq('model', s.model))
+        .unique();
+      if (existing) continue;
       await ctx.db.insert('vehicleCatalog', {
         brand: s.brand,
         model: s.model,

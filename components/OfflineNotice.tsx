@@ -1,51 +1,18 @@
-import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Constants from 'expo-constants';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { colors, spacing } from '@/constants/theme';
-
-// @react-native-community/netinfo özel bir native modüldür ve Expo Go'da bulunmaz.
-// Expo Go'da (storeClient) bu modüle hiç dokunmayız; uygulama çökmesin diye tembel
-// require + try/catch ile korunur. Development build'de normal çalışır.
-const isExpoGo = Constants.executionEnvironment === 'storeClient';
-
-type NetInfoModule = {
-  addEventListener: (cb: (state: { isConnected: boolean | null }) => void) => () => void;
-};
-
-function loadNetInfo(): NetInfoModule | null {
-  if (isExpoGo) return null;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    return require('@react-native-community/netinfo').default as NetInfoModule;
-  } catch {
-    return null;
-  }
-}
+import { useNetworkStatus } from '@/providers/NetworkStatusProvider';
 
 // İnternet bağlantısı kesildiğinde ekranın en üstünde kalıcı bir uyarı gösterir.
 // pointerEvents=none → başlık/geri butonu dokunuşlarını asla engellemez.
 export function OfflineNotice() {
-  const [offline, setOffline] = useState(false);
+  const { isOffline } = useNetworkStatus();
   const insets = useSafeAreaInsets();
 
-  useEffect(() => {
-    const NetInfo = loadNetInfo();
-    if (!NetInfo) return; // Expo Go veya modül yok → sessizce devre dışı
-    try {
-      const unsubscribe = NetInfo.addEventListener((state) => {
-        setOffline(state.isConnected === false);
-      });
-      return unsubscribe;
-    } catch {
-      return;
-    }
-  }, []);
-
-  if (!offline) return null;
+  if (!isOffline) return null;
 
   return (
     <View pointerEvents="none" style={[styles.banner, { paddingTop: insets.top + 6 }]}>

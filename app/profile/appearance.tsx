@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
@@ -16,10 +16,11 @@ import { usePlayerStore } from '@/store/player';
 import { useMySpecialVehicles } from '@/hooks/useMarketData';
 import type { AvatarStyle, ProfileFrame } from '@/types/player';
 import { notifyActionError } from '@/lib/errors';
+import { isFemaleAvatar, mergeAvatarUnlocks } from '@/lib/avatarProgression';
 
 // Avatar + çerçeve seçim ekranı. Profildeki avatara basınca açılır; seçim anında uygulanır.
 export default function AppearanceScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const player = usePlayerStore((state) => state.player);
   const selectAvatar = useSelectAvatarMutation();
   const selectFrame = useSelectFrameMutation();
@@ -28,8 +29,11 @@ export default function AppearanceScreen() {
 
   // Anında geri bildirim için yerel seçim; hata olursa oyuncunun mevcut değerine döner.
   const [avatarStyle, setAvatarStyle] = useState<AvatarStyle>(player.avatarStyle);
+  const [avatarGender, setAvatarGender] = useState<'male' | 'female'>(() => isFemaleAvatar(player.avatarStyle) ? 'female' : 'male');
   const [frame, setFrame] = useState<ProfileFrame>(player.profileFrame);
   const [badgeId, setBadgeId] = useState<string | undefined>(player.equippedBadgeId);
+  const [framesOpen, setFramesOpen] = useState(false);
+  const [badgesOpen, setBadgesOpen] = useState(false);
 
   const everChampion = player.garageContestAwards.some((award) => award.rank === 1);
   const earnedBadges = earnedBadgeIds(player.achievements.map((a) => a.id), everChampion, player.temporaryBadgeId, player.role !== 'player');
@@ -52,9 +56,14 @@ export default function AppearanceScreen() {
       label: vehicle.specialName ?? `${vehicle.brand} ${vehicle.model}`,
       requirement: `${vehicle.brand} ${vehicle.model} sahibi ol`,
     }));
-  const availableAvatarOptions = [...avatarOptions, ...specialAvatarOptions].filter(
-    (o) => o.id !== 'admin' || player.role !== 'player'
-  );
+  const characterAvatarOptions = avatarOptions.filter((option) => option.gender === avatarGender);
+  const extraAvatarOptions = [
+    ...avatarOptions.filter((option) => option.gender === 'special' && (option.id !== 'admin' || player.role !== 'player')),
+    ...specialAvatarOptions,
+  ];
+  const unlockedAvatarStyles = mergeAvatarUnlocks(player.unlockedAvatarStyles ?? ['driver']);
+  const selectedFrameLabel = profileFrameUnlocks.find((item) => item.frame === frame)?.label ?? 'Çerçevesiz';
+  const selectedBadgeLabel = BADGES.find((item) => item.id === badgeId)?.label ?? 'Rozet takılı değil';
 
   const chooseAvatar = (id: AvatarStyle) => {
     if (id === avatarStyle) return;
@@ -87,10 +96,18 @@ export default function AppearanceScreen() {
         </View>
 
         <Text style={styles.sectionTitle}>Avatar</Text>
-        <Text style={styles.note}>Avatarlar seviye, galeri ve özel araç başarılarıyla kalıcı olarak açılır.</Text>
+        <Text style={styles.note}>Bir rol açıldığında erkek ve kadın avatarı birlikte açılır. İstediğin görünümü seçebilirsin.</Text>
+        <View accessibilityRole="tablist" style={styles.genderTabs}>
+          <Pressable accessibilityRole="tab" accessibilityState={{ selected: avatarGender === 'male' }} onPress={() => setAvatarGender('male')} style={[styles.genderTab, avatarGender === 'male' && styles.genderTabActive]}>
+            <Text style={[styles.genderTabText, avatarGender === 'male' && styles.genderTabTextActive]}>Erkek</Text>
+          </Pressable>
+          <Pressable accessibilityRole="tab" accessibilityState={{ selected: avatarGender === 'female' }} onPress={() => setAvatarGender('female')} style={[styles.genderTab, avatarGender === 'female' && styles.genderTabActive]}>
+            <Text style={[styles.genderTabText, avatarGender === 'female' && styles.genderTabTextActive]}>Kadın</Text>
+          </Pressable>
+        </View>
         <View style={styles.avatarOptions}>
-          {availableAvatarOptions.map((option) => {
-            const unlocked = (player.unlockedAvatarStyles ?? ['driver']).includes(option.id);
+          {characterAvatarOptions.map((option) => {
+            const unlocked = unlockedAvatarStyles.includes(option.id);
             return (
               <Pressable
                 key={option.id}
@@ -109,8 +126,45 @@ export default function AppearanceScreen() {
           })}
         </View>
 
-        <Text style={styles.sectionTitle}>Profil Çerçevesi</Text>
-        <View style={styles.frames}>
+        {extraAvatarOptions.length ? <>
+          <Text style={styles.sectionTitle}>Özel Avatarlar</Text>
+          <Text style={styles.note}>Yönetici ve özel araç avatarları karakter seçiminden ayrı tutulur.</Text>
+          <View style={styles.avatarOptions}>
+            {extraAvatarOptions.map((option) => {
+              const unlocked = unlockedAvatarStyles.includes(option.id);
+              return (
+                <Pressable
+                  key={option.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${option.label}${unlocked ? (avatarStyle === option.id ? ' seçili' : ' seç') : ` kilitli: ${option.requirement}`}`}
+                  disabled={!unlocked}
+                  onPress={() => chooseAvatar(option.id)}
+                  style={[styles.avatarOption, avatarStyle === option.id && styles.avatarOptionSelected, !unlocked && styles.avatarOptionLocked]}
+                >
+                  <View style={!unlocked ? styles.lockedAvatar : undefined}><PlayerAvatar style={option.id} size={48} /></View>
+                  {!unlocked ? <View style={styles.lockBadge}><AppIcon name="lock" size={12} color={colors.surface} /></View> : null}
+                  <Text numberOfLines={1} style={[styles.avatarLabel, avatarStyle === option.id && styles.avatarLabelSelected]}>{option.label}</Text>
+                  <Text numberOfLines={2} style={[styles.avatarRequirement, unlocked && styles.avatarUnlocked]}>{unlocked ? 'AÇIK' : option.requirement}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </> : null}
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: framesOpen }}
+          accessibilityLabel={`Profil çerçevelerini ${framesOpen ? 'kapat' : 'aç'}`}
+          onPress={() => setFramesOpen((open) => !open)}
+          style={({ pressed }) => [styles.collapseHeader, pressed && styles.collapseHeaderPressed]}
+        >
+          <View style={styles.collapseCopy}>
+            <Text style={styles.collapseTitle}>Profil Çerçevesi</Text>
+            <Text style={styles.collapseMeta}>Seçili: {selectedFrameLabel}</Text>
+          </View>
+          <AppIcon name={framesOpen ? 'up' : 'down'} size={18} color={colors.brandBlue} />
+        </Pressable>
+        {framesOpen ? <View style={styles.frames}>
           {profileFrameUnlocks.filter((u) => u.frame !== 'admin' || player.role !== 'player').map((unlock) => {
             const unlocked = player.unlockedProfileFrames.includes(unlock.frame);
             const selected = frame === unlock.frame;
@@ -132,11 +186,24 @@ export default function AppearanceScreen() {
               </Pressable>
             );
           })}
-        </View>
+        </View> : null}
 
-        <Text style={styles.sectionTitle}>Rozet</Text>
-        <Text style={styles.note}>Kazandığın rozetlerden birini profilinde gösterebilirsin. Takılı rozete tekrar dokunursan kaldırılır.</Text>
-        <View style={styles.frames}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: badgesOpen }}
+          accessibilityLabel={`Rozetleri ${badgesOpen ? 'kapat' : 'aç'}`}
+          onPress={() => setBadgesOpen((open) => !open)}
+          style={({ pressed }) => [styles.collapseHeader, pressed && styles.collapseHeaderPressed]}
+        >
+          <View style={styles.collapseCopy}>
+            <Text style={styles.collapseTitle}>Rozet</Text>
+            <Text style={styles.collapseMeta}>Seçili: {selectedBadgeLabel}</Text>
+          </View>
+          <AppIcon name={badgesOpen ? 'up' : 'down'} size={18} color={colors.brandBlue} />
+        </Pressable>
+        {badgesOpen ? <>
+          <Text style={[styles.note, styles.collapseNote]}>Kazandığın rozetlerden birini profilinde gösterebilirsin. Takılı rozete tekrar dokunursan kaldırılır.</Text>
+          <View style={styles.frames}>
           {BADGES.filter((b) => !b.hidden || (b.id === 'system-admin' && player.role !== 'player')).map((b) => {
             const unlocked = earnedBadges.includes(b.id);
             const selected = badgeId === b.id;
@@ -158,7 +225,8 @@ export default function AppearanceScreen() {
               </Pressable>
             );
           })}
-        </View>
+          </View>
+        </> : null}
       </ScrollView>
     </View>
   );
@@ -171,6 +239,11 @@ const styles = StyleSheet.create({
   previewName: { color: colors.ink, fontSize: 13, fontWeight: '800', marginTop: spacing.sm },
   sectionTitle: { color: colors.ink, fontSize: 13, fontWeight: '800', marginTop: spacing.lg, marginBottom: spacing.sm },
   note: { color: colors.muted, fontSize: 9, lineHeight: 14, marginBottom: spacing.md },
+  genderTabs: { flexDirection: 'row', padding: 3, marginBottom: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: '#EDEDED' },
+  genderTab: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  genderTabActive: { backgroundColor: colors.ink },
+  genderTabText: { color: colors.muted, fontSize: 11, fontWeight: '800' },
+  genderTabTextActive: { color: colors.primary },
   avatarOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   avatarOption: { position: 'relative', width: '30%', minWidth: 82, minHeight: 94, alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   avatarOptionSelected: { borderWidth: 2, borderColor: colors.brandBlue, backgroundColor: '#EDF7FB' },
@@ -181,7 +254,13 @@ const styles = StyleSheet.create({
   avatarLabelSelected: { color: colors.brandBlue },
   avatarRequirement: { color: colors.danger, fontSize: 6, fontWeight: '800', marginTop: 3, textAlign: 'center' },
   avatarUnlocked: { color: colors.success },
-  frames: { gap: spacing.sm },
+  collapseHeader: { minHeight: 62, marginTop: spacing.lg, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  collapseHeaderPressed: { opacity: 0.72 },
+  collapseCopy: { flex: 1 },
+  collapseTitle: { color: colors.ink, fontSize: 13, fontWeight: '900' },
+  collapseMeta: { color: colors.muted, fontSize: 8, fontWeight: '700', marginTop: 4 },
+  collapseNote: { marginTop: spacing.sm },
+  frames: { gap: spacing.sm, marginTop: spacing.sm },
   frameRow: { minHeight: 66, flexDirection: 'row', alignItems: 'center', padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   selectedFrame: { borderColor: colors.brandBlue, backgroundColor: '#F4F8FA' },
   lockedFrame: { opacity: 0.55 },

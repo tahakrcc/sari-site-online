@@ -37,4 +37,5 @@ export type MessageThread = {
   otherAvatar?: string;
   otherFrame?: string;
   otherBadge?: string;
+  activeListingGameId?: string;
 };

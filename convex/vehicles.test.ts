@@ -60,7 +60,14 @@ describe("Scrapyard Mechanics (Hurdalık Sistemi)", () => {
         ownerType: "player",
         ownerId: playerId,
         ownerName: "Test Player",
-        ownershipHistory: [],
+        ownershipHistory: [{
+          id: "owner-player",
+          ownerType: "player",
+          ownerId: playerId,
+          ownerName: "Test Player",
+          acquiredAt: Date.now() - 1000,
+          acquiredPrice: 700000,
+        }],
         createdAt: Date.now(),
       });
     });
@@ -118,6 +125,14 @@ describe("Scrapyard Mechanics (Hurdalık Sistemi)", () => {
     const vehicle = await t.run(async (ctx) => ctx.db.get(vehicleId));
     expect(vehicle?.ownerId).toBe("system-scrap");
     expect(vehicle?.ownerType).toBe("system");
+    expect(vehicle?.ownershipHistory).toHaveLength(2);
+    expect(vehicle?.ownershipHistory[0].releasedAt).toEqual(expect.any(Number));
+    expect(vehicle?.ownershipHistory[1]).toMatchObject({
+      ownerType: "system",
+      ownerId: "system-scrap",
+      ownerName: "Hurdalık",
+      acquiredPrice: offer,
+    });
 
     // A listing should be created with 1.3x price
     const listing = await t.run(async (ctx) => ctx.db.query("listings").filter(q => q.eq(q.field("vehicleGameId"), vehicleGameId)).first());
@@ -130,6 +145,8 @@ describe("Scrapyard Mechanics (Hurdalık Sistemi)", () => {
     const publicListing = await authedClient.query(api.listings.get, { gameId: `LST-SCRAP-${vehicleGameId.substring(4)}` });
     expect(publicListing?.conditionSource).toBe("system");
     expect(publicListing?.sellerDeclaration?.bodyParts.roof).toBe("damaged");
+    const transaction = await t.run(async (ctx) => ctx.db.query("transactions").first());
+    expect(transaction?.scrapDisposition).toBe("resale");
   });
 
   test("Repairing a scrap vehicle applies a 70% discount", async () => {
@@ -208,6 +225,7 @@ describe("Scrapyard Mechanics (Hurdalık Sistemi)", () => {
           left_front_door: 30,
           right_front_door: 66,
         },
+        scrapOffer: 275000,
         repairCost: 500000, // 500k base repair cost
         damageRecord: 0,
         airbagStatus: "original",
@@ -217,6 +235,9 @@ describe("Scrapyard Mechanics (Hurdalık Sistemi)", () => {
     });
 
     const authedClient = t.withIdentity({ subject: userId });
+
+    const declaration = await authedClient.query(api.vehicles.myDeclarationDefaults, { gameId: vehicleGameId });
+    expect(declaration.repairCost).toBe(150000);
 
     // Repair the vehicle
     const repairResult = await authedClient.mutation(api.vehicles.repairVehicle, { vehicleGameId });
@@ -231,6 +252,7 @@ describe("Scrapyard Mechanics (Hurdalık Sistemi)", () => {
     expect(condition?.damagedParts?.length).toBe(0);
     expect(condition?.damageSeverityByPart).toEqual({});
     expect(condition?.repairCost).toBe(0);
+    expect(condition?.scrapOffer).toBeUndefined();
 
     expect(condition?.localPaintedParts?.sort()).toEqual(["front_bumper", "left_front_door"]);
     expect(condition?.paintedParts).toEqual(["hood"]);
@@ -308,6 +330,7 @@ describe("Scrapyard Mechanics (Hurdalık Sistemi)", () => {
       });
       const eventId = await ctx.db.insert("vehicleEvents", {
         vehicleGameId,
+        playerId,
         type: "accident",
         title: "Gizlenecek olay",
         description: "Hafif hasar",
@@ -318,6 +341,7 @@ describe("Scrapyard Mechanics (Hurdalık Sistemi)", () => {
       });
       await ctx.db.insert("vehicleEvents", {
         vehicleGameId,
+        playerId,
         type: "maintenance",
         title: "Kalacak olay",
         description: "Bakım",
@@ -337,6 +361,23 @@ describe("Scrapyard Mechanics (Hurdalık Sistemi)", () => {
     expect((await client.query(api.vehicles.eventsPaged, { vehicleGameId, paginationOpts: { cursor: null, numItems: 10 } })).page).toHaveLength(2);
     const hiddenRows = await t.run(async (ctx) => ctx.db.query("hiddenVehicleEvents").collect());
     expect(hiddenRows).toHaveLength(1);
+
+    await t.run(async (ctx) => {
+      for (let index = 0; index < 12; index += 1) {
+        await ctx.db.insert("vehicleEvents", {
+          vehicleGameId,
+          playerId,
+          type: "maintenance",
+          title: `Sayfalı olay ${index}`,
+          description: "Bakım",
+          createdAt: 10_000 + index,
+        });
+      }
+    });
+    const firstPage = await client.query(api.vehicles.myVehicleEventsPaged, { paginationOpts: { cursor: null, numItems: 10 } });
+    const secondPage = await client.query(api.vehicles.myVehicleEventsPaged, { paginationOpts: { cursor: firstPage.continueCursor, numItems: 10 } });
+    expect(firstPage.page.map((event) => event.createdAt)).toEqual([...firstPage.page.map((event) => event.createdAt)].sort((a, b) => b - a));
+    expect(Math.min(...firstPage.page.map((event) => event.createdAt))).toBeGreaterThan(Math.max(...secondPage.page.map((event) => event.createdAt)));
   });
 
   test("A failed total-loss repair charges 10% and cannot be retried", async () => {
@@ -435,5 +476,34 @@ describe("Scrapyard Mechanics (Hurdalık Sistemi)", () => {
     expect(condition?.repairAttemptOutcome).toBe("failed");
     await expect(client.mutation(api.vehicles.repairVehicle, { vehicleGameId })).rejects.toThrow("Yeniden denenemez");
     expect((await t.run(async (ctx) => ctx.db.get(playerId)))?.balance).toBe(920000);
+
+    // Başarısız tamirden sonra hurdacı yalnızca %10 parça bedeli verir.
+    expect(await client.mutation(api.vehicles.requestScrapOffer, { vehicleGameId })).toBe(200000);
+    await client.mutation(api.vehicles.scrapVehicle, { vehicleGameId });
+
+    const retiredVehicle = await t.run(async (ctx) => ctx.db
+      .query("vehicles")
+      .withIndex("by_gameId", (q) => q.eq("gameId", vehicleGameId))
+      .unique());
+    expect(retiredVehicle).toMatchObject({
+      ownerType: "system",
+      ownerId: "system-scrap-parts",
+      ownerName: "Hurdalık · Parçalama",
+      deletionArchiveState: "pool",
+      eligibleForReplenishment: false,
+    });
+    expect((await t.run(async (ctx) => ctx.db.get(playerId)))?.balance).toBe(1120000);
+    const activeListings = await t.run(async (ctx) => ctx.db
+      .query("listings")
+      .withIndex("by_vehicle_status", (q) => q.eq("vehicleGameId", vehicleGameId).eq("status", "active"))
+      .take(2));
+    expect(activeListings).toHaveLength(0);
+    const partsTransaction = await t.run(async (ctx) => ctx.db.query("transactions").first());
+    expect(partsTransaction).toMatchObject({
+      source: "scrap",
+      scrapDisposition: "parts",
+      price: 200000,
+      buyerId: "system-scrap-parts",
+    });
   });
 });

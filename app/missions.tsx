@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
@@ -10,12 +10,15 @@ import { ScreenState } from '@/components/ui/ScreenState';
 import { colors, radius, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { useClaimWeeklyMission, useWeeklyMissions } from '@/hooks/api';
+import { useMinuteNow } from '@/hooks/useClockRefresh';
+import { errorMessage } from '@/lib/errors';
 
 export default function MissionsScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const data = useWeeklyMissions();
   const claim = useClaimWeeklyMission();
   const [busy, setBusy] = useState<string | null>(null);
+  const now = useMinuteNow();
 
   if (data === undefined) {
     return <View style={styles.screen}><MarketHeader title="Haftalık Görevler" compact onBack={() => router.back()} /><View style={styles.loading}><ScreenState kind="loading" title="Görevler yükleniyor" description="Bu haftanın görevleri ve ilerlemen getiriliyor." /></View></View>;
@@ -29,9 +32,9 @@ export default function MissionsScreen() {
     setBusy(missionId);
     try {
       const result = await claim({ missionId });
-      Alert.alert('Görev ödülü alındı', `+${formatPrice(result.cash)} ve +${result.xp} XP hesabına eklendi.`);
+      Alert.alert('Görev ödülü alındı', `+${formatPrice(result.cash)} ve +${result.xp} XP hesabına eklendi.${result.promotionHours ? ` Ayrıca ${result.promotionHours} saatlik öne çıkarma jetonu kazandın.` : ''}`);
     } catch (error) {
-      Alert.alert('Ödül alınamadı', error instanceof Error ? error.message : 'Beklenmeyen bir hata oluştu.');
+      Alert.alert('Ödül alınamadı', errorMessage(error, 'Ödül şu anda alınamadı. Lütfen tekrar dene.'));
     } finally {
       setBusy(null);
     }
@@ -47,7 +50,6 @@ export default function MissionsScreen() {
           <Text style={styles.heroEyebrow}>HER HAFTA YENİLENİR</Text>
           <Text style={styles.heroTitle}>Görevleri tamamla, ödülleri topla</Text>
           <View style={styles.difficultyBadge}><Text style={styles.difficultyText}>GÖREV SEVİYESİ · {data.difficultyLabel.toLocaleUpperCase('tr-TR')}</Text></View>
-          <Text style={styles.heroHint}>Görevler her Pazartesi gerçek takvime göre sıfırlanır. Yeni oyuncular daha kolay hedeflerle başlar; piyasa deneyimin arttıkça görevler kademeli zorlaşır.</Text>
           <Text style={styles.heroCount}>{done}/{data.missions.length} görev tamamlandı</Text>
         </View>
 
@@ -55,14 +57,24 @@ export default function MissionsScreen() {
           const pct = Math.min(100, Math.round((mission.progress / mission.target) * 100));
           const isVolume = mission.metric === 'volume';
           const progressLabel = isVolume ? `${formatPrice(mission.progress)} / ${formatPrice(mission.target)}` : `${mission.progress} / ${mission.target}`;
+          const waiting = Boolean(mission.availableFrom && now < mission.availableFrom);
+          const expired = Boolean(mission.expiresAt && now >= mission.expiresAt);
+          const timeLabel = mission.special && mission.availableFrom && mission.expiresAt
+            ? waiting
+              ? `Başlamasına ${remainingTime(mission.availableFrom - now)}`
+              : expired
+                ? 'Süre doldu'
+                : `${remainingTime(mission.expiresAt - now)} kaldı`
+            : null;
           return (
-            <View key={mission.id} style={styles.card}>
+            <View key={mission.id} style={[styles.card, mission.special && styles.specialCard]}>
+              {mission.special ? <View style={styles.specialHead}><AppIcon name="rare" size={13} color={colors.primaryDark} /><Text style={styles.specialLabel}>SÜRPRİZ · SÜRELİ GÖREV</Text><Text style={styles.specialTime}>{timeLabel}</Text></View> : null}
               <View style={styles.cardTop}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.cardTitle}>{mission.title}</Text>
                   <Text style={styles.cardDesc}>{mission.description}</Text>
                 </View>
-                <View style={styles.reward}><Text style={styles.rewardCash}>{formatPrice(mission.cash)}</Text><Text style={styles.rewardXp}>+{mission.xp} XP</Text></View>
+                <View style={styles.reward}><Text style={styles.rewardCash}>{formatPrice(mission.cash)}</Text><Text style={styles.rewardXp}>+{mission.xp} XP</Text>{mission.promotionHours ? <Text style={styles.tokenReward}>+{mission.promotionHours} SAAT JETON</Text> : null}</View>
               </View>
               <View style={styles.track}><View style={[styles.fill, { width: `${pct}%` as `${number}%` }, mission.completed && styles.fillDone]} /></View>
               <View style={styles.cardBottom}>
@@ -70,8 +82,8 @@ export default function MissionsScreen() {
                 {mission.claimed ? (
                   <View style={styles.claimedTag}><AppIcon name="verified" size={13} color={colors.success} /><Text style={styles.claimedText}>Alındı</Text></View>
                 ) : (
-                  <Pressable accessibilityLabel={`${mission.title} ödülünü al`} disabled={!mission.completed || busy === mission.id} onPress={() => onClaim(mission.id)} style={[styles.claimBtn, (!mission.completed || busy === mission.id) && styles.claimBtnDisabled]}>
-                    <Text style={[styles.claimBtnText, !mission.completed && styles.claimBtnTextDisabled]}>{mission.completed ? 'Ödülü Al' : 'Devam ediyor'}</Text>
+                  <Pressable accessibilityLabel={`${mission.title} ödülünü al`} disabled={!mission.completed || busy === mission.id} onPress={() => onClaim(mission.id)} style={[styles.claimBtn, mission.special && mission.completed && styles.specialClaimBtn, (!mission.completed || busy === mission.id) && styles.claimBtnDisabled]}>
+                    <Text style={[styles.claimBtnText, !mission.completed && styles.claimBtnTextDisabled]}>{mission.completed ? 'Ödülü Al' : waiting ? 'Henüz başlamadı' : expired ? 'Süre doldu' : 'Devam ediyor'}</Text>
                   </Pressable>
                 )}
               </View>
@@ -83,6 +95,15 @@ export default function MissionsScreen() {
   );
 }
 
+function remainingTime(ms: number) {
+  const minutes = Math.max(0, Math.ceil(ms / 60_000));
+  const days = Math.floor(minutes / 1_440);
+  const hours = Math.floor((minutes % 1_440) / 60);
+  if (days > 0) return `${days}g ${hours}s`;
+  const mins = minutes % 60;
+  return hours > 0 ? `${hours}s ${mins}dk` : `${mins}dk`;
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
@@ -92,21 +113,26 @@ const styles = StyleSheet.create({
   heroTitle: { color: colors.surface, fontSize: 16, fontWeight: '900', marginTop: 6 },
   difficultyBadge: { alignSelf: 'flex-start', marginTop: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: 5, borderWidth: 1, borderColor: colors.primary },
   difficultyText: { color: colors.primary, fontSize: 8, fontWeight: '900', letterSpacing: 0.5 },
-  heroHint: { color: '#BFC6CA', fontSize: 9, lineHeight: 14, marginTop: spacing.sm },
   heroCount: { color: colors.primary, fontSize: 10, fontWeight: '900', marginTop: spacing.md },
   card: { padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  specialCard: { borderWidth: 2, borderColor: colors.primaryDark, backgroundColor: '#FFF9E2' },
+  specialHead: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingBottom: spacing.sm, marginBottom: spacing.sm, borderBottomWidth: 1, borderBottomColor: '#E7D58F' },
+  specialLabel: { flex: 1, color: colors.primaryDark, fontSize: 8, fontWeight: '900', letterSpacing: 0.6 },
+  specialTime: { color: colors.danger, fontSize: 8, fontWeight: '900', fontVariant: ['tabular-nums'] },
   cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   cardTitle: { color: colors.ink, fontSize: 12, fontWeight: '900' },
   cardDesc: { color: colors.muted, fontSize: 9, marginTop: 3 },
   reward: { alignItems: 'flex-end' },
   rewardCash: { color: colors.brandBlue, fontSize: 11, fontWeight: '900' },
   rewardXp: { color: colors.muted, fontSize: 8, fontWeight: '700', marginTop: 2 },
+  tokenReward: { color: colors.primaryDark, fontSize: 7, fontWeight: '900', marginTop: 3 },
   track: { height: 6, marginTop: spacing.md, backgroundColor: '#E4E8EA' },
   fill: { height: '100%', backgroundColor: colors.brandBlue },
   fillDone: { backgroundColor: colors.success },
   cardBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.sm },
   progressText: { color: colors.ink, fontSize: 9, fontWeight: '800' },
   claimBtn: { paddingHorizontal: spacing.md, height: 34, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue },
+  specialClaimBtn: { backgroundColor: colors.primaryDark },
   claimBtnDisabled: { backgroundColor: colors.border },
   claimBtnText: { color: colors.surface, fontSize: 9, fontWeight: '900' },
   claimBtnTextDisabled: { color: colors.muted },

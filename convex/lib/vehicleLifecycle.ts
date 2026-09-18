@@ -11,6 +11,9 @@ import {
   randomPartDamageSeverity,
 } from './vehicleDamage';
 import { vehiclePartIds } from '../../shared/vehicleParts';
+import { defaultMileageValueSettings, valueAfterMileage } from '../../shared/vehicleValuation';
+import { insertNotification } from './commonCounters';
+import { setVehicleConditionAvailability } from './vehicleAvailability';
 
 const LOCATIONS: Record<string, string[]> = {
   'İstanbul': ['Kadıköy, Moda', 'Beşiktaş, Bebek', 'Şişli, Mecidiyeköy', 'Üsküdar, Çamlıca', 'Sarıyer, Maslak', 'Bakırköy, Florya', 'Pendik, Kurtköy', 'Maltepe, Yalı', 'Kartal, Yakacık'],
@@ -46,6 +49,7 @@ export const simulateDailyUsage = internalMutation({
   returns: v.object({ processed: v.number(), isDone: v.boolean() }),
   handler: async (ctx, args) => {
     const now = Date.now();
+    const mileageSettings = defaultMileageValueSettings;
     const page = await ctx.db
       .query('vehicles')
       .withIndex('by_ownerType', (q) => q.eq('ownerType', 'player'))
@@ -59,21 +63,27 @@ export const simulateDailyUsage = internalMutation({
         )
         .first();
       if (activeListing) continue;
+      const player = await ctx.db.get(vehicle.ownerId as Id<'players'>);
+      if (!player) continue;
+      // Vitrindeki araç sergilenir; kullanılmadığı için kilometresi artmaz ve kaza yapmaz.
+      if (player.showcaseVehicleIds.includes(vehicle.gameId)) continue;
       // Rastgele KM artışı (Ortalama günlük kullanım: 30 - 60 km)
       const addedKm = randomInt(30, 60);
       const newMileage = vehicle.mileage + addedKm;
+      const referenceMileage = vehicle.valuationReferenceMileage ?? vehicle.mileage;
+      const referenceValue = vehicle.valuationReferenceValue ?? vehicle.marketValue;
 
       await ctx.db.patch(vehicle._id, {
         mileage: newMileage,
+        marketValue: valueAfterMileage(referenceValue, referenceMileage, newMileage, mileageSettings),
         usageLabel: `${newMileage.toLocaleString('tr-TR')} km`,
+        valuationReferenceMileage: referenceMileage,
+        valuationReferenceValue: referenceValue,
       });
 
       // Kaza şansları: Toplam %3.1
       const crashRoll = Math.random();
       if (crashRoll < 0.031) {
-        const player = (await ctx.db.get(vehicle.ownerId as Id<'players'>));
-        if (!player) continue;
-
         const cityLocs = LOCATIONS[player.city] || FALLBACK_LOCATIONS;
         const location = cityLocs[randomInt(0, cityLocs.length - 1)];
 
@@ -130,6 +140,7 @@ export const simulateDailyUsage = internalMutation({
 
         await ctx.db.insert('vehicleEvents', {
           vehicleGameId: vehicle.gameId,
+          playerId: player._id,
           type: 'accident',
           title: 'Kaza Yaptınız!',
           description: `Aracınızla ${location} mevkiinde ${severityLabel} bir kaza geçirdiniz. ${damagedLabels} kısımlarında hasar oluştu ve tramerinize ${damageAmount.toLocaleString('tr-TR')} TL işlenecek.`,
@@ -153,20 +164,29 @@ export const simulateDailyUsage = internalMutation({
         }
         // Ayrıca kazanın tamir ücretini kaydediyoruz
         const currentCost = condition.repairCost || 0;
+        const nextDamageVersion = (condition.damageVersion ?? 0) + 1;
         await ctx.db.patch(condition._id, {
           damagedParts: newDamaged,
           damageClass: maxDamageClass(condition.damageClass, accidentSeverity),
-          damageVersion: (condition.damageVersion ?? 0) + 1,
+          damageVersion: nextDamageVersion,
           repairAttemptVersion: undefined,
           repairAttemptOutcome: undefined,
+          scrapOffer: undefined,
           damageSeverityByPart,
           repairCost: currentCost + damageAmount,
           damageRecord: condition.damageRecord + damageAmount,
           overallPercent: Math.max(0, condition.overallPercent - randomInt(2, 5))
         });
+        // Uygunluk özetindeki hasar bayrağını aynı transaction'da tazele.
+        await setVehicleConditionAvailability(ctx, vehicle.gameId, {
+          damagedParts: newDamaged,
+          damageVersion: nextDamageVersion,
+          repairAttemptVersion: undefined,
+          repairAttemptOutcome: undefined,
+        });
 
         // Oyuncuya Bildirim Gönder
-        await ctx.db.insert('notifications', {
+        await insertNotification(ctx, {
           playerId: player._id,
           vehicleGameId: vehicle.gameId,
           type: 'accident',

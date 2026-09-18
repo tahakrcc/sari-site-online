@@ -37,37 +37,49 @@ const expectedProducts = [
   'com.sariaraba.app.coins160k',
   'com.sariaraba.app.coins425k',
   'com.sariaraba.app.coins900k',
+  'com.sariaraba.app.coins2m',
 ];
 const productSource = readFileSync(new URL('../shared/storeProducts.ts', import.meta.url), 'utf8');
 const configuredProducts = [...productSource.matchAll(/productId:\s*'([^']+)'/g)].map((match) => match[1]);
-if (JSON.stringify(configuredProducts) !== JSON.stringify(expectedProducts)) findings.push('shared/storeProducts.ts: dört production product ID tam liste/sırayla eşleşmiyor');
+if (JSON.stringify(configuredProducts) !== JSON.stringify(expectedProducts)) findings.push('shared/storeProducts.ts: beş production product ID tam liste/sırayla eşleşmiyor');
 
+const productionBuildEnv = easConfig?.build?.production?.env ?? {};
+const configuredEnvironmentValue = (name) => process.env[name] ?? productionBuildEnv[name];
 const requiredEnvironment = [
-  'EXPO_PUBLIC_ADMOB_APP_ID_ANDROID',
-  'EXPO_PUBLIC_ADMOB_APP_ID_IOS',
-  'EXPO_PUBLIC_ADMOB_REWARDED_ANDROID',
-  'EXPO_PUBLIC_ADMOB_REWARDED_IOS',
   'APPLE_APP_ID',
   'APPLE_IAP_ISSUER_ID',
   'APPLE_IAP_KEY_ID',
   'APPLE_IAP_PRIVATE_KEY',
   'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON',
-  'ADMIN_MFA_ENCRYPTION_KEY',
+  'ADMIN_ACCESS_CODE_SECRET',
+  'ADMIN_LOGIN_CONTEXT_SECRET',
+  'SIGNUP_PROOF_SECRET',
+  'TURNSTILE_SITE_KEY',
+  'TURNSTILE_SECRET_KEY',
   'ADMOB_SSV_AD_UNIT_ID',
   'ADMOB_SSV_REWARD_ITEM',
   'ADMOB_SSV_REWARD_AMOUNT',
 ];
-for (const name of requiredEnvironment) if (!process.env[name]) findings.push(`ortam değişkeni eksik: ${name}`);
-const configuredAppIds = [process.env.EXPO_PUBLIC_ADMOB_APP_ID_ANDROID, process.env.EXPO_PUBLIC_ADMOB_APP_ID_IOS];
+for (const name of requiredEnvironment) if (!configuredEnvironmentValue(name)) findings.push(`ortam değişkeni eksik: ${name}`);
+for (const name of [
+  'EXPO_PUBLIC_ADMOB_APP_ID_ANDROID',
+  'EXPO_PUBLIC_ADMOB_APP_ID_IOS',
+  'EXPO_PUBLIC_ADMOB_REWARDED_ANDROID',
+  'EXPO_PUBLIC_ADMOB_REWARDED_IOS',
+  'EXPO_PUBLIC_SIGNUP_VERIFICATION_URL',
+]) {
+  if (!configuredEnvironmentValue(name)) findings.push(`production build değişkeni eksik: ${name}`);
+}
+const configuredAppIds = [configuredEnvironmentValue('EXPO_PUBLIC_ADMOB_APP_ID_ANDROID'), configuredEnvironmentValue('EXPO_PUBLIC_ADMOB_APP_ID_IOS')];
 if (configuredAppIds.some((id) => id?.startsWith('ca-app-pub-3940256099942544'))) {
   findings.push('AdMob: Google örnek uygulama kimliği production için kullanılamaz');
 }
 if (process.env.RELEASE_BACKEND_VERIFIED !== '1') findings.push('RELEASE_BACKEND_VERIFIED=1 eksik: Convex production env adları ve callback yapılandırması doğrulanmalı');
-if (process.env.FIRST_OWNER_MFA_VERIFIED !== '1') findings.push('FIRST_OWNER_MFA_VERIFIED=1 eksik: ilk owner immutable kimlikle provision edilip TOTP/recovery doğrulanmalı');
-if (process.env.APPLE_FOUR_PRODUCTS_SANDBOX_VERIFIED !== '1') findings.push('APPLE_FOUR_PRODUCTS_SANDBOX_VERIFIED=1 eksik: Apple dört consumable ürün sandbox purchase/replay/refund ile test edilmeli');
+if (process.env.FIRST_OWNER_ACCESS_VERIFIED !== '1') findings.push('FIRST_OWNER_ACCESS_VERIFIED=1 eksik: ilk owner immutable kimlikle provision edilip mobile access code doğrulanmalı');
+if (process.env.APPLE_FIVE_PRODUCTS_SANDBOX_VERIFIED !== '1') findings.push('APPLE_FIVE_PRODUCTS_SANDBOX_VERIFIED=1 eksik: Apple beş consumable ürün sandbox purchase/replay/refund ile test edilmeli');
 if (process.env.APPLE_NOTIFICATIONS_V2_VERIFIED !== '1') findings.push('APPLE_NOTIFICATIONS_V2_VERIFIED=1 eksik: Apple App Store Server Notifications V2 doğrulanmalı');
 if (process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_VERIFIED !== '1') findings.push('GOOGLE_PLAY_SERVICE_ACCOUNT_VERIFIED=1 eksik: Google service account erişimi doğrulanmalı');
-if (process.env.GOOGLE_PLAY_FOUR_PRODUCTS_VERIFIED !== '1') findings.push('GOOGLE_PLAY_FOUR_PRODUCTS_VERIFIED=1 eksik: Google dört in-app product license tester ile test edilmeli');
+if (process.env.GOOGLE_PLAY_FIVE_PRODUCTS_VERIFIED !== '1') findings.push('GOOGLE_PLAY_FIVE_PRODUCTS_VERIFIED=1 eksik: Google beş in-app product license tester ile test edilmeli');
 if (process.env.GOOGLE_PLAY_REFUND_RECONCILIATION_VERIFIED !== '1') findings.push('GOOGLE_PLAY_REFUND_RECONCILIATION_VERIFIED=1 eksik: güvenli RTDN veya voided-purchase reconciliation doğrulanmadan Android release kapalıdır');
 if (process.env.ADMOB_SSV_CALLBACK_CONFIRMED !== '1') findings.push('ADMOB_SSV_CALLBACK_CONFIRMED=1 eksik: AdMob SSV URL, ad unit ve reward doğrulanmalı');
 if (process.env.PUSH_TICKETS_RECEIPTS_VERIFIED !== '1') findings.push('PUSH_TICKETS_RECEIPTS_VERIFIED=1 eksik: gerçek cihaz push ticket/receipt ve DeviceNotRegistered cleanup doğrulanmalı');
@@ -76,6 +88,7 @@ if (process.env.REAL_DEVICE_SMOKE_E2E_VERIFIED !== '1') findings.push('REAL_DEVI
 if (process.env.MONITORING_RUNBOOK_ACKNOWLEDGED !== '1') findings.push('MONITORING_RUNBOOK_ACKNOWLEDGED=1 eksik: Convex Logs ve uygulama içi olay müdahalesi atanmalı');
 if (process.env.BACKUP_RUNBOOK_ACKNOWLEDGED !== '1') findings.push('BACKUP_RUNBOOK_ACKNOWLEDGED=1 eksik: kullanıcı kontrollü snapshot saklama işi kurulmalı');
 if (process.env.RESTORE_DRILL_VERIFIED !== '1') findings.push('RESTORE_DRILL_VERIFIED=1 eksik: disposable non-production hedefte restore/count/sample doğrulanmalı');
+if (process.env.SIGNUP_PROOF_FLOW_VERIFIED !== '1') findings.push('SIGNUP_PROOF_FLOW_VERIFIED=1 eksik: Turnstile kayıt kanıtı iOS ve Android gerçek cihazda doğrulanmalı');
 if (process.env.EAS_IOS_SUBMIT_CREDENTIALS_VERIFIED !== '1') findings.push('EAS_IOS_SUBMIT_CREDENTIALS_VERIFIED=1 eksik: ascAppId ve App Store Connect submit yetkisi doğrulanmalı');
 if (process.env.EAS_ANDROID_SUBMIT_CREDENTIALS_VERIFIED !== '1') findings.push('EAS_ANDROID_SUBMIT_CREDENTIALS_VERIFIED=1 eksik: Play service account submit yetkisi doğrulanmalı');
 

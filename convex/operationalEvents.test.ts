@@ -19,8 +19,7 @@ async function identity(t: ReturnType<typeof convexTest>, role: 'player' | 'admi
     });
     const sessionId = await ctx.db.insert('authSessions', { userId, expirationTime: Date.now() + 86_400_000 });
     if (role === 'admin') {
-      await ctx.db.insert('adminMfaCredentials', { playerId, encryptedSecret: 'test', recoveryCodeHashes: [], enabledAt: Date.now(), updatedAt: Date.now() });
-      if (verified) await ctx.db.insert('adminMfaSessions', { playerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 86_400_000, method: 'totp' });
+      if (verified) await ctx.db.insert('adminWebSessions', { playerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 86_400_000 });
     }
     return { playerId, sessionId };
   });
@@ -59,7 +58,7 @@ describe('operational events', () => {
     await expect(client.mutation(api.operationalEvents.report, payload('over-limit'))).rejects.toThrow(/hız sınırı/);
   });
 
-  it('requires MFA admin for paginated reads and status changes', async () => {
+  it('requires verified admin access for paginated reads and status changes', async () => {
     const t = convexTest(schema, modules);
     const player = await identity(t);
     const unverifiedAdmin = await identity(t, 'admin', false);
@@ -67,7 +66,7 @@ describe('operational events', () => {
     await player.client.mutation(api.operationalEvents.report, payload());
     const page = { cursor: null, numItems: 10 };
     await expect(player.client.query(api.operationalEvents.list, { paginationOpts: page })).rejects.toThrow();
-    await expect(unverifiedAdmin.client.query(api.operationalEvents.list, { paginationOpts: page })).rejects.toThrow(/MFA/);
+    await expect(unverifiedAdmin.client.query(api.operationalEvents.list, { paginationOpts: page })).rejects.toThrow(/ACCESS/);
     const listed = await admin.client.query(api.operationalEvents.list, { status: 'open', paginationOpts: page });
     expect(listed.page).toHaveLength(1);
     await admin.client.mutation(api.operationalEvents.setStatus, { eventId: listed.page[0]._id, status: 'resolved', note: 'Düzeltme yayınlandı' });

@@ -5,6 +5,7 @@ import { currentPlayer, requirePlayer } from './lib/players';
 import { checkRateLimit } from './lib/rateLimit';
 import { requireAdmin } from './lib/admin';
 import { isSystemUsername } from './lib/systemAccounts';
+import { insertNotification } from './lib/commonCounters';
 
 const MAX_OPTIONS = 6;
 // Duyuru bildirimi tek mutation'da değil, cursor ile zincirlenen partiler hâlinde
@@ -162,7 +163,7 @@ export const notifyBatch = internalMutation({
     for (const player of page.page) {
       if (isSystemUsername(player.username)) continue;
       if (player.accountStatus === 'deletion_pending' || player.accountStatus === 'deleted') continue;
-      await ctx.db.insert('notifications', {
+      await insertNotification(ctx, {
         playerId: player._id,
         type: 'system',
         title: args.title,

@@ -1,5 +1,6 @@
-import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
-import { Dimensions, LayoutRectangle, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, ScrollViewProps, View, ViewProps } from 'react-native';
+import { createContext, type ComponentProps, ReactNode, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import { LayoutRectangle, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, ScrollViewProps, useWindowDimensions, View, ViewProps } from 'react-native';
+import { KeyboardSafeForm, type KeyboardSafeFormRef } from '@/components/ui/keyboard-safe-layout';
 
 // Bir View'ın viewport'a göre gerçek konumunu ölçer. Web'de measureInWindow
 // (React Native Web) bazı flex/scroll kaplarında hatalı (0,0'a yakın) sonuç
@@ -60,6 +61,7 @@ export function GuideTarget({ id, children, ...props }: ViewProps & { id: string
 }
 
 export function GuideScrollView({ children, onScroll, scrollEventThrottle = 16, ...props }: ScrollViewProps) {
+  const { height: windowHeight } = useWindowDimensions();
   const ref = useRef<ScrollView>(null);
   const containerRef = useRef<View>(null);
   const scrollY = useRef(0);
@@ -71,15 +73,56 @@ export function GuideScrollView({ children, onScroll, scrollEventThrottle = 16, 
     const targetRect = await measureRect(target);
     const scrollRect = await measureRect(containerRef.current);
     if (!targetRect || !scrollRect) return;
-    const windowHeight = Dimensions.get('window').height;
     const visibleTop = Math.max(scrollRect.y + 24, 72);
     const visibleBottom = Math.min(scrollRect.y + scrollRect.height - 24, windowHeight - 190);
     if (targetRect.y >= visibleTop && targetRect.y + targetRect.height <= visibleBottom) return;
     const nextY = Math.max(0, scrollY.current + targetRect.y - scrollRect.y - 80);
     ref.current?.scrollTo({ y: nextY, animated: true });
     await new Promise((resolve) => setTimeout(resolve, 360));
-  }, []);
+  }, [windowHeight]);
   return <GuideScrollContext.Provider value={reveal}><View ref={containerRef} collapsable={false} style={{ flex: 1 }}><ScrollView ref={ref} {...props} onScroll={handleScroll} scrollEventThrottle={scrollEventThrottle}>{children}</ScrollView></View></GuideScrollContext.Provider>;
+}
+
+export function GuideKeyboardSafeForm({
+  children,
+  onScroll,
+  scrollEventThrottle = 16,
+  ...props
+}: ComponentProps<typeof KeyboardSafeForm>) {
+  const { height: windowHeight } = useWindowDimensions();
+  const ref = useRef<KeyboardSafeFormRef>(null);
+  const containerRef = useRef<View>(null);
+  const scrollY = useRef(0);
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    scrollY.current = event.nativeEvent.contentOffset.y;
+    onScroll?.(event);
+  }, [onScroll]);
+  const reveal = useCallback(async (target: View) => {
+    const targetRect = await measureRect(target);
+    const scrollRect = await measureRect(containerRef.current);
+    if (!targetRect || !scrollRect) return;
+    const visibleTop = Math.max(scrollRect.y + 24, 72);
+    const visibleBottom = Math.min(scrollRect.y + scrollRect.height - 24, windowHeight - 190);
+    if (targetRect.y >= visibleTop && targetRect.y + targetRect.height <= visibleBottom) return;
+    const nextY = Math.max(0, scrollY.current + targetRect.y - scrollRect.y - 80);
+    ref.current?.scrollTo({ y: nextY, animated: true });
+    await new Promise((resolve) => setTimeout(resolve, 360));
+  }, [windowHeight]);
+
+  return (
+    <GuideScrollContext.Provider value={reveal}>
+      <View ref={containerRef} collapsable={false} style={{ flex: 1 }}>
+        <KeyboardSafeForm
+          ref={ref}
+          {...props}
+          onScroll={handleScroll}
+          scrollEventThrottle={scrollEventThrottle}
+        >
+          {children}
+        </KeyboardSafeForm>
+      </View>
+    </GuideScrollContext.Provider>
+  );
 }
 
 export function useGuideTargets() {

@@ -1,7 +1,7 @@
 export const GALLERY_CONTEST_REWARDS = [
-  { rank: 1, amount: 250_000, title: 'Haftanın Galerisi' },
-  { rank: 2, amount: 125_000, title: 'Haftanın 2. Galerisi' },
-  { rank: 3, amount: 75_000, title: 'Haftanın 3. Galerisi' },
+  { rank: 1, amount: 1_000_000, xp: 1_000, title: 'Haftanın Galerisi' },
+  { rank: 2, amount: 600_000, xp: 650, title: 'Haftanın 2. Galerisi' },
+  { rank: 3, amount: 350_000, xp: 400, title: 'Haftanın 3. Galerisi' },
 ] as const;
 
 // Haftalık yarışma penceresi (Pazartesi 00:00 – Pazartesi 00:00, UTC).

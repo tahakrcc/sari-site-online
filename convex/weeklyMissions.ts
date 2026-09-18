@@ -6,14 +6,28 @@ import { checkRateLimit } from './lib/rateLimit';
 import { calendarWeekWindow } from './lib/calendar';
 import { levelUpBonus } from './lib/leveling';
 import { notifyLevelUp } from './lib/trade';
-import { WEEKLY_MISSION_CASH_BUDGET } from '../shared/economyConfig';
+import { WEEKLY_MISSION_CASH_BUDGET, WEEKLY_MISSION_XP_BUDGET } from '../shared/economyConfig';
 import { recordWeeklyActivity } from './lib/weeklyLeaderboard';
 import { applyXpAndPatch } from './lib/playerXp';
+import { weeklyMetricsBackfillCompleted, weeklySpecialWindow } from './lib/weeklyMissionMetrics';
+import { adjustPromotionBalance, insertNotification } from './lib/commonCounters';
 
 const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
 
-type MissionMetric = 'sell' | 'buy' | 'trade' | 'volume';
-type Mission = { id: string; title: string; description: string; metric: MissionMetric; target: number; cash: number; xp: number };
+type MissionMetric = 'sell' | 'buy' | 'trade' | 'volume' | 'limitedTrade' | 'limitedBuy' | 'limitedSell';
+type Mission = {
+  id: string;
+  title: string;
+  description: string;
+  metric: MissionMetric;
+  target: number;
+  cash: number;
+  xp: number;
+  special?: boolean;
+  availableFrom?: number;
+  expiresAt?: number;
+  promotionHours?: number;
+};
 export type WeeklyMissionDifficulty = 'starter' | 'developing' | 'experienced' | 'expert';
 
 // Bu haftadan önce tamamlanan işlemler kullanıldığı için oyuncunun görevi hafta
@@ -126,49 +140,112 @@ export function difficultyForPriorTrades(priorTradeCount: number) {
 export function missionsForWeek(weekKey: number, difficulty: WeeklyMissionDifficulty): Mission[] {
   const normalizedWeek = Math.abs(Math.trunc(weekKey));
   const selected = MISSION_POOLS[difficulty].map((variants, slotIndex) => variants[(normalizedWeek + slotIndex * 2) % variants.length]);
-  const budget = WEEKLY_MISSION_CASH_BUDGET[difficulty];
-  const sourceTotal = selected.reduce((sum, mission) => sum + mission.cash, 0);
-  let assigned = 0;
+  const cashBudget = WEEKLY_MISSION_CASH_BUDGET[difficulty];
+  const xpBudget = WEEKLY_MISSION_XP_BUDGET[difficulty];
+  const sourceCashTotal = selected.reduce((sum, mission) => sum + mission.cash, 0);
+  const sourceXpTotal = selected.reduce((sum, mission) => sum + mission.xp, 0);
+  let assignedCash = 0;
+  let assignedXp = 0;
   return selected.map((mission, index) => {
     const cash = index === selected.length - 1
-      ? budget - assigned
-      : Math.round((mission.cash / sourceTotal) * budget / 1_000) * 1_000;
-    assigned += cash;
-    return { ...mission, cash };
+      ? cashBudget - assignedCash
+      : Math.round((mission.cash / sourceCashTotal) * cashBudget / 1_000) * 1_000;
+    const xp = index === selected.length - 1
+      ? xpBudget - assignedXp
+      : Math.round((mission.xp / sourceXpTotal) * xpBudget / 5) * 5;
+    assignedCash += cash;
+    assignedXp += xp;
+    return { ...mission, cash, xp };
   });
 }
 
-// Oyuncunun bu haftaki ilerlemesini transaction'lardan hesaplar.
+export function isMissionActiveAt(mission: Pick<Mission, 'availableFrom' | 'expiresAt'>, now: number) {
+  return (mission.availableFrom === undefined || now >= mission.availableFrom)
+    && (mission.expiresAt === undefined || now < mission.expiresAt);
+}
+
+const SPECIAL_TARGETS: Record<WeeklyMissionDifficulty, Record<'trade' | 'buy' | 'sell', number>> = {
+  starter: { trade: 3, buy: 2, sell: 2 },
+  developing: { trade: 5, buy: 3, sell: 3 },
+  experienced: { trade: 8, buy: 4, sell: 4 },
+  expert: { trade: 12, buy: 6, sell: 6 },
+};
+
+// Her hafta kısa bir İstanbul hafta sonu penceresinde tamamlanan tek bir özel
+// görev görünür. Tema alım, satış ve karışık işlem arasında haftalık döner;
+// hedef oyuncunun sabit haftalık zorluk kademesiyle artar. Takvim herkes için
+// aynı ve sunucu kontrollüdür.
+export function specialMissionForWeek(
+  weekKey: number,
+  difficulty: WeeklyMissionDifficulty,
+  weekStart = Math.trunc(weekKey) * 7 * 24 * 60 * 60 * 1000,
+): Mission {
+  const rotation = Math.abs(Math.trunc(weekKey)) % 3;
+  const targets = SPECIAL_TARGETS[difficulty];
+  const templates = [
+    {
+      title: 'Hafta Sonu Baskını',
+      metric: 'limitedTrade' as const,
+      target: targets.trade,
+      availableFrom: weekStart + (4 * 24 + 15) * 60 * 60 * 1000,
+      expiresAt: weekStart + (7 * 24 - 3) * 60 * 60 * 1000,
+      description: `Cuma 18.00 ile pazar gece yarısı arasında ${targets.trade} farklı araçta alım veya satış yap.`,
+    },
+    {
+      title: 'Cumartesi Avı',
+      metric: 'limitedBuy' as const,
+      target: targets.buy,
+      availableFrom: weekStart + (4 * 24 + 21) * 60 * 60 * 1000,
+      expiresAt: weekStart + (5 * 24 + 21) * 60 * 60 * 1000,
+      description: `Yalnızca cumartesi günü ${targets.buy} farklı araç satın al.`,
+    },
+    {
+      title: 'Pazar Kapanışı',
+      metric: 'limitedSell' as const,
+      target: targets.sell,
+      availableFrom: weekStart + (5 * 24 + 21) * 60 * 60 * 1000,
+      expiresAt: weekStart + (7 * 24 - 3) * 60 * 60 * 1000,
+      description: `Yalnızca pazar günü ${targets.sell} farklı araç sat.`,
+    },
+  ];
+  const template = templates[rotation];
+  const window = weeklySpecialWindow(weekKey, weekStart);
+  return {
+    id: `special-weekend-${weekKey}-${difficulty}`,
+    ...template,
+    availableFrom: window.availableFrom,
+    expiresAt: window.expiresAt,
+    cash: { starter: 75_000, developing: 140_000, experienced: 225_000, expert: 350_000 }[difficulty],
+    xp: { starter: 75, developing: 130, experienced: 210, expert: 320 }[difficulty],
+    special: true,
+    promotionHours: 3,
+  };
+}
+
+// Oyuncunun bu haftaki ilerlemesini transaction ile aynı atomik işlemde tutulan
+// sayaçtan okur. Eski kayıtlar cursor tabanlı backfill tamamlanana kadar ödül
+// talebi güvenli biçimde bekletilir; böylece eksik ilerlemeyle yanlış karar verilmez.
 async function weeklyProgress(ctx: Parameters<typeof currentPlayer>[0], player: Doc<'players'>, now = Date.now()) {
-  const { weekKey, start, end } = calendarWeekWindow(now);
+  const { weekKey, start } = calendarWeekWindow(now);
   const priorTradeReadLimit = 40;
-  const [asBuyer, asSeller, priorBuys, priorSells] = await Promise.all([
-    ctx.db.query('transactions').withIndex('by_buyer_completedAt', (q) => q.eq('buyerId', player._id).gte('completedAt', start).lt('completedAt', end)).take(200),
-    ctx.db.query('transactions').withIndex('by_seller_completedAt', (q) => q.eq('sellerId', player._id).gte('completedAt', start).lt('completedAt', end)).take(200),
+  const [metrics, backfillCompleted, priorBuys, priorSells] = await Promise.all([
+    ctx.db.query('weeklyPlayerMetrics').withIndex('by_weekKey_and_playerId', (q) => q.eq('weekKey', weekKey).eq('playerId', player._id)).unique(),
+    weeklyMetricsBackfillCompleted(ctx),
     ctx.db.query('transactions').withIndex('by_buyer_completedAt', (q) => q.eq('buyerId', player._id).lt('completedAt', start)).take(priorTradeReadLimit),
     ctx.db.query('transactions').withIndex('by_seller_completedAt', (q) => q.eq('sellerId', player._id).lt('completedAt', start)).take(priorTradeReadLimit),
   ]);
-
-  // Wash trading koruması: aynı araç bir hafta içinde kaç kez alınıp satılırsa
-  // satılsın görev ilerlemesine bir kez sayılır. Böylece iki hesap arasında aracı
-  // döndürerek görev/hacim şişirmek mümkün olmaz (piyasa komisyonu da maliyet ekler).
-  const uniqueByVehicle = (items: Doc<'transactions'>[]) => {
-    const seen = new Map<string, Doc<'transactions'>>();
-    for (const item of items) if (!seen.has(item.vehicleGameId)) seen.set(item.vehicleGameId, item);
-    return [...seen.values()];
-  };
-  const uniqueBuys = uniqueByVehicle(asBuyer);
-  const uniqueSells = uniqueByVehicle(asSeller);
-  const volume = uniqueBuys.reduce((s, t) => s + t.price, 0) + uniqueSells.reduce((s, t) => s + t.price, 0);
-  const progress: Record<MissionMetric, number> = {
-    sell: uniqueSells.length,
-    buy: uniqueBuys.length,
-    trade: uniqueBuys.length + uniqueSells.length,
-    volume,
-  };
   const priorTradeCount = Math.min(priorTradeReadLimit, priorBuys.length + priorSells.length);
   const difficulty = difficultyForPriorTrades(priorTradeCount);
-  return { weekKey, progress, difficulty };
+  const progress: Record<MissionMetric, number> = {
+    sell: metrics?.sellCount ?? 0,
+    buy: metrics?.buyCount ?? 0,
+    trade: metrics?.tradeCount ?? 0,
+    volume: metrics?.volume ?? 0,
+    limitedTrade: metrics?.limitedTradeCount ?? 0,
+    limitedBuy: metrics?.limitedBuyCount ?? 0,
+    limitedSell: metrics?.limitedSellCount ?? 0,
+  };
+  return { weekKey, start, progress, difficulty, ready: backfillCompleted };
 }
 
 export const status = query({
@@ -177,14 +254,19 @@ export const status = query({
     weekKey: v.number(),
     difficultyTier: v.union(v.literal('starter'), v.literal('developing'), v.literal('experienced'), v.literal('expert')),
     difficultyLabel: v.string(),
+    syncing: v.boolean(),
     missions: v.array(v.object({
       id: v.string(),
       title: v.string(),
       description: v.string(),
       target: v.number(),
-      metric: v.union(v.literal('sell'), v.literal('buy'), v.literal('trade'), v.literal('volume')),
+      metric: v.union(v.literal('sell'), v.literal('buy'), v.literal('trade'), v.literal('volume'), v.literal('limitedTrade'), v.literal('limitedBuy'), v.literal('limitedSell')),
       cash: v.number(),
       xp: v.number(),
+      special: v.boolean(),
+      availableFrom: v.optional(v.number()),
+      expiresAt: v.optional(v.number()),
+      promotionHours: v.number(),
       progress: v.number(),
       rawProgress: v.number(),
       completed: v.boolean(),
@@ -194,14 +276,22 @@ export const status = query({
   handler: async (ctx, args) => {
     const player = await currentPlayer(ctx);
     if (!player) return null;
-    const { weekKey, progress, difficulty } = await weeklyProgress(ctx, player, args.refreshKey);
+    // refreshKey yalnızca istemcinin geri sayımı yenileyip sorguyu tekrar çalıştırması
+    // içindir; görev haftası ve süre durumu her zaman sunucu saatinden hesaplanır.
+    void args.refreshKey;
+    const now = Date.now();
+    const { weekKey, start, progress, difficulty, ready } = await weeklyProgress(ctx, player, now);
     const claimRow = await ctx.db.query('weeklyMissionClaims').withIndex('by_player', (q) => q.eq('playerId', player._id)).unique();
     const claimed = new Set(claimRow && claimRow.weekKey === weekKey ? claimRow.claimedIds : []);
     return {
       weekKey,
       difficultyTier: difficulty.tier,
       difficultyLabel: difficulty.label,
-      missions: missionsForWeek(weekKey, difficulty.tier).map((m) => ({
+      syncing: !ready,
+      missions: [
+        ...missionsForWeek(weekKey, difficulty.tier),
+        ...([specialMissionForWeek(weekKey, difficulty.tier, start)].filter(Boolean) as Mission[]),
+      ].map((m) => ({
         id: m.id,
         title: m.title,
         description: m.description,
@@ -209,9 +299,13 @@ export const status = query({
         metric: m.metric,
         cash: m.cash,
         xp: m.xp,
+        special: Boolean(m.special),
+        availableFrom: m.availableFrom,
+        expiresAt: m.expiresAt,
+        promotionHours: m.promotionHours ?? 0,
         progress: Math.min(progress[m.metric], m.target),
         rawProgress: progress[m.metric],
-        completed: progress[m.metric] >= m.target,
+        completed: progress[m.metric] >= m.target && isMissionActiveAt(m, now),
         claimed: claimed.has(m.id),
       })),
     };
@@ -220,21 +314,31 @@ export const status = query({
 
 export const claim = mutation({
   args: { missionId: v.string() },
-  returns: v.object({ cash: v.number(), xp: v.number() }),
+  returns: v.object({ cash: v.number(), xp: v.number(), promotionHours: v.number() }),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     await checkRateLimit(ctx, player._id, 'claimWeeklyMission', 20, 60_000);
-    const { weekKey, progress, difficulty } = await weeklyProgress(ctx, player);
+    const now = Date.now();
+    const { weekKey, start, progress, difficulty, ready } = await weeklyProgress(ctx, player, now);
+    if (!ready) throw new Error('Haftalık görev ilerlemesi güvenli şekilde eşitleniyor. Birkaç dakika sonra tekrar deneyin.');
     // Görev bu haftanın setinden doğrulanır (hafta değişince eski görev id'leri geçersiz).
-    const mission = missionsForWeek(weekKey, difficulty.tier).find((m) => m.id === args.missionId);
+    const mission = [
+      ...missionsForWeek(weekKey, difficulty.tier),
+      ...([specialMissionForWeek(weekKey, difficulty.tier, start)].filter(Boolean) as Mission[]),
+    ].find((m) => m.id === args.missionId);
     if (!mission) throw new Error('Görev bulunamadı.');
+    if (mission.availableFrom !== undefined && now < mission.availableFrom) {
+      throw new Error('Bu süreli görev henüz başlamadı.');
+    }
+    if (mission.expiresAt !== undefined && now >= mission.expiresAt) {
+      throw new Error('Bu süreli görevin süresi doldu.');
+    }
     if (progress[mission.metric] < mission.target) throw new Error('Bu görevi henüz tamamlamadın.');
 
     const claimRow = await ctx.db.query('weeklyMissionClaims').withIndex('by_player', (q) => q.eq('playerId', player._id)).unique();
     const currentClaimed = claimRow && claimRow.weekKey === weekKey ? claimRow.claimedIds : [];
     if (currentClaimed.includes(mission.id)) throw new Error('Bu görev ödülünü bu hafta zaten aldın.');
 
-    const now = Date.now();
     const xpRes = await applyXpAndPatch(
       ctx,
       player,
@@ -248,18 +352,30 @@ export const claim = mutation({
     }, now);
     await notifyLevelUp(ctx, player._id, xpRes.level, bonus);
 
+    if (mission.promotionHours) {
+      await ctx.db.insert('promotionEntitlements', {
+        playerId: player._id,
+        source: 'weekly_mission',
+        durationHours: mission.promotionHours,
+        status: 'available',
+        createdAt: now,
+        balanceCounted: true,
+      });
+      await adjustPromotionBalance(ctx, player._id, 1);
+    }
+
     const nextClaimed = [...currentClaimed, mission.id];
     if (claimRow) await ctx.db.patch(claimRow._id, { weekKey, claimedIds: nextClaimed, updatedAt: now });
     else await ctx.db.insert('weeklyMissionClaims', { playerId: player._id, weekKey, claimedIds: nextClaimed, updatedAt: now });
 
-    await ctx.db.insert('notifications', {
+    await insertNotification(ctx, {
       playerId: player._id,
       type: 'weekly_mission',
       title: `Görev tamamlandı: ${mission.title}`,
-      message: `+${fmt(mission.cash)} ₺ ve +${mission.xp} XP kazandın.`,
+      message: `+${fmt(mission.cash)} ₺, +${mission.xp} XP${mission.promotionHours ? ` ve ${mission.promotionHours} saatlik öne çıkarma jetonu` : ''} kazandın.`,
       read: false,
       createdAt: now,
     });
-    return { cash: mission.cash, xp: mission.xp };
+    return { cash: mission.cash, xp: mission.xp, promotionHours: mission.promotionHours ?? 0 };
   },
 });

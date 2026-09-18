@@ -5,23 +5,42 @@ import { requirePlayer } from './players';
 import { isAdminRole } from '../../shared/roles';
 
 export async function requireAdmin(ctx: QueryCtx | MutationCtx): Promise<Doc<'players'>> {
-  const player = await requirePlayer(ctx);
-  if (!isAdminRole(player.role)) throw new Error('Bu işlem yalnızca admin hesaplarına açıktır.');
+  const player = await requireAdminRole(ctx);
   const sessionId = await getAuthSessionId(ctx);
-  if (!sessionId) throw new Error('ADMIN_MFA_REQUIRED');
+  if (!sessionId) throw new Error('ADMIN_ACCESS_CODE_REQUIRED');
   const authSession = await ctx.db.get(sessionId);
-  if (!authSession || authSession.userId !== player.userId) throw new Error('ADMIN_MFA_REQUIRED');
-  const credential = await ctx.db
-    .query('adminMfaCredentials')
-    .withIndex('by_player', (q) => q.eq('playerId', player._id))
-    .unique();
-  if (!credential) throw new Error('ADMIN_MFA_ENROLLMENT_REQUIRED');
-  const mfaSession = await ctx.db
-    .query('adminMfaSessions')
+  if (!authSession || authSession.userId !== player.userId) throw new Error('ADMIN_ACCESS_CODE_REQUIRED');
+  const webSession = await ctx.db
+    .query('adminWebSessions')
     .withIndex('by_session', (q) => q.eq('authSessionId', sessionId))
     .unique();
-  if (!mfaSession || mfaSession.playerId !== player._id || mfaSession.verifiedUntil <= Date.now()) {
-    throw new Error('ADMIN_MFA_REQUIRED');
+  if (!webSession || webSession.playerId !== player._id || webSession.active === false || webSession.verifiedUntil <= Date.now()) {
+    throw new Error('ADMIN_ACCESS_CODE_REQUIRED');
+  }
+  return player;
+}
+
+// Mobil uygulamadaki destek ve yöneticiye özel görünür işlemler rol ile korunur.
+// Web panelindeki güçlü yönetim işlemleri requireAdmin ile ikinci kodu da ister.
+export async function requireAdminRole(ctx: QueryCtx | MutationCtx): Promise<Doc<'players'>> {
+  const player = await requirePlayer(ctx);
+  if (!isAdminRole(player.role)) throw new Error('Bu işlem yalnızca admin hesaplarına açıktır.');
+  return player;
+}
+
+// Mobil yönetici oturumları destek ekranını doğrudan kullanabilir. Web panelinin
+// kullanıcı adı/şifre oturumları ise ikinci doğrulama kodunu tamamlamadan destek
+// verilerine erişemez.
+export async function requireSupportAdmin(ctx: QueryCtx | MutationCtx): Promise<Doc<'players'>> {
+  const player = await requireAdminRole(ctx);
+  const sessionId = await getAuthSessionId(ctx);
+  if (!sessionId) throw new Error('ADMIN_ACCESS_CODE_REQUIRED');
+  const portalSession = await ctx.db
+    .query('adminPortalAuthSessions')
+    .withIndex('by_session', (q) => q.eq('authSessionId', sessionId))
+    .unique();
+  if (portalSession && portalSession.userId === player.userId && portalSession.active !== false) {
+    return requireAdmin(ctx);
   }
   return player;
 }

@@ -1,5 +1,5 @@
-import { Suspense } from 'react';
-import { View, StyleSheet, ScrollView, Platform } from 'react-native';
+import { Suspense, useState } from 'react';
+import { ActivityIndicator, View, StyleSheet, ScrollView, Platform, Pressable } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { Canvas } from '@react-three/fiber/native';
 import { OrbitControls } from '@react-three/drei/native';
@@ -8,8 +8,9 @@ import { GalleryBuilding } from '../3d/GalleryBuilding';
 import { ThreeBoundary } from '../3d/ThreeBoundary';
 import { AppIcon } from '@/components/ui/AppIcon';
 import { colors, spacing } from '@/constants/theme';
+import { WebViewGalleryViewer } from '@/components/3d/WebViewGalleryViewer';
 
-// 3D (expo-gl) native'de çöküyor (three.js RN'de dokuları yükleyemiyor); native'de statik.
+// 3D, web'de R3F; native'de güvenli tarayıcı motoru içinde çalışır.
 const ENABLE_3D = Platform.OS === 'web';
 
 const TIERS = [
@@ -47,11 +48,7 @@ export function GalleryTiersPreview({ currentTier }: { currentTier: number }) {
                       <OrbitControls target={[0, 1.5, -7]} enableZoom={false} enablePan={false} enableRotate={false} maxPolarAngle={Math.PI / 2.1} />
                     </Canvas>
                   </ThreeBoundary>
-                ) : (
-                  <View style={styles.staticPreview}>
-                    <AppIcon name="building" size={54} color="rgba(0,0,0,0.18)" />
-                  </View>
-                )}
+                ) : <NativeTierPreview tier={tier.level} />}
               </View>
               <View style={styles.cardInfo}>
                 <Text style={styles.tierTitle}>{tier.title}</Text>
@@ -63,6 +60,41 @@ export function GalleryTiersPreview({ currentTier }: { currentTier: number }) {
           );
         })}
       </ScrollView>
+    </View>
+  );
+}
+
+function NativeTierPreview({ tier }: { tier: 1 | 2 | 3 }) {
+  const [reloadKey, setReloadKey] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState(false);
+  if (error) {
+    return (
+      <View style={styles.previewFallback}>
+        <AppIcon name="warning" size={24} color={colors.muted} />
+        <Text style={styles.previewFallbackText}>Önizleme yüklenemedi.</Text>
+        <Pressable
+          accessibilityLabel={`${tier}. seviye galeri önizlemesini tekrar yükle`}
+          onPress={() => { setError(false); setReady(false); setReloadKey((value) => value + 1); }}
+          style={styles.retryButton}
+        >
+          <Text style={styles.retryText}>TEKRAR DENE</Text>
+        </Pressable>
+      </View>
+    );
+  }
+  return (
+    <View style={styles.nativePreview}>
+      {!ready ? <View pointerEvents="none" style={styles.previewLoading}><ActivityIndicator color={colors.brandBlue} /></View> : null}
+      <WebViewGalleryViewer
+        key={`${tier}-${reloadKey}`}
+        carUrls={[]}
+        galleryName="GALERİ"
+        tier={tier}
+        backgroundColor="#DDE3E7"
+        onReady={() => setReady(true)}
+        onError={() => setError(true)}
+      />
     </View>
   );
 }
@@ -107,12 +139,26 @@ const styles = StyleSheet.create({
     height: 160,
     backgroundColor: '#DDE3E7',
   },
-  staticPreview: {
+  nativePreview: {
     flex: 1,
+  },
+  previewLoading: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 2,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#DDE3E7',
   },
+  previewFallback: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#DDE3E7',
+    gap: spacing.sm,
+  },
+  previewFallbackText: { color: colors.muted, fontSize: 11, fontWeight: '700' },
+  retryButton: { minHeight: 34, justifyContent: 'center', paddingHorizontal: spacing.md, borderWidth: 1, borderColor: colors.brandBlue, backgroundColor: colors.surface },
+  retryText: { color: colors.brandBlue, fontSize: 9, fontWeight: '900' },
   cardInfo: {
     padding: spacing.md,
     alignItems: 'center',

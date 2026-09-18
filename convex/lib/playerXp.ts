@@ -2,6 +2,7 @@ import type { Doc } from '../_generated/dataModel';
 import type { MutationCtx } from '../_generated/server';
 import { applyXp } from './xp';
 import { syncListingGalleryFieldsOnLevelChange } from './galleryDenorm';
+import { patchPlayerWithMetrics } from './metrics';
 
 type XpAward = { reason: string; label: string; amount: number };
 type XpResult = ReturnType<typeof applyXp>;
@@ -23,7 +24,7 @@ export async function applyXpAndPatch(
 ): Promise<XpResult> {
   const xpRes = applyXp(player, awards);
   const overrides = typeof extra === 'function' ? extra(xpRes) : extra;
-  await ctx.db.patch(player._id, { ...xpRes, ...overrides });
+  await patchPlayerWithMetrics(ctx, player, { ...xpRes, ...overrides });
   await syncListingGalleryFieldsOnLevelChange(ctx, player, xpRes.level);
   return xpRes;
 }

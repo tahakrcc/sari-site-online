@@ -48,17 +48,17 @@ describe('Admin System Logic', () => {
       await ctx.db.insert('players', { ...playerDocument(regularUserId, 'RegularPlayer'), role: 'player' });
       const adminPlayerId = await ctx.db.insert('players', { ...playerDocument(adminUserId, 'AdminPlayer'), role: 'admin' });
       const sessionId = await ctx.db.insert('authSessions', { userId: adminUserId, expirationTime: Date.now() + 86_400_000 });
-      await ctx.db.insert('adminMfaCredentials', { playerId: adminPlayerId, encryptedSecret: 'test', recoveryCodeHashes: [], enabledAt: Date.now(), updatedAt: Date.now() });
-      await ctx.db.insert('adminMfaSessions', { playerId: adminPlayerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 86_400_000, method: 'totp' });
+      await ctx.db.insert('adminWebSessions', { playerId: adminPlayerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 86_400_000 });
       return sessionId;
     });
 
     const clientRegular = t.withIdentity({ subject: regularUserId });
     const clientAdmin = t.withIdentity({ subject: `${adminUserId}|${adminSessionId}` });
 
-    await expect(clientRegular.query(api.catalog.list, {})).rejects.toThrow('admin');
-    await expect(clientRegular.query(api.catalog.listForPhotos, {})).rejects.toThrow('admin');
-    expect(await clientAdmin.query(api.catalog.list, {})).toEqual([]);
+    const paginationOpts = { cursor: null, numItems: 20 };
+    await expect(clientRegular.query(api.catalog.listPaged, { paginationOpts })).rejects.toThrow('admin');
+    await expect(clientRegular.query(api.catalog.listForPhotosPaged, { paginationOpts })).rejects.toThrow('admin');
+    expect((await clientAdmin.query(api.catalog.listPaged, { paginationOpts })).page).toEqual([]);
 
     // 1. Announcements (Duyurular)
     await expect(clientRegular.mutation(api.announcements.create, {
@@ -202,8 +202,7 @@ describe('Admin bulk system generation', () => {
       await ctx.db.insert('players', { ...playerDocument(playerUserId, 'Player'), role: 'player' });
       const adminPlayerId = await ctx.db.insert('players', { ...playerDocument(adminUserId, 'Admin'), role: 'admin' });
       const sessionId = await ctx.db.insert('authSessions', { userId: adminUserId, expirationTime: Date.now() + 86_400_000 });
-      await ctx.db.insert('adminMfaCredentials', { playerId: adminPlayerId, encryptedSecret: 'test', recoveryCodeHashes: [], enabledAt: Date.now(), updatedAt: Date.now() });
-      await ctx.db.insert('adminMfaSessions', { playerId: adminPlayerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 86_400_000, method: 'totp' });
+      await ctx.db.insert('adminWebSessions', { playerId: adminPlayerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 86_400_000 });
       await ctx.db.insert('vehicleCatalog', {
         brand: 'TestBrand',
         model: 'TestModel',
@@ -318,8 +317,7 @@ describe('Admin bounded per-brand generation', () => {
     const adminSessionId = await t.run(async (ctx) => {
       const adminPlayerId = await ctx.db.insert('players', { ...playerDocument(adminUserId, 'Admin'), role: 'admin' });
       const sessionId = await ctx.db.insert('authSessions', { userId: adminUserId, expirationTime: Date.now() + 86_400_000 });
-      await ctx.db.insert('adminMfaCredentials', { playerId: adminPlayerId, encryptedSecret: 'test', recoveryCodeHashes: [], enabledAt: Date.now(), updatedAt: Date.now() });
-      await ctx.db.insert('adminMfaSessions', { playerId: adminPlayerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 86_400_000, method: 'totp' });
+      await ctx.db.insert('adminWebSessions', { playerId: adminPlayerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 86_400_000 });
       for (const [brand, model, createdAt] of [
         ['BrandA', 'A1', 1],
         ['BrandA', 'A2', 2],
@@ -371,6 +369,53 @@ describe('Admin bounded per-brand generation', () => {
       perBrand: [
         { brand: 'BrandA', count: 1 },
         { brand: 'BrandA', count: 1 },
+      ],
+    })).rejects.toThrow('birden fazla');
+  });
+
+  it('combines brand and exact model counts while rotating listing covers', async () => {
+    const t = convexTest(schema, modules);
+    const adminUserId = await t.run(async (ctx) => ctx.db.insert('users', {}));
+    const setup = await t.run(async (ctx) => {
+      const adminPlayerId = await ctx.db.insert('players', { ...playerDocument(adminUserId, 'Admin'), role: 'admin' });
+      const sessionId = await ctx.db.insert('authSessions', { userId: adminUserId, expirationTime: Date.now() + 86_400_000 });
+      await ctx.db.insert('adminWebSessions', { playerId: adminPlayerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 86_400_000 });
+      const photos = [];
+      for (let index = 0; index < 4; index += 1) photos.push(await ctx.storage.store(new Blob([`photo-${index}`], { type: 'image/png' })));
+      const exactModelId = await ctx.db.insert('vehicleCatalog', {
+        brand: 'ExactBrand', model: 'ExactModel', model3d: 'exact-model', category: 'automobile', bodyType: 'Sedan',
+        defaultFuel: 'Benzin', defaultTransmission: 'Otomatik', baseMarketValue: 1_000_000, photos, createdAt: 1,
+      });
+      await ctx.db.insert('vehicleCatalog', {
+        brand: 'RandomBrand', model: 'RandomModel', model3d: 'random-model', category: 'automobile', bodyType: 'Sedan',
+        defaultFuel: 'Benzin', defaultTransmission: 'Otomatik', baseMarketValue: 1_000_000, createdAt: 2,
+      });
+      return { sessionId, exactModelId, photos };
+    });
+    const admin = t.withIdentity({ subject: `${adminUserId}|${setup.sessionId}` });
+
+    expect(await admin.mutation(api.admin.generateRandom, {
+      kind: 'vehicle-sale',
+      perBrand: [{ brand: 'RandomBrand', count: 2 }],
+      perModel: [{ catalogId: setup.exactModelId, count: 4 }],
+    })).toEqual({ created: 6, kind: 'vehicle-sale' });
+
+    await t.run(async (ctx) => {
+      const listings = await ctx.db.query('listings').collect();
+      const exact = listings.filter((listing) => listing.model === 'ExactModel');
+      expect(exact).toHaveLength(4);
+      expect(listings.filter((listing) => listing.brand === 'RandomBrand')).toHaveLength(2);
+      expect(new Set(exact.map((listing) => String(listing.mediaStorageIds?.[0])))).toEqual(new Set(setup.photos.map(String)));
+      for (const listing of exact) {
+        expect(new Set(listing.mediaStorageIds?.map(String))).toEqual(new Set(setup.photos.map(String)));
+      }
+    });
+
+    await expect(admin.mutation(api.admin.generateRandom, {
+      kind: 'vehicle-sale',
+      perModel: [
+        { catalogId: setup.exactModelId, count: 1 },
+        { catalogId: setup.exactModelId, count: 1 },
       ],
     })).rejects.toThrow('birden fazla');
   });

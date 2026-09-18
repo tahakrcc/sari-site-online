@@ -1,15 +1,60 @@
-import { v } from 'convex/values';
-import { mutation, query, QueryCtx } from './_generated/server';
+import { ConvexError, v } from 'convex/values';
+import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
+import { mutation, query } from './_generated/server';
 import { Doc, Id } from './_generated/dataModel';
+import type { MutationCtx, QueryCtx } from './_generated/server';
 import { currentPlayer, requirePlayer } from './lib/players';
 import { messagePresets } from './lib/presets';
 import { checkRateLimit } from './lib/rateLimit';
 import { hasInspectionAccess } from './lib/inspectionAccess';
 import { blockedPlayerIds } from './lib/blocks';
+import { systemMarketAdmin } from './lib/systemAccounts';
+import { insertNotification, syncMessageThreadSummary } from './lib/commonCounters';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const THREAD_LIST_LIMIT = 100;
-const MESSAGE_HISTORY_LIMIT = 200;
+
+const threadMessageClientValidator = v.object({
+  id: v.string(),
+  presetId: v.string(),
+  text: v.string(),
+  senderId: v.string(),
+  senderName: v.string(),
+  sentAt: v.string(),
+  readByIds: v.array(v.string()),
+  listingGameId: v.optional(v.string()),
+  listingTitle: v.optional(v.string()),
+});
+
+const threadClientValidator = v.object({
+  id: v.id('messageThreads'),
+  participant1Id: v.string(),
+  participant2Id: v.string(),
+  otherId: v.optional(v.string()),
+  otherName: v.optional(v.string()),
+  createdAt: v.string(),
+  updatedAt: v.string(),
+  unreadCount: v.number(),
+  messages: v.array(threadMessageClientValidator),
+  otherAvatar: v.optional(v.string()),
+  otherFrame: v.optional(v.string()),
+  otherBadge: v.optional(v.string()),
+  activeListingGameId: v.optional(v.string()),
+});
+
+// Sistem (bot) satıcının, alıcının hazır sorusuna vereceği otomatik yanıt eşlemesi.
+const AUTO_SELLER_REPLY: Record<string, string> = {
+  hello: 'available_yes',
+  still_available: 'available_yes',
+  last_price: 'final_price',
+  negotiable: 'some_negotiation',
+  inspection_request: 'inspection_allowed',
+  review_offer: 'send_offer',
+  thanks: 'seller_thanks',
+  inspection_damage: 'some_negotiation',
+  engine_worse: 'some_negotiation',
+  discount_after_inspection: 'some_negotiation',
+};
 type ThreadMessage = {
   id: string;
   presetId: string;
@@ -74,7 +119,9 @@ async function toClient(ctx: QueryCtx, thread: Doc<'messageThreads'>, viewerId?:
     createdAt: iso(thread.createdAt),
     updatedAt: iso(thread.updatedAt),
     unreadCount: viewerId
-      ? thread.messages.filter((message: ThreadMessage) => message.senderId !== viewerId && !message.readByIds.includes(viewerId)).length
+      ? viewerId === thread.participant1Id
+        ? thread.participant1UnreadCount ?? thread.messages.filter((message: ThreadMessage) => message.senderId !== viewerId && !message.readByIds.includes(viewerId)).length
+        : thread.participant2UnreadCount ?? thread.messages.filter((message: ThreadMessage) => message.senderId !== viewerId && !message.readByIds.includes(viewerId)).length
       : 0,
     messages: sourceMessages.map((m: ThreadMessage) => ({
       id: m.id,
@@ -90,93 +137,208 @@ async function toClient(ctx: QueryCtx, thread: Doc<'messageThreads'>, viewerId?:
     otherAvatar,
     otherFrame,
     otherBadge,
+    activeListingGameId: thread.activeListingGameId,
   };
 }
 
-export const myThreads = query({
-  args: {},
-  handler: async (ctx) => {
-    const player = await currentPlayer(ctx);
-    if (!player) return [];
+async function visibleThreadPage(ctx: QueryCtx, player: Doc<'players'>, threads: Doc<'messageThreads'>[]) {
+  const participantIds = threads.map((thread) => thread.participant1Id === player._id ? thread.participant2Id : thread.participant1Id);
+  const blockedIds = await blockedPlayerIds(ctx, player._id, participantIds);
+  const visible = threads.filter((thread) => {
+    if ((thread.hiddenForIds ?? []).includes(player._id)) return false;
+    const otherId = thread.participant1Id === player._id ? thread.participant2Id : thread.participant1Id;
+    return !blockedIds.has(otherId);
+  });
+  const newestByParticipant = new Map<string, Doc<'messageThreads'>>();
+  for (const thread of visible) {
+    const otherId = thread.participant1Id === player._id ? thread.participant2Id : thread.participant1Id;
+    const current = newestByParticipant.get(otherId);
+    if (!current || isNewerThread(thread, current)) newestByParticipant.set(otherId, thread);
+  }
+  return Promise.all([...newestByParticipant.values()].map((thread) => toClient(ctx, thread, player._id, true)));
+}
 
-    const asP1 = await ctx.db
-      .query('messageThreads')
+export const myThreadsAsParticipant1Paged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(threadClientValidator),
+  handler: async (ctx, args) => {
+    const player = await currentPlayer(ctx);
+    if (!player) return { page: [], isDone: true, continueCursor: '' };
+    const result = await ctx.db.query('messageThreads')
       .withIndex('by_p1_updatedAt', (q) => q.eq('participant1Id', player._id))
       .order('desc')
-      .take(THREAD_LIST_LIMIT);
-
-    const asP2 = await ctx.db
-      .query('messageThreads')
-      .withIndex('by_p2_updatedAt', (q) => q.eq('participant2Id', player._id))
-      .order('desc')
-      .take(THREAD_LIST_LIMIT);
-
-    const blockedIds = await blockedPlayerIds(ctx, player._id);
-    const visibleThreads = [...asP1, ...asP2]
-      .filter((t) => !(t.hiddenForIds ?? []).includes(player._id))
-      .filter((t) => {
-        const otherId = t.participant1Id === player._id ? t.participant2Id : t.participant1Id;
-        return !blockedIds.has(otherId);
-      });
-
-    const latestThreadByParticipant = new Map<string, Doc<'messageThreads'>>();
-    for (const thread of visibleThreads) {
-      const otherId = thread.participant1Id === player._id ? thread.participant2Id : thread.participant1Id;
-      const current = latestThreadByParticipant.get(otherId);
-      if (!current || isNewerThread(thread, current)) latestThreadByParticipant.set(otherId, thread);
-    }
-
-    const validThreads = [...latestThreadByParticipant.values()]
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .slice(0, THREAD_LIST_LIMIT);
-
-    return Promise.all(validThreads.map((thread) => toClient(ctx, thread, player._id, true)));
+      .paginate(args.paginationOpts);
+    return { ...result, page: await visibleThreadPage(ctx, player, result.page) };
   },
 });
 
+export const myThreadsAsParticipant2Paged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(threadClientValidator),
+  handler: async (ctx, args) => {
+    const player = await currentPlayer(ctx);
+    if (!player) return { page: [], isDone: true, continueCursor: '' };
+    const result = await ctx.db.query('messageThreads')
+      .withIndex('by_p2_updatedAt', (q) => q.eq('participant2Id', player._id))
+      .order('desc')
+      .paginate(args.paginationOpts);
+    return { ...result, page: await visibleThreadPage(ctx, player, result.page) };
+  },
+});
+
+// Backward compatibility for store builds released before the conversation list
+// was split into participant-specific paginated queries. Keep this public query
+// until those builds are no longer supported.
+export const myThreads = query({
+  args: {},
+  returns: v.array(threadClientValidator),
+  handler: async (ctx) => {
+    const player = await currentPlayer(ctx);
+    if (!player) return [];
+    const [asParticipant1, asParticipant2] = await Promise.all([
+      ctx.db.query('messageThreads')
+        .withIndex('by_p1_updatedAt', (q) => q.eq('participant1Id', player._id))
+        .order('desc')
+        .take(THREAD_LIST_LIMIT),
+      ctx.db.query('messageThreads')
+        .withIndex('by_p2_updatedAt', (q) => q.eq('participant2Id', player._id))
+        .order('desc')
+        .take(THREAD_LIST_LIMIT),
+    ]);
+    const newest = [...asParticipant1, ...asParticipant2]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, THREAD_LIST_LIMIT);
+    return visibleThreadPage(ctx, player, newest);
+  },
+});
+
+export const threadMessagesPaged = query({
+  args: { threadId: v.id('messageThreads'), paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(threadMessageClientValidator),
+  handler: async (ctx, args) => {
+    const player = await currentPlayer(ctx);
+    const thread = player ? await ctx.db.get(args.threadId) : null;
+    if (!player || !thread || (player._id !== thread.participant1Id && player._id !== thread.participant2Id)) {
+      return { page: [], isDone: true, continueCursor: '' };
+    }
+    if (!thread.messagesNormalizedAt) {
+      const end = args.paginationOpts.cursor ? Number(args.paginationOpts.cursor) : thread.messages.length;
+      const safeEnd = Number.isSafeInteger(end) ? Math.min(Math.max(end, 0), thread.messages.length) : thread.messages.length;
+      const start = Math.max(0, safeEnd - args.paginationOpts.numItems);
+      const page = thread.messages.slice(start, safeEnd).reverse().map((message: ThreadMessage) => ({
+        ...message,
+        sentAt: iso(message.sentAt),
+      }));
+      return { page, isDone: start === 0, continueCursor: start === 0 ? '' : String(start) };
+    }
+    const result = await ctx.db.query('marketMessages')
+      .withIndex('by_thread_sentAt', (q) => q.eq('threadId', thread._id))
+      .order('desc')
+      .paginate(args.paginationOpts);
+    return {
+      ...result,
+      page: result.page.map((message) => ({
+        id: message.messageId,
+        presetId: message.presetId,
+        text: message.text,
+        senderId: message.senderId,
+        senderName: message.senderName,
+        sentAt: iso(message.sentAt),
+        readByIds: message.readByIds,
+        listingGameId: message.listingGameId,
+        listingTitle: message.listingTitle,
+      })),
+    };
+  },
+});
+
+async function normalizeLegacyMessages(ctx: MutationCtx, thread: Doc<'messageThreads'>, now: number) {
+  if (thread.messagesNormalizedAt) return;
+  for (const message of thread.messages as ThreadMessage[]) {
+    const existing = await ctx.db.query('marketMessages')
+      .withIndex('by_thread_messageId', (q) => q.eq('threadId', thread._id).eq('messageId', message.id))
+      .unique();
+    if (!existing) await ctx.db.insert('marketMessages', {
+      threadId: thread._id,
+      messageId: message.id,
+      presetId: message.presetId,
+      text: message.text,
+      senderId: message.senderId,
+      senderName: message.senderName,
+      sentAt: message.sentAt,
+      readByIds: message.readByIds,
+      listingGameId: message.listingGameId,
+      listingTitle: message.listingTitle,
+    });
+  }
+  const p1Unread = thread.messages.filter((message: ThreadMessage) => message.senderId !== thread.participant1Id && !message.readByIds.includes(thread.participant1Id)).length;
+  const p2Unread = thread.messages.filter((message: ThreadMessage) => message.senderId !== thread.participant2Id && !message.readByIds.includes(thread.participant2Id)).length;
+  await ctx.db.patch(thread._id, {
+    messagesNormalizedAt: now,
+    participant1UnreadCount: p1Unread,
+    participant2UnreadCount: p2Unread,
+    messages: thread.messages.slice(-3),
+  });
+}
+
 export const deleteThread = mutation({
   args: { threadId: v.id('messageThreads') },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     const thread = await ctx.db.get(args.threadId);
-    if (!thread) return;
-    if (player._id !== thread.participant1Id && player._id !== thread.participant2Id) throw new Error('Bu konuşmayı silemezsiniz.');
+    if (!thread) return null;
+    if (player._id !== thread.participant1Id && player._id !== thread.participant2Id) throw new ConvexError('Bu konuşmayı silemezsiniz.');
     const hidden = thread.hiddenForIds ?? [];
     if (!hidden.includes(player._id)) await ctx.db.patch(thread._id, { hiddenForIds: [...hidden, player._id] });
+    return null;
   },
 });
 
 export const getThread = query({
   args: { otherPlayerId: v.string() },
+  returns: v.union(v.null(), threadClientValidator),
   handler: async (ctx, args) => {
     const player = await currentPlayer(ctx);
     if (!player) return null;
 
-    const { p1Id, p2Id } = getOrderedParticipants(player._id, '', args.otherPlayerId, '');
+    const systemAdmin = args.otherPlayerId.startsWith('system-') ? await systemMarketAdmin(ctx) : null;
+    const resolvedOtherPlayerId = systemAdmin?._id ?? args.otherPlayerId;
+    const { p1Id, p2Id } = getOrderedParticipants(player._id, '', resolvedOtherPlayerId, '');
     const thread = newestThread(await threadsForPair(ctx, p1Id, p2Id));
 
     if (thread && !args.otherPlayerId.startsWith('system-')) {
-      if ((await blockedPlayerIds(ctx, player._id)).has(args.otherPlayerId)) return null;
+      if ((await blockedPlayerIds(ctx, player._id, [resolvedOtherPlayerId])).has(resolvedOtherPlayerId)) return null;
     }
     return thread ? toClient(ctx, thread, player._id) : null;
   },
 });
 
 export const ensureThread = mutation({
-  args: { otherPlayerId: v.string() },
+  args: { otherPlayerId: v.string(), listingGameId: v.optional(v.string()) },
+  returns: v.id('messageThreads'),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
-    if (player._id === args.otherPlayerId) throw new Error('Kendinizle mesajlaşamazsınız.');
-
     const isSystem = args.otherPlayerId.startsWith('system-');
-    const otherPlayer = isSystem ? null : await ctx.db.get(args.otherPlayerId as Id<'players'>);
-    if (!isSystem && !otherPlayer) throw new Error('Kullanıcı bulunamadı.');
-
-    const otherDisplayName = isSystem ? 'Sistem Yöneticisi' : otherPlayer!.displayName;
+    if (isSystem) {
+      if (!args.listingGameId) throw new ConvexError('Sistem Pazarı konuşması için ilan seçilmelidir.');
+      const listing = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId!)).unique();
+      if (!listing || listing.sellerType !== 'system') throw new ConvexError('Sistem Pazarı ilanı bulunamadı.');
+      if (listing.category === 'scrap' || listing.sellerId === 'system-scrap') {
+        throw new ConvexError('Hurdalık ilanlarında mesajlaşma ve pazarlık kapalıdır.');
+      }
+    }
+    const otherPlayer = isSystem
+      ? await systemMarketAdmin(ctx)
+      : await ctx.db.get(args.otherPlayerId as Id<'players'>);
+    if (!otherPlayer) throw new ConvexError(isSystem ? 'Sistem Pazarı mesajlarını yönetecek admin hesabı bulunamadı.' : 'Kullanıcı bulunamadı.');
+    const resolvedOtherPlayerId = otherPlayer._id;
+    if (player._id === resolvedOtherPlayerId) throw new ConvexError('Kendinizle mesajlaşamazsınız.');
+    const otherDisplayName = otherPlayer.displayName;
 
     const { p1Id, p1Name, p2Id, p2Name } = getOrderedParticipants(
       player._id, player.displayName,
-      args.otherPlayerId, otherDisplayName
+      resolvedOtherPlayerId, otherDisplayName
     );
 
     const existing = newestThread(await threadsForPair(ctx, p1Id, p2Id));
@@ -185,18 +347,21 @@ export const ensureThread = mutation({
       // Unhide if hidden
       if ((existing.hiddenForIds ?? []).includes(player._id)) {
         await ctx.db.patch(existing._id, {
-          hiddenForIds: (existing.hiddenForIds ?? []).filter((id: string) => id !== player._id)
+          hiddenForIds: (existing.hiddenForIds ?? []).filter((id: string) => id !== player._id),
+          activeListingGameId: args.listingGameId ?? existing.activeListingGameId,
         });
+      } else if (args.listingGameId && args.listingGameId !== existing.activeListingGameId) {
+        await ctx.db.patch(existing._id, { activeListingGameId: args.listingGameId });
       }
       return existing._id;
     }
 
     if (!isSystem) {
       const [blockedByMe, blockedByOther] = await Promise.all([
-        ctx.db.query('playerBlocks').withIndex('by_pair', (q) => q.eq('blockerId', player._id).eq('blockedId', args.otherPlayerId as Id<'players'>)).unique(),
-        ctx.db.query('playerBlocks').withIndex('by_pair', (q) => q.eq('blockerId', args.otherPlayerId as Id<'players'>).eq('blockedId', player._id)).unique(),
+        ctx.db.query('playerBlocks').withIndex('by_pair', (q) => q.eq('blockerId', player._id).eq('blockedId', resolvedOtherPlayerId)).unique(),
+        ctx.db.query('playerBlocks').withIndex('by_pair', (q) => q.eq('blockerId', resolvedOtherPlayerId).eq('blockedId', player._id)).unique(),
       ]);
-      if (blockedByMe || blockedByOther) throw new Error('Engellenen oyuncularla mesajlaşılamaz.');
+      if (blockedByMe || blockedByOther) throw new ConvexError('Engellenen oyuncularla mesajlaşılamaz.');
     }
 
     const now = Date.now();
@@ -205,7 +370,12 @@ export const ensureThread = mutation({
       participant2Id: p2Id,
       participant1Name: p1Name,
       participant2Name: p2Name,
+      activeListingGameId: args.listingGameId,
       messages: [],
+      messagesNormalizedAt: now,
+      participant1UnreadCount: 0,
+      participant2UnreadCount: 0,
+      summaryCounted: true,
       createdAt: now,
       updatedAt: now,
     });
@@ -218,17 +388,18 @@ export const sendPreset = mutation({
     presetId: v.string(),
     listingGameId: v.optional(v.string())
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     await checkRateLimit(ctx, player._id, 'sendPreset', 20, 60_000);
     const thread = await ctx.db.get(args.threadId);
-    if (!thread) throw new Error('Konuşma bulunamadı.');
-    if (player._id !== thread.participant1Id && player._id !== thread.participant2Id) throw new Error('Bu konuşmaya mesaj gönderemezsiniz.');
+    if (!thread) throw new ConvexError('Konuşma bulunamadı.');
+    if (player._id !== thread.participant1Id && player._id !== thread.participant2Id) throw new ConvexError('Bu konuşmaya mesaj gönderemezsiniz.');
 
     // Spam check: ard arda 3 mesaj engeli
     const lastThree = thread.messages.slice(-3);
     if (lastThree.length === 3 && lastThree.every((m: ThreadMessage) => m.senderId === player._id)) {
-      throw new Error('Ard arda en fazla 3 mesaj gönderebilirsiniz. Lütfen karşı tarafın yanıt vermesini bekleyin.');
+      throw new ConvexError('Ard arda en fazla 3 mesaj gönderebilirsiniz. Lütfen karşı tarafın yanıt vermesini bekleyin.');
     }
 
     const otherId = player._id === thread.participant1Id ? thread.participant2Id : thread.participant1Id;
@@ -238,33 +409,43 @@ export const sendPreset = mutation({
         ctx.db.query('playerBlocks').withIndex('by_pair', (q) => q.eq('blockerId', player._id).eq('blockedId', otherId as Id<'players'>)).unique(),
         ctx.db.query('playerBlocks').withIndex('by_pair', (q) => q.eq('blockerId', otherId as Id<'players'>).eq('blockedId', player._id)).unique(),
       ]);
-      if (blockedByMe || blockedByOther) throw new Error('Engellenen oyuncularla mesajlaşılamaz.');
+      if (blockedByMe || blockedByOther) throw new ConvexError('Engellenen oyuncularla mesajlaşılamaz.');
     }
 
     const preset = messagePresets.find((p) => p.id === args.presetId);
-    if (!preset) throw new Error('Geçersiz hazır mesaj.');
+    if (!preset) throw new ConvexError('Geçersiz hazır mesaj.');
 
     let listingTitle;
     let vehicleGameId;
-    if (args.listingGameId) {
+    const activeListingGameId = args.listingGameId ?? thread.activeListingGameId;
+    if (activeListingGameId) {
       const vehicleListing = await ctx.db
         .query('listings')
-        .withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId!))
+        .withIndex('by_gameId', (q) => q.eq('gameId', activeListingGameId))
         .unique();
       if (vehicleListing) {
+        if (vehicleListing.category === 'scrap' || vehicleListing.sellerId === 'system-scrap') {
+          throw new ConvexError('Hurdalık ilanlarında mesajlaşma ve pazarlık kapalıdır.');
+        }
+        const expectedAudience = (
+          (vehicleListing.sellerType === 'player' && vehicleListing.sellerId === player._id) ||
+          (vehicleListing.sellerType === 'system' && (player.role === 'admin' || player.role === 'owner'))
+        ) ? 'seller' : 'buyer';
+        if (preset.audience !== expectedAudience) throw new ConvexError('Bu hazır mesaj işlemdeki rolünüze uygun değil.');
         listingTitle = vehicleListing.title ?? `${vehicleListing.brand} ${vehicleListing.model} ${vehicleListing.trim}`;
         vehicleGameId = vehicleListing.vehicleGameId;
       }
     }
 
     if (preset.requiresInspection) {
-      if (!args.listingGameId) throw new Error('Bu mesaj için bir ilan seçilmelidir.');
-      if (!(await hasInspectionAccess(ctx, args.listingGameId, player._id))) {
-        throw new Error('Bu mesaj için önce ekspertiz raporunu açmalısınız.');
+      if (!activeListingGameId) throw new ConvexError('Bu mesaj için bir ilan seçilmelidir.');
+      if (!(await hasInspectionAccess(ctx, activeListingGameId, player._id))) {
+        throw new ConvexError('Bu mesaj için önce ekspertiz raporunu açmalısınız.');
       }
     }
 
     const now = Date.now();
+    await normalizeLegacyMessages(ctx, thread, now);
     const message = {
       id: `message-${crypto.randomUUID()}`,
       presetId: preset.id,
@@ -273,20 +454,71 @@ export const sendPreset = mutation({
       senderName: player.displayName,
       sentAt: now,
       readByIds: [player._id as string],
-      listingGameId: args.listingGameId,
+      listingGameId: activeListingGameId,
       listingTitle,
     };
 
+    // Eski bot konuşmalarıyla geriye dönük uyumluluk korunur. Yeni Sistem Pazarı
+    // konuşmaları gerçek admin hesabına yönlendirildiği için otomatik cevap üretmez.
+    const messagesToAppend: typeof thread.messages = [message];
+    if (otherId.startsWith('system-') && preset.audience === 'buyer') {
+      const listingSold = activeListingGameId
+        ? (await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', activeListingGameId)).unique())?.status !== 'active'
+        : false;
+      const replyId = listingSold ? 'sold' : (AUTO_SELLER_REPLY[preset.id] ?? 'seller_thanks');
+      const replyPreset = messagePresets.find((p) => p.id === replyId);
+      if (replyPreset) {
+        messagesToAppend.push({
+          id: `message-${crypto.randomUUID()}`,
+          presetId: replyPreset.id,
+          text: replyPreset.text,
+          senderId: otherId,
+          senderName: 'İlan Sahibi',
+          sentAt: now + 1,
+          readByIds: [otherId as string],
+          listingGameId: activeListingGameId,
+          listingTitle,
+        });
+      }
+    }
+
+    for (const appended of messagesToAppend) {
+      await ctx.db.insert('marketMessages', {
+        threadId: thread._id,
+        messageId: appended.id,
+        presetId: appended.presetId,
+        text: appended.text,
+        senderId: appended.senderId,
+        senderName: appended.senderName,
+        sentAt: appended.sentAt,
+        readByIds: appended.readByIds,
+        listingGameId: appended.listingGameId,
+        listingTitle: appended.listingTitle,
+      });
+    }
+    let participant1UnreadCount = thread.participant1UnreadCount
+      ?? thread.messages.filter((stored: ThreadMessage) => stored.senderId !== thread.participant1Id && !stored.readByIds.includes(thread.participant1Id)).length;
+    let participant2UnreadCount = thread.participant2UnreadCount
+      ?? thread.messages.filter((stored: ThreadMessage) => stored.senderId !== thread.participant2Id && !stored.readByIds.includes(thread.participant2Id)).length;
+    for (const appended of messagesToAppend) {
+      if (appended.senderId !== thread.participant1Id) participant1UnreadCount += 1;
+      if (appended.senderId !== thread.participant2Id) participant2UnreadCount += 1;
+    }
     await ctx.db.patch(thread._id, {
-      updatedAt: now,
-      messages: [...thread.messages, message].slice(-MESSAGE_HISTORY_LIMIT),
+      updatedAt: now + 1,
+      messages: [...thread.messages, ...messagesToAppend].slice(-3),
+      messagesNormalizedAt: now,
+      participant1UnreadCount,
+      participant2UnreadCount,
       hiddenForIds: [],
+      activeListingGameId,
     });
+    await syncMessageThreadSummary(ctx, thread, participant1UnreadCount, participant2UnreadCount);
 
     if (otherId && !otherId.startsWith('system-')) {
-      await ctx.db.insert('notifications', {
+      await insertNotification(ctx, {
         playerId: otherId as Id<'players'>,
-        listingGameId: args.listingGameId,
+        listingGameId: activeListingGameId,
         vehicleGameId,
         type: 'message',
         title: 'Yeni mesaj',
@@ -295,19 +527,29 @@ export const sendPreset = mutation({
         createdAt: now
       });
     }
+    return null;
   },
 });
 
 export const markRead = mutation({
   args: { threadId: v.id('messageThreads') },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     const thread = await ctx.db.get(args.threadId);
-    if (!thread) return;
-    if (player._id !== thread.participant1Id && player._id !== thread.participant2Id) return;
+    if (!thread) return null;
+    if (player._id !== thread.participant1Id && player._id !== thread.participant2Id) return null;
     const messages = thread.messages.map((m: ThreadMessage) =>
       m.readByIds.includes(player._id) ? m : { ...m, readByIds: [...m.readByIds, player._id] },
     );
-    await ctx.db.patch(thread._id, { messages });
+    const nextP1Unread = player._id === thread.participant1Id ? 0 : thread.participant1UnreadCount ?? 0;
+    const nextP2Unread = player._id === thread.participant2Id ? 0 : thread.participant2UnreadCount ?? 0;
+    await ctx.db.patch(thread._id, {
+      messages,
+      participant1UnreadCount: nextP1Unread,
+      participant2UnreadCount: nextP2Unread,
+    });
+    await syncMessageThreadSummary(ctx, thread, nextP1Unread, nextP2Unread);
+    return null;
   },
 });

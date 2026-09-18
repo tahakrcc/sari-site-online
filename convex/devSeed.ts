@@ -1,6 +1,8 @@
 import { v } from 'convex/values';
 import { internalMutation } from './_generated/server';
 import { synthesizeCondition, BODY_PARTS } from './lib/inspection';
+import { buildListingSearchTokens, normalizeSearchText } from '../shared/search';
+import { CATALOG_SEED } from './lib/catalogSeed';
 
 
 // Katalogdaki 48 model (glb'si olanlar). brand/model istemcideki vehicleModelSlug ile
@@ -63,6 +65,7 @@ const MODELS: Row[] = [
 // Çalıştır: `npx convex run devSeed:normalizeToCatalog`
 export const normalizeToCatalog = internalMutation({
   args: {},
+  returns: v.object({ fixed: v.number() }),
   handler: async (ctx) => {
     const valid = new Set(MODELS.map((m) => `${m.brand}__${m.model}`));
     const byCat: Record<string, Row[]> = {};
@@ -103,6 +106,7 @@ export const normalizeToCatalog = internalMutation({
 // Çalıştır: `npx convex run devSeed:deleteNon3D`
 export const deleteNon3D = internalMutation({
   args: {},
+  returns: v.object({ vehiclesDeleted: v.number(), listingsDeleted: v.number() }),
   handler: async (ctx) => {
     const valid = new Set(MODELS.map((m) => `${m.brand}__${m.model}`));
 
@@ -138,6 +142,8 @@ export const deleteNon3D = internalMutation({
 });
 
 const CITIES = ['İstanbul, Kadıköy', 'Ankara, Çankaya', 'İzmir, Bornova', 'Bursa, Nilüfer', 'Antalya, Muratpaşa', 'Muğla, Bodrum'];
+const MODEL_SLUGS = new Map(CATALOG_SEED.map((row) => [`${row.brand}__${row.model}`, row.model3d]));
+const model3dFor = (row: Row) => MODEL_SLUGS.get(`${row.brand}__${row.model}`);
 
 // TÜM araç/ilanları siler ve her modelden 5 farklı araç (toplam 240) üretir.
 // Her ilan farklı: km, boya/hasar/değişen parça, airbag (kazalılarda patlamış),
@@ -145,6 +151,7 @@ const CITIES = ['İstanbul, Kadıköy', 'Ankara, Çankaya', 'İzmir, Bornova', '
 // Çalıştır: `npx convex run devSeed:reseedFull`
 export const reseedFull = internalMutation({
   args: { perModel: v.optional(v.number()) },
+  returns: v.object({ created: v.number() }),
   handler: async (ctx, { perModel }) => {
     const N = Math.max(1, Math.min(10, perModel ?? 5));
 
@@ -171,6 +178,7 @@ export const reseedFull = internalMutation({
 
       for (let vi = 0; vi < N; vi += 1) {
         const gameId = newId();
+        const model3d = model3dFor(row);
         // km: karayolu araçlarında katman + gürültü; motor/deniz/atv daha düşük.
         const base = isRoad ? KM_TIERS[vi % KM_TIERS.length] : Math.round((KM_TIERS[vi % KM_TIERS.length] / 4));
         const mileage = Math.max(0, Math.round((base + (rnd() - 0.5) * 20_000) / 500) * 500);
@@ -205,32 +213,38 @@ export const reseedFull = internalMutation({
         };
 
         const usageLabel = `${mileage.toLocaleString('tr-TR')} km`;
+        const trim = pickTrim(rnd);
         const specifications = [
           { group: 'Motor ve Performans', label: 'Motor gücü', value: `${90 + Math.floor(rnd() * 22) * 10} hp` },
           { group: 'Durum', label: 'Genel durum', value: `%${cond.overallPercent}` },
         ];
 
         await ctx.db.insert('vehicles', {
-          gameId, brand: row.brand, model: row.model, trim: pickTrim(rnd), year, mileage,
+          gameId, brand: row.brand, model: row.model, trim, year, mileage,
           color: COLORS[Math.floor(rnd() * COLORS.length)].v, colorName: COLORS[Math.floor(rnd() * COLORS.length)].n,
           fuel: row.fuel, transmission: rnd() < 0.7 ? 'Otomatik' : 'Manuel',
           marketValue: price, lastSalePrice: Math.round(price * 0.93), rarity: 'standard',
           category: row.category, categoryLabel, bodyType: row.bodyType, usageLabel, specifications,
+          model3d,
           ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı',
           ownershipHistory: [{ id: `own-${gameId}`, ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı', acquiredAt: now, acquiredPrice: price }],
+          searchText: normalizeSearchText(`${row.brand} ${row.model} ${trim} ${year}`),
           createdAt: now,
         });
         await ctx.db.insert('vehicleConditions', { vehicleGameId: gameId, ...cond });
         const location = CITIES[Math.floor(rnd() * CITIES.length)];
         const lGameId = `system-${gameId.toLowerCase()}`;
-        const searchTokens = `${row.brand} ${row.model} Standart ${categoryLabel} ${location} ${lGameId}`.toLowerCase();
+        const searchTokens = buildListingSearchTokens([
+          lGameId, gameId, row.brand, row.model, 'Standart', year, mileage, row.fuel,
+          'Otomatik', categoryLabel, row.bodyType, location, 'Sistem Pazarı',
+        ]);
         await ctx.db.insert('listings', {
           gameId: lGameId, vehicleGameId: gameId, brand: row.brand, model: row.model,
           trim: 'Standart', year, mileage, price, location,
           sellerType: 'system', sellerId: 'system-market', sellerName: 'Sistem Pazarı', sellerRating: 5,
           status: 'active', featured: rnd() < 0.12, fuel: row.fuel, transmission: 'Otomatik',
           color: COLORS[Math.floor(rnd() * COLORS.length)].v, category: row.category, categoryLabel,
-          bodyType: row.bodyType, usageLabel, description, rarity: 'standard',
+          bodyType: row.bodyType, model3d, usageLabel, description, rarity: 'standard',
           sellerDeclaration: declaration,
           postedAtLabel: 'Şimdi', publishedAt: now - created * 30_000,
           searchTokens,
@@ -256,6 +270,7 @@ const COLORS = [{ v: 'graphite', n: 'Grafit Gri' }, { v: 'blue', n: 'Gece Mavisi
 // Çalıştır: `npx convex run devSeed:reseedShowroom`
 export const reseedShowroom = internalMutation({
   args: {},
+  returns: v.object({ created: v.number() }),
   handler: async (ctx) => {
     // Eski sistem verisini temizle (oyuncuya ait araçlara dokunma).
     for (const l of await ctx.db.query('listings').collect()) {
@@ -273,6 +288,7 @@ export const reseedShowroom = internalMutation({
     let created = 0;
     for (let i = 0; i < MODELS.length; i += 1) {
       const row = MODELS[i];
+      const model3d = model3dFor(row);
       const color = COLORS[i % COLORS.length];
       const categoryLabel = CATEGORY_LABEL[row.category] ?? 'Vasıta';
       const year = 2018 + (i % 8);
@@ -286,8 +302,10 @@ export const reseedShowroom = internalMutation({
         color: color.v, colorName: color.n, fuel: row.fuel, transmission: 'Otomatik',
         marketValue: row.price, lastSalePrice: Math.round(row.price * 0.94), rarity: 'standard',
         category: row.category, categoryLabel, bodyType: row.bodyType, usageLabel, specifications,
+        model3d,
         ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı',
         ownershipHistory: [{ id: `own-${gameId}`, ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı', acquiredAt: now, acquiredPrice: row.price }],
+        searchText: normalizeSearchText(`${row.brand} ${row.model} Standart ${year}`),
         createdAt: now,
       });
       await ctx.db.insert('vehicleConditions', {
@@ -296,13 +314,16 @@ export const reseedShowroom = internalMutation({
       });
       const location = CITIES[i % CITIES.length];
       const lGameId = `system-${gameId.toLowerCase()}`;
-      const searchTokens = `${row.brand} ${row.model} Standart ${categoryLabel} ${location} ${lGameId}`.toLowerCase();
+      const searchTokens = buildListingSearchTokens([
+        lGameId, gameId, row.brand, row.model, 'Standart', year, mileage, row.fuel,
+        'Otomatik', color.v, categoryLabel, row.bodyType, location, 'Sistem Pazarı',
+      ]);
       await ctx.db.insert('listings', {
         gameId: lGameId, vehicleGameId: gameId, brand: row.brand, model: row.model,
         trim: 'Standart', year, mileage, price: row.price, location,
         sellerType: 'system', sellerId: 'system-market', sellerName: 'Sistem Pazarı', sellerRating: 5,
         status: 'active', featured: i % 7 === 0, fuel: row.fuel, transmission: 'Otomatik', color: color.v,
-        category: row.category, categoryLabel, bodyType: row.bodyType, usageLabel,
+        category: row.category, categoryLabel, bodyType: row.bodyType, model3d, usageLabel,
         postedAtLabel: 'Şimdi', publishedAt: now - i * 60_000,
         searchTokens,
       });
@@ -312,9 +333,9 @@ export const reseedShowroom = internalMutation({
   },
 });
 
-import { CATALOG_SEED } from "./lib/catalogSeed";
 export const importCatalog = internalMutation({
   args: {},
+  returns: v.number(),
   handler: async (ctx) => {
     let added = 0;
     for (const s of CATALOG_SEED) {
@@ -336,4 +357,73 @@ export const importCatalog = internalMutation({
     }
     return added;
   }
+});
+
+// Üretimdeki katalog fotoğraflarının yerel geliştirme kopyalarını modele bağlar
+// ve fotoğraflı modellerden kategori dengeli bir vitrin hazırlar. Belge üretmez;
+// mevcut katalog/araç/ilanları idempotent biçimde yamalar.
+export const syncShowroomPresentation = internalMutation({
+  args: {
+    models: v.array(v.object({
+      brand: v.string(),
+      model: v.string(),
+      storageIds: v.array(v.id('_storage')),
+    })),
+    removeStorageIds: v.optional(v.array(v.id('_storage'))),
+  },
+  returns: v.object({ catalogsUpdated: v.number(), vehiclesUpdated: v.number(), listingsUpdated: v.number(), promoted: v.number(), removedFiles: v.number() }),
+  handler: async (ctx, { models, removeStorageIds = [] }) => {
+    const slugByModel = new Map(CATALOG_SEED.map((row) => [`${row.brand}__${row.model}`, row.model3d]));
+    const photosByModel = new Map(models.map((row) => [`${row.brand}__${row.model}`, row.storageIds.slice(0, 4)]));
+    const obsolete = new Set(removeStorageIds.map(String));
+
+    let catalogsUpdated = 0;
+    for (const catalog of await ctx.db.query('vehicleCatalog').collect()) {
+      const imported = photosByModel.get(`${catalog.brand}__${catalog.model}`);
+      const nextPhotos = imported ?? (catalog.photos ?? []).filter((id) => !obsolete.has(String(id)));
+      if (nextPhotos.length !== (catalog.photos?.length ?? 0) || nextPhotos.some((id, index) => id !== catalog.photos?.[index])) {
+        await ctx.db.patch(catalog._id, { photos: nextPhotos });
+        catalogsUpdated += 1;
+      }
+    }
+
+    let vehiclesUpdated = 0;
+    for (const vehicle of await ctx.db.query('vehicles').collect()) {
+      if (vehicle.ownerType !== 'system') continue;
+      const model3d = slugByModel.get(`${vehicle.brand}__${vehicle.model}`);
+      if (model3d && vehicle.model3d !== model3d) {
+        await ctx.db.patch(vehicle._id, { model3d });
+        vehiclesUpdated += 1;
+      }
+    }
+
+    const promotedCategories = new Set<string>();
+    const promotionUntil = Date.now() + 14 * 24 * 60 * 60 * 1000;
+    let listingsUpdated = 0;
+    let promoted = 0;
+    const listings = await ctx.db.query('listings').collect();
+    for (const listing of listings.sort((a, b) => b.publishedAt - a.publishedAt)) {
+      if (listing.sellerType !== 'system') continue;
+      const model3d = slugByModel.get(`${listing.brand}__${listing.model}`);
+      const hasPhotos = photosByModel.has(`${listing.brand}__${listing.model}`);
+      const category = listing.category ?? 'automobile';
+      const shouldPromote = listing.status === 'active' && hasPhotos && !promotedCategories.has(category);
+      if (shouldPromote) promotedCategories.add(category);
+      await ctx.db.patch(listing._id, {
+        ...(model3d ? { model3d } : {}),
+        featured: shouldPromote,
+        featuredUntil: shouldPromote ? promotionUntil : undefined,
+      });
+      listingsUpdated += 1;
+      if (shouldPromote) promoted += 1;
+    }
+
+    let removedFiles = 0;
+    for (const storageId of removeStorageIds) {
+      await ctx.storage.delete(storageId).catch(() => undefined);
+      removedFiles += 1;
+    }
+
+    return { catalogsUpdated, vehiclesUpdated, listingsUpdated, promoted, removedFiles };
+  },
 });

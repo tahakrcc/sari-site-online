@@ -1,6 +1,6 @@
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
-import { useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
@@ -14,10 +14,12 @@ import { formatPrice } from '@/data/mock';
 import { vehicleCatalog, vehicleColors } from '@/data/catalog';
 import { VehicleColor } from '@/types/vehicle';
 import { useBuyRequestMutations } from '@/hooks/api';
-import { GuideScrollView, GuideTarget } from '@/components/tutorial/GuideTargets';
+import { GuideKeyboardSafeForm, GuideTarget } from '@/components/tutorial/GuideTargets';
+import { KeyboardSafeFooter } from '@/components/ui/keyboard-safe-layout';
+import { errorMessage } from '@/lib/errors';
 
 export default function NewBuyRequestScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const { createBuyRequest: create } = useBuyRequestMutations();
 
   const [open, setOpen] = useState<'brand' | 'model' | null>('brand');
@@ -55,7 +57,7 @@ export default function NewBuyRequestScreen() {
       });
       router.back();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Talep yayınlanamadı.');
+      setError(errorMessage(e, 'Talep yayınlanamadı. Lütfen tekrar dene.'));
     } finally {
       setBusy(false);
     }
@@ -70,7 +72,7 @@ export default function NewBuyRequestScreen() {
   return (
     <View style={styles.screen}>
       <MarketHeader title="Alım Talebi Oluştur" compact onBack={() => router.back()} />
-      <GuideScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <GuideKeyboardSafeForm contentPadding={false} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text style={styles.intro}>Aramak istediğin aracı seç. Talebini yayınlayınca uygun araç sahibi oyuncular sana teklif verebilir.</Text>
 
         {/* Marka */}
@@ -110,7 +112,7 @@ export default function NewBuyRequestScreen() {
 
         {/* İlan Önizleme */}
         <Text style={styles.groupLabel}>İLAN ÖNİZLEME</Text>
-        <GuideTarget id="buy-request.preview"><View style={styles.previewCard}>
+        <View style={styles.previewCard}>
           <View style={styles.previewMedia}>
             {brand ? (
               <VehiclePhoto label={model || brand} />
@@ -128,16 +130,16 @@ export default function NewBuyRequestScreen() {
             </View>
             {note.trim() ? <Text style={styles.previewNote}>“{note.trim()}”</Text> : null}
           </View>
-        </View></GuideTarget>
+        </View>
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-      </GuideScrollView>
+      </GuideKeyboardSafeForm>
 
-      <View style={styles.bottomBar}>
+      <KeyboardSafeFooter style={styles.bottomBar} contentStyle={styles.bottomBarContent}>
+        {error ? <Text accessibilityRole="alert" style={styles.footerError}>{error}</Text> : null}
         <GuideTarget id="buy-request.publish"><Pressable accessibilityLabel="Talebi yayınla" disabled={busy} onPress={submit} style={[styles.publish, busy && { opacity: 0.6 }]}>
           {busy ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.publishText}>Talebi Yayınla</Text>}
         </Pressable></GuideTarget>
-      </View>
+      </KeyboardSafeFooter>
     </View>
   );
 }
@@ -179,6 +181,7 @@ function Field({ label, value, onChange, placeholder, big }: { label: string; va
         value={value}
         onChangeText={(t) => onChange(t.replace(/[^0-9]/g, ''))}
         keyboardType="number-pad"
+        returnKeyType="done"
         placeholder={placeholder}
         placeholderTextColor={colors.subtle}
         style={[styles.input, big && styles.inputBig]}
@@ -206,8 +209,8 @@ const styles = StyleSheet.create({
   groupLabel: { color: colors.subtle, fontSize: 9, fontWeight: '900', letterSpacing: 0.6, marginTop: spacing.xl, marginBottom: spacing.sm },
   rangeRow: { flexDirection: 'row', gap: spacing.sm },
   fieldLabel: { color: colors.muted, fontSize: 8, fontWeight: '900', letterSpacing: 0.4, marginBottom: 4 },
-  input: { height: 46, paddingHorizontal: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, color: colors.ink, fontSize: 13, fontWeight: '700', marginBottom: spacing.sm },
-  inputBig: { height: 52, fontSize: 18, fontWeight: '900' },
+  input: { minHeight: 46, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, color: colors.ink, fontSize: 13, fontWeight: '700', marginBottom: spacing.sm },
+  inputBig: { minHeight: 52, fontSize: 18, fontWeight: '900' },
   noteInput: { minHeight: 60, paddingHorizontal: spacing.md, paddingTop: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, color: colors.ink, fontSize: 12, textAlignVertical: 'top' },
   colorRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   colorChip: { paddingHorizontal: 10, height: 32, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
@@ -227,8 +230,9 @@ const styles = StyleSheet.create({
   previewBudgetLabel: { color: colors.subtle, fontSize: 8, fontWeight: '900', letterSpacing: 0.5 },
   previewBudget: { color: colors.brandBlue, fontSize: 18, fontWeight: '900' },
   previewNote: { color: colors.muted, fontSize: 10, fontStyle: 'italic', marginTop: spacing.sm },
-  error: { color: colors.danger, fontSize: 11, marginTop: spacing.md, fontWeight: '700' },
-  bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: spacing.md, paddingBottom: spacing.xl, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
-  publish: { height: 52, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue },
+  footerError: { color: colors.danger, fontSize: 11, lineHeight: 16, fontWeight: '700', paddingBottom: spacing.sm },
+  bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
+  bottomBarContent: { paddingHorizontal: spacing.md, paddingTop: spacing.md },
+  publish: { minHeight: 52, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue },
   publishText: { color: colors.surface, fontSize: 13, fontWeight: '900', letterSpacing: 0.5 },
 });

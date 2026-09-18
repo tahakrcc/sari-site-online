@@ -1,0 +1,18 @@
+appId: com.sariaraba.app
+---
+- launchApp
+- openLink: "sariaraba://admin/mfa"
+- runFlow:
+    when:
+      visible: "^Aç$"
+    commands:
+      - tapOn: "^Aç$"
+- runFlow:
+    when:
+      visible: "^Aç$"
+    commands:
+      - tapOn: "^Aç$"
+- extendedWaitUntil:
+    visible: "Admin Güvenliği"
+    timeout: 30000
+- takeScreenshot: "admin-mfa-smoke"

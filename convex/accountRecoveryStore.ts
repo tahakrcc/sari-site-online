@@ -3,6 +3,7 @@ import { getAuthUserId } from '@convex-dev/auth/server';
 
 import { internalMutation, internalQuery } from './_generated/server';
 import type { Doc } from './_generated/dataModel';
+import { insertNotification } from './lib/commonCounters';
 
 // Hesap kurtarma kodunun veri katmanı. Action'lar (convex/accountRecovery.ts)
 // bu dosyayı çağırır. Ayrı dosyada durmasının nedeni teknik: action'ların kendi
@@ -75,6 +76,50 @@ export const replaceCode = internalMutation({
   },
 });
 
+// Scrypt doğrulaması action içinde yapılır; fakat kodu tüketme kararı tek bir
+// veritabanı işlemi olmalıdır. Aynı özeti eşzamanlı doğrulayan iki action'dan
+// yalnızca biri bu mutation'dan başarılı dönebilir.
+export const consumeVerifiedCode = internalMutation({
+  args: {
+    userId: v.id('users'),
+    expectedCodeHash: v.string(),
+    consumptionToken: v.string(),
+    now: v.number(),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const row = await ctx.db
+      .query('accountRecoveryCodes')
+      .withIndex('by_user', (q) => q.eq('userId', args.userId))
+      .unique();
+    if (!row || row.usedAt !== undefined || row.codeHash !== args.expectedCodeHash) return false;
+    await ctx.db.patch(row._id, { usedAt: args.now, consumedBy: args.consumptionToken });
+    return true;
+  },
+});
+
+export const replaceConsumedCode = internalMutation({
+  args: {
+    userId: v.id('users'),
+    consumptionToken: v.string(),
+    codeHash: v.string(),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const row = await ctx.db
+      .query('accountRecoveryCodes')
+      .withIndex('by_user', (q) => q.eq('userId', args.userId))
+      .unique();
+    if (!row?.usedAt || row.consumedBy !== args.consumptionToken) return false;
+    await ctx.db.replace(row._id, {
+      userId: args.userId,
+      codeHash: args.codeHash,
+      createdAt: Date.now(),
+    });
+    return true;
+  },
+});
+
 // Kurtarma denemeleri hakkında hesap sahibini bilgilendiren bildirimler.
 // Sahibi hâlâ giriş yapabiliyorsa (yalnızca kodu deneyen bir saldırgan varsa)
 // durumu görür ve kodunu yenileyebilir.
@@ -94,7 +139,7 @@ export const notifyFailedAttempts = internalMutation({
   handler: async (ctx, args) => {
     const player = await playerForUsername(ctx, args.username);
     if (!player) return null;
-    await ctx.db.insert('notifications', {
+    await insertNotification(ctx, {
       playerId: player._id,
       type: 'system',
       title: 'Hesabında kurtarma denemesi var',
@@ -112,9 +157,9 @@ export const notifyPasswordReset = internalMutation({
   handler: async (ctx, args) => {
     const player = await playerForUsername(ctx, args.username);
     if (!player) return null;
-    await ctx.db.insert('notifications', {
+    await insertNotification(ctx, {
       playerId: player._id,
-      type: 'system',
+      type: 'security',
       title: 'Şifren kurtarma koduyla değiştirildi',
       message: 'Hesabının şifresi kurtarma kodu kullanılarak değiştirildi ve tüm cihazlardaki oturumlar kapatıldı. Bu işlemi sen yapmadıysan hemen destek ile iletişime geç.',
       read: false,

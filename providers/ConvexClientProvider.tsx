@@ -25,7 +25,10 @@ function resolveConvexUrl(url?: string) {
 
 const convexUrl = resolveConvexUrl(process.env.EXPO_PUBLIC_CONVEX_URL);
 const convexLogger = createAppConvexLogger(({ title, message }) => {
-  LocalizedAlert.alert(title, message);
+  // Yakalanan işlem hatası aynı anda ekrana özel başlıkla gösterilebilir.
+  // Kısa gecikme, özel uyarının önce gelmesini ve merkezi tekrar önleyicinin
+  // genel sunucu uyarısını ikinci kez göstermemesini sağlar.
+  setTimeout(() => LocalizedAlert.alert(title, message), 120);
 });
 
 // URL yalnızca geçerliyse istemciyi oluştur. `.env.local` sonradan yazıldıysa ve

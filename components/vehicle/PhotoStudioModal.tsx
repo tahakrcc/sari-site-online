@@ -3,8 +3,10 @@ import { Modal, StyleSheet, View, Pressable, Image, ScrollView, Platform } from 
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { captureRefSafe as captureRef } from '@/lib/viewShot';
 import { ActivityIndicator } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { VehicleCanvas } from '../3d/VehicleCanvas';
 import { WebViewVehicleStudio, type StudioHandle } from '../3d/WebViewVehicleStudio';
+import { WebViewGalleryViewer } from '../3d/WebViewGalleryViewer';
 import { vehicleModelSlug } from '@/data/catalog';
 import { useVehicleModelSource, useModelUrl } from '@/hooks/useVehicleModel';
 import * as FileSystemLegacy from 'expo-file-system/legacy';
@@ -23,9 +25,13 @@ type Props = {
   model?: string;
   vehicleId?: string;
   studioScene: 'white' | 'showroom';
+  galleryName?: string;
+  galleryMonogram?: string;
+  galleryTier?: 1 | 2 | 3;
+  galleryCustomizationIds?: string[];
 };
 
-export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, category, initialPhotos = [], maxPhotos = 4, brand, model, vehicleId, studioScene }: Props) {
+export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, category, initialPhotos = [], maxPhotos = 4, brand, model, vehicleId, studioScene, galleryName, galleryMonogram, galleryTier = 1, galleryCustomizationIds = [] }: Props) {
   const [photos, setPhotos] = useState<string[]>(initialPhotos.slice(0, maxPhotos));
   const [capturing, setCapturing] = useState(false);
   const capturingRef = useRef(false);
@@ -108,7 +114,7 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleDone}>
-      <View style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
         <View style={styles.header}>
           <Pressable onPress={handleDone} style={styles.headerBtn}>
             <AppIcon name="left" size={24} color={colors.surface} />
@@ -139,7 +145,22 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
                 autoRotate={false}
                 cameraPosition={[-6, 3.4, 8]}
                 studioScene={studioScene}
+                galleryName={studioScene === 'showroom' ? galleryName : undefined}
+                galleryMonogram={galleryMonogram}
+                galleryTier={galleryTier}
+                galleryCustomizationIds={galleryCustomizationIds}
                 preserveDrawingBuffer
+              />
+            ) : studioScene === 'showroom' ? (
+              <WebViewGalleryViewer
+                ref={studioRef}
+                carUrls={remoteUrl ? [remoteUrl] : []}
+                galleryName={galleryName}
+                monogram={galleryMonogram}
+                tier={galleryTier}
+                customizationIds={galleryCustomizationIds}
+                onPhoto={handleStudioPhoto}
+                focusCar
               />
             ) : (
               <WebViewVehicleStudio
@@ -169,6 +190,8 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
 
           {/* Shutter Button */}
           <Pressable 
+            accessibilityRole="button"
+            accessibilityLabel="Fotoğraf çek"
             onPress={takePhoto} 
             disabled={capturing || photos.length >= maxPhotos}
             style={[styles.shutterBtn, (capturing || photos.length >= maxPhotos) && styles.shutterBtnDisabled]}
@@ -195,7 +218,7 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
             )}
           </ScrollView>
         </View>
-      </View>
+      </SafeAreaView>
     </Modal>
   );
 }
@@ -244,7 +267,7 @@ const styles = StyleSheet.create({
   studioArea: {
     flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
     backgroundColor: '#fff',
   },
   studioLoading: {

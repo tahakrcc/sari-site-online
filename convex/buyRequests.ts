@@ -1,5 +1,5 @@
 import { v } from 'convex/values';
-import { paginationOptsValidator } from 'convex/server';
+import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 import { mutation, query, internalMutation } from './_generated/server';
 import { internal } from './_generated/api';
 import { Doc } from './_generated/dataModel';
@@ -11,7 +11,21 @@ import { blockedPlayerIds } from './lib/blocks';
 const iso = (ms: number) => new Date(ms).toISOString();
 const DAY = 24 * 60 * 60 * 1000;
 const REQUEST_TTL = 7 * DAY;
-const LIST_LIMIT = 200;
+const buyRequestClientValidator = v.object({
+  id: v.id('buyRequests'),
+  galleryOwnerId: v.id('players'),
+  galleryName: v.string(),
+  brand: v.optional(v.string()),
+  model: v.optional(v.string()),
+  minYear: v.optional(v.number()),
+  maxYear: v.optional(v.number()),
+  maxMileage: v.optional(v.number()),
+  maxPrice: v.number(),
+  note: v.optional(v.string()),
+  status: v.union(v.literal('active'), v.literal('closed')),
+  expiresAt: v.string(),
+  createdAt: v.string(),
+});
 
 // Eski hızlandırılmış sürede açılmış aktif talepler yaklaşık 14 saatte sona
 // eriyordu. Oluşturulma tarihinden itibaren yedi günü garanti ederek bu kayıtları
@@ -69,6 +83,7 @@ export const create = mutation({
     maxPrice: v.number(),
     note: v.optional(v.string()),
   },
+  returns: v.id('buyRequests'),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     if (!player.gallery) throw new Error('Alım talebi yalnızca galeri sahiplerine açıktır.');
@@ -95,33 +110,61 @@ export const create = mutation({
 
 export const close = mutation({
   args: { requestId: v.id('buyRequests') },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     const request = await ctx.db.get(args.requestId);
-    if (!request) return;
+    if (!request) return null;
     if (request.galleryOwnerId !== player._id) throw new Error('Yalnızca kendi talebinizi kapatabilirsiniz.');
     await ctx.db.patch(request._id, { status: 'closed' });
+    return null;
   },
 });
 
-// Aktif (süresi dolmamış) alım talepleri — herkes görüntüler ve aracıyla yanıt verir.
-export const browse = query({
-  args: {},
-  handler: async (ctx) => {
-    const now = Date.now();
+// Aktif alım talepleri büyüdükçe ilk N kayıtta kesilmez. Süresi dolan kayıtlar
+// `expireDue` tarafından kapatıldığı için sayfalama yalnızca kalıcı status alanını
+// kullanır; istemci saatine bağlı yeni cache anahtarları üretilmez.
+export const browsePaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(buyRequestClientValidator),
+  handler: async (ctx, args) => {
     const me = await currentPlayer(ctx);
-    const blockedIds = me ? await blockedPlayerIds(ctx, me._id) : new Set<string>();
-    const items = await ctx.db
+    const result = await ctx.db
       .query('buyRequests')
       .withIndex('by_status', (q) => q.eq('status', 'active'))
-      .take(LIST_LIMIT);
-    return items.filter((r) => buyRequestExpiry(r) > now && !blockedIds.has(r.galleryOwnerId)).sort((a, b) => b.createdAt - a.createdAt).map(toClient);
+      .order('desc')
+      .paginate(args.paginationOpts);
+    const blockedIds = me ? await blockedPlayerIds(ctx, me._id, result.page.map((request) => request.galleryOwnerId)) : new Set<string>();
+    return {
+      ...result,
+      page: result.page
+        .filter((request) => !blockedIds.has(request.galleryOwnerId))
+        .map(toClient),
+    };
+  },
+});
+
+// Galeriye araç önerme formu URL'den gelen bütçe ve galeri bilgisine güvenmez;
+// aktif talebin güncel şartlarını doğrudan sunucudan okur.
+export const getActive = query({
+  args: { requestId: v.id('buyRequests') },
+  returns: v.union(buyRequestClientValidator, v.null()),
+  handler: async (ctx, args) => {
+    const request = await ctx.db.get(args.requestId);
+    // Süre sonu sunucudaki expireDue görevi tarafından status alanına işlenir.
+    // İstemci saatini sorgu argümanı yapmak her saniye/dakika yeni cache anahtarı
+    // üretirdi; tüm cihazlar artık aynı sunucu durumunu paylaşır.
+    if (!request || request.status !== 'active') return null;
+    const me = await currentPlayer(ctx);
+    if (me && (await blockedPlayerIds(ctx, me._id, [request.galleryOwnerId])).has(request.galleryOwnerId)) return null;
+    return toClient(request);
   },
 });
 
 // Galerinin kendi alım talepleri.
 export const minePaged = query({
   args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(buyRequestClientValidator),
   handler: async (ctx, args) => {
     const me = await currentPlayer(ctx);
     if (!me) return { page: [], isDone: true, continueCursor: '' };

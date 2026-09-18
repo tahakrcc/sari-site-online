@@ -1,28 +1,38 @@
 import { forwardRef, useImperativeHandle, useMemo, useRef } from 'react';
 import { WebView } from 'react-native-webview';
+import { escapeHtmlAttribute, isAllowedInlineNavigation, safeCameraOrbit, safeCssColor, safeInlineJson } from './webViewSecurity';
+import { MODEL_VIEWER_SCRIPT } from './generated/webViewVendorScripts';
 
 // Native fotoğraf stüdyosu: aracı WebView + <model-viewer> ile döndürülebilir gösterir
 // ve `capture()` çağrısında o anki görüntüyü model-viewer.toBlob ile alıp base64 data
 // URI olarak RN'e (onPhoto) döndürür. three.js RN'de dokuları yükleyemediği için (Image
 // yok) tüm 3D WebView'de çalışır; WKWebView react-native-view-shot ile yakalanamadığından
 // yakalama model-viewer'ın kendi toBlob'u ile yapılır.
-function studioHtml(glbUrl: string, bg: string): string {
+function studioHtml(glbUrl: string, bg: string, cameraOrbit: string): string {
+  const safeBg = safeCssColor(bg, '#FFFFFF');
+  const safeGlbUrl = escapeHtmlAttribute(glbUrl);
+  const safeOrbit = escapeHtmlAttribute(safeCameraOrbit(cameraOrbit));
+  // Yerel `npx convex dev` http backend'i için 3D testine izin (prod https, etkilenmez).
+  const localHttpOrigin = /^http:\/\//i.test(glbUrl) ? (glbUrl.match(/^http:\/\/[^/]+/i)?.[0] ?? '') : '';
+  const extra = localHttpOrigin ? ` ${localHttpOrigin}` : '';
   return `<!doctype html><html><head>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<style>html,body{margin:0;padding:0;height:100%;overflow:hidden;background:${bg}}model-viewer{width:100%;height:100%;--poster-color:transparent}</style>
-<script>window.__BG=${JSON.stringify(bg)};</script>
-<script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob: https:${extra}; connect-src https: blob: data:${extra}; worker-src blob:">
+<style>html,body{margin:0;padding:0;height:100%;overflow:hidden;background:${safeBg}}model-viewer{width:100%;height:100%;--poster-color:transparent}</style>
+<script>window.__BG=${safeInlineJson(safeBg)};</script>
+<script type="module">${MODEL_VIEWER_SCRIPT}</script>
 </head><body>
 <model-viewer id="mv"
-  src="${glbUrl}"
+  src="${safeGlbUrl}"
   camera-controls
   interaction-prompt="none"
   shadow-intensity="1"
   exposure="1"
   environment-image="neutral"
-  camera-orbit="-35deg 78deg auto"
+  camera-orbit="${safeOrbit}"
   touch-action="pan-y"
 ></model-viewer>
+<script>document.getElementById('mv').addEventListener('load',function(){window.ReactNativeWebView.postMessage('READY')});</script>
 </body></html>`;
 }
 
@@ -31,15 +41,17 @@ export type StudioHandle = { capture: () => void };
 type Props = {
   glbUrl?: string;
   onPhoto: (dataUri: string) => void;
+  onReady?: () => void;
   backgroundColor?: string;
+  cameraOrbit?: string;
 };
 
 export const WebViewVehicleStudio = forwardRef<StudioHandle, Props>(
-  ({ glbUrl, onPhoto, backgroundColor = '#FFFFFF' }, ref) => {
+  ({ glbUrl, onPhoto, onReady, backgroundColor = '#FFFFFF', cameraOrbit = '-35deg 78deg auto' }, ref) => {
     const webRef = useRef<WebView>(null);
     const html = useMemo(
-      () => (glbUrl ? studioHtml(glbUrl, backgroundColor) : `<!doctype html><html><body style="margin:0;background:${backgroundColor}"></body></html>`),
-      [glbUrl, backgroundColor],
+      () => (glbUrl ? studioHtml(glbUrl, backgroundColor, cameraOrbit) : `<!doctype html><html><body style="margin:0;background:${backgroundColor}"></body></html>`),
+      [glbUrl, backgroundColor, cameraOrbit],
     );
 
     useImperativeHandle(ref, () => ({
@@ -55,17 +67,23 @@ export const WebViewVehicleStudio = forwardRef<StudioHandle, Props>(
     return (
       <WebView
         ref={webRef}
-        originWhitelist={['*']}
+        originWhitelist={['about:blank']}
         source={{ html }}
+        onShouldStartLoadWithRequest={({ url }) => isAllowedInlineNavigation(url)}
         onMessage={(e) => {
           const d = e.nativeEvent.data;
           if (d && d.startsWith('data:image')) onPhoto(d);
+          else if (d === 'READY') onReady?.();
         }}
         style={{ flex: 1, backgroundColor }}
         scrollEnabled={false}
         bounces={false}
         javaScriptEnabled
         domStorageEnabled
+        setSupportMultipleWindows={false}
+        javaScriptCanOpenWindowsAutomatically={false}
+        mixedContentMode="never"
+        allowFileAccess={false}
         allowsInlineMediaPlayback
         androidLayerType="hardware"
       />

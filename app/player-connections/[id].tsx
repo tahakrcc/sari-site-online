@@ -1,4 +1,5 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
+import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
@@ -11,7 +12,7 @@ import { colors, radius, spacing } from '@/constants/theme';
 import { usePlayerConnections, usePlayerConnectionsPage } from '@/hooks/api';
 
 export default function PlayerConnectionsScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const params = useLocalSearchParams<{ id: string; tab?: string }>();
   const [tab, setTab] = useState<'followers' | 'following'>(
     params.tab === 'following' ? 'following' : 'followers',

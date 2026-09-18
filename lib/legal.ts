@@ -3,12 +3,12 @@
 // kimliği ve resmî başvuru kanalları kullanıcı tarafından sağlanmadan production build
 // scripts/check-release-readiness.mjs tarafından engellenir.
 
-export const LEGAL_DOCUMENT_VERSION = '2026-08-21-v2';
+export const LEGAL_DOCUMENT_VERSION = '2026-09-12-v3';
 
-const OPERATOR_NAME = '[YAYIN ÖNCESİ: veri sorumlusunun tam unvanı veya ad-soyadı]';
-const OPERATOR_ADDRESS = '[YAYIN ÖNCESİ: veri sorumlusunun tebligata elverişli açık adresi]';
-const SUPPORT_EMAIL = '[YAYIN ÖNCESİ: destek e-posta adresi]';
-const PRIVACY_EMAIL = '[YAYIN ÖNCESİ: KVKK başvuru e-posta/KEP adresi]';
+const OPERATOR_NAME = 'Taha Göktuğ Karaca';
+const OPERATOR_ADDRESS = 'Huzurevleri Mahallesi, 77226 Sokak, Alpargün Diamond No: 24, Kat: 8, Daire: 15, Çukurova/Adana, Türkiye';
+const SUPPORT_EMAIL = 'sariarabaapp@gmail.com';
+const PRIVACY_EMAIL = 'sariarabaapp@gmail.com';
 
 export type LegalDocumentType = 'terms' | 'privacy_notice';
 export type LegalContentType = LegalDocumentType | 'support_policy';
@@ -26,7 +26,7 @@ export const legalDocuments: Record<LegalContentType, Record<LegalLocale, Locali
     tr: {
       title: 'Kullanım Koşulları',
       body: [
-        'Son güncelleme: 21 Ağustos 2026',
+        'Son güncelleme: 12 Eylül 2026',
         '',
         `Hizmet sağlayıcı / geliştirici: ${OPERATOR_NAME}`,
         `Adres: ${OPERATOR_ADDRESS}`,
@@ -75,7 +75,7 @@ export const legalDocuments: Record<LegalContentType, Record<LegalLocale, Locali
     en: {
       title: 'Terms of Use',
       body: [
-        'Last updated: 21 August 2026', '',
+        'Last updated: 12 September 2026', '',
         `Service provider / developer: ${OPERATOR_NAME}`, `Address: ${OPERATOR_ADDRESS}`, `Support: ${SUPPORT_EMAIL}`, '',
         '1. Acceptance', 'By creating an account, you accept these Terms. The Privacy Notice separately explains personal-data processing. Do not create or use an account if you do not agree.', '',
         '2. Nature of the Game', 'Sarı Araba is a fictional vehicle trading and gallery-management simulation. Vehicles, listings, galleries and game money do not represent real property, currency, investments or games of chance. The app does not broker real vehicle sales, gambling or investments.', '',
@@ -96,7 +96,7 @@ export const legalDocuments: Record<LegalContentType, Record<LegalLocale, Locali
     tr: {
       title: 'Gizlilik ve KVKK Aydınlatma Metni',
       body: [
-        'Son güncelleme: 21 Ağustos 2026', '',
+        'Son güncelleme: 12 Eylül 2026', '',
         `Veri sorumlusu: ${OPERATOR_NAME}`, `Adres: ${OPERATOR_ADDRESS}`, `KVKK başvuru kanalı: ${PRIVACY_EMAIL}`, '',
         'Bu metin 6698 sayılı Kişisel Verilerin Korunması Kanununun (“KVKK”) 10. maddesi kapsamında; hangi kişisel verileri, hangi amaç ve hukuki sebeple işlediğimizi, kimlere aktarabileceğimizi, toplama yöntemimizi ve haklarınızı açıklar.', '',
         '1. İşlenen Kişisel Veri Kategorileri',
@@ -104,7 +104,7 @@ export const legalDocuments: Record<LegalContentType, Record<LegalLocale, Locali
         'Profil: görünen ad, kullanıcı adı, şehir, dil, avatar ve isteğe bağlı galeri/profil bilgileri.',
         'Oyun ve işlem: bakiye, araçlar, ilanlar, teklifler, satış geçmişi, görevler, ödüller, seviye, itibar, favoriler ve oyun içi etkileşimler.',
         'Kullanıcı içeriği: ilan fotoğrafları ve açıklamaları, raporlar, destek mesajları ve seçtiğiniz diğer içerikler.',
-        'Cihaz ve güvenlik: oturum/yenileme belirteçleri, push bildirim belirteci, istek zamanı, hız sınırı kayıtları ve hizmet sağlayıcıların güvenlik günlüklerinde bulunabilecek IP adresi, cihaz/uygulama sürümü ile hata bilgileri.',
+        'Cihaz ve güvenlik: oturum/yenileme belirteçleri, push bildirim belirteci, istek zamanı, hız sınırı kayıtları, kayıt sırasında Cloudflare Turnstile doğrulama sonucu ve hizmet sağlayıcıların güvenlik günlüklerinde bulunabilecek IP adresi, cihaz/uygulama sürümü ile hata bilgileri.',
         'Satın alma: ürün kimliği, mağaza platformu, işlem veya satın alma belirteci özeti, doğrulama ortamı, teslim edilen oyun parası, bonus hakkı, iade durumu ve işlem zamanı. Kart numarası veya banka hesabı geliştirici tarafından alınmaz.',
         'Reklam: rastgele hesap kimliği, reklam ödül isteği, AdMob işlem kimliği, doğrulama zamanı, günlük hak kullanımı ve seçilen ilan. Google Mobile Ads SDK; cihaz tanımlayıcıları, yaklaşık konum/IP ve reklam etkileşimlerini kendi bildirimleri ve izin tercihleri kapsamında işleyebilir.', '',
         '2. İşleme Amaçları',
@@ -116,9 +116,9 @@ export const legalDocuments: Record<LegalContentType, Record<LegalLocale, Locali
         'KVKK m.5/2(f): Temel haklarınıza zarar vermemek kaydıyla hizmet güvenliği, hata giderme, kötüye kullanımın önlenmesi ve oyun ekonomisinin bütünlüğüne ilişkin meşru menfaatler.',
         'Açık rıza yalnızca mevzuatın açık rıza gerektirdiği ayrı ve isteğe bağlı işlemlerde alınır; aydınlatma metnini okumanız tek başına açık rıza sayılmaz. Reklam kişiselleştirme ve cihaz izinleri ilgili izin/tercih ekranlarından yönetilir.', '',
         '4. Toplama Yöntemi',
-        'Veriler; kayıt ve profil formlarına yazdıklarınız, oyun içindeki işlemleriniz, yüklediğiniz dosyalar, destek mesajları, cihaz uygulama arayüzleri, Apple/Google satın alma doğrulama yanıtları, Google AdMob sunucu doğrulama callback’i ve altyapı güvenlik günlükleri üzerinden tamamen veya kısmen otomatik yollarla elde edilir.', '',
+        'Veriler; kayıt ve profil formlarına yazdıklarınız, kayıt sırasında Cloudflare Turnstile doğrulaması, oyun içindeki işlemleriniz, yüklediğiniz dosyalar, destek mesajları, cihaz uygulama arayüzleri, Apple/Google satın alma doğrulama yanıtları, Google AdMob sunucu doğrulama callback’i ve altyapı güvenlik günlükleri üzerinden tamamen veya kısmen otomatik yollarla elde edilir.', '',
         '5. Aktarım ve Hizmet Sağlayıcılar',
-        'Veriler amaçla sınırlı olarak şu alıcı gruplarına aktarılabilir: bulut veritabanı/depolama ve kimlik doğrulama sağlayıcısı Convex; uygulama dağıtımı, push ve cihaz hizmetleri için Expo/Apple/Google; uygulama içi satın alma için Apple ve Google; ödüllü reklam için Google AdMob; hukuken geçerli talep hâlinde yetkili kamu kurumları, mahkemeler ve danışmanlar. Her hizmete yalnızca işlev için gereken veri gönderilir. Bu sağlayıcıların rolü, bazı işlemlerde veri işleyen, bazı bağımsız işlemlerde ayrı veri sorumlusu olabilir.', '',
+        'Veriler amaçla sınırlı olarak şu alıcı gruplarına aktarılabilir: bulut veritabanı/depolama ve kimlik doğrulama sağlayıcısı Convex; bot ve kötüye kullanım önleme için Cloudflare Turnstile; uygulama dağıtımı, push ve cihaz hizmetleri için Expo/Apple/Google; uygulama içi satın alma için Apple ve Google; ödüllü reklam için Google AdMob; hukuken geçerli talep hâlinde yetkili kamu kurumları, mahkemeler ve danışmanlar. Her hizmete yalnızca işlev için gereken veri gönderilir. Bu sağlayıcıların rolü, bazı işlemlerde veri işleyen, bazı bağımsız işlemlerde ayrı veri sorumlusu olabilir.', '',
         '6. Yurt Dışına Aktarım',
         'Yukarıdaki küresel altyapı, mağaza ve reklam sağlayıcıları nedeniyle veriler Türkiye dışında işlenebilir. Production kullanımı başlamadan önce aktarım, KVKK m.9 kapsamındaki yeterlilik kararı, uygun güvence/standart sözleşme veya kanunda öngörülen diğer geçerli mekanizmalardan birine dayandırılır; gerekli bildirim ve sözleşme süreçleri tamamlanır. İlgili aktarım mekanizması veri sorumlusundan talep edilebilir.', '',
         '7. Saklama ve Silme',
@@ -136,12 +136,12 @@ export const legalDocuments: Record<LegalContentType, Record<LegalLocale, Locali
     en: {
       title: 'Privacy Notice',
       body: [
-        'Last updated: 21 August 2026', '', `Data controller: ${OPERATOR_NAME}`, `Address: ${OPERATOR_ADDRESS}`, `Privacy request channel: ${PRIVACY_EMAIL}`, '',
+        'Last updated: 12 September 2026', '', `Data controller: ${OPERATOR_NAME}`, `Address: ${OPERATOR_ADDRESS}`, `Privacy request channel: ${PRIVACY_EMAIL}`, '',
         'This notice explains the data collected, purposes, legal bases, recipients, collection methods, retention and your rights under applicable data-protection law, including Turkish Law No. 6698.', '',
-        '1. Data Categories', 'Account and profile data, including a unique username, password hash and authentication status (registration does not request an email address); game progress, economy, listings, offers and sales history; uploaded listing media and support content; session, push token, security and technical log data; store product, transaction verification and refund data (not card details); and rewarded-ad request, random account identifier, provider transaction and verification data.', '',
+        '1. Data Categories', 'Account and profile data, including a unique username, password hash and authentication status (registration does not request an email address); game progress, economy, listings, offers and sales history; uploaded listing media and support content; session, push token, Cloudflare Turnstile verification result, security and technical log data; store product, transaction verification and refund data (not card details); and rewarded-ad request, random account identifier, provider transaction and verification data.', '',
         '2. Purposes and Legal Bases', 'Data is used to perform the Terms, operate and secure the game, verify purchases and ad rewards, deliver notifications, respond to support, prevent abuse, resolve disputes and meet legal obligations. The bases are contract performance, legal obligation, establishment or protection of rights and legitimate interests that do not override your fundamental rights. Consent is requested separately only where legally required; acknowledging this notice is not consent.', '',
-        '3. Collection', 'Data is collected through forms, in-game actions, uploads, support messages, device APIs, Apple/Google purchase responses, Google AdMob server callbacks and infrastructure security logs by automated or partly automated means.', '',
-        '4. Recipients and International Transfers', 'Necessary data may be shared with Convex, Expo, Apple, Google/Google AdMob, professional advisers and competent authorities. Global services may process data outside Türkiye. Before production use, transfers must rely on a valid mechanism under Article 9 of Law No. 6698, such as an adequacy decision or appropriate safeguards/standard contractual clauses.', '',
+        '3. Collection', 'Data is collected through forms, Cloudflare Turnstile during registration, in-game actions, uploads, support messages, device APIs, Apple/Google purchase responses, Google AdMob server callbacks and infrastructure security logs by automated or partly automated means.', '',
+        '4. Recipients and International Transfers', 'Necessary data may be shared with Convex, Cloudflare Turnstile, Expo, Apple, Google/Google AdMob, professional advisers and competent authorities. Global services may process data outside Türkiye. Before production use, transfers must rely on a valid mechanism under Article 9 of Law No. 6698, such as an adequacy decision or appropriate safeguards/standard contractual clauses.', '',
         '5. Retention and Deletion', 'Account data is kept while the account remains open. Permanent account deletion removes or makes inaccessible profile, sessions, active listings, messages, offers, support content and linked media. Completed economy records may be anonymised. Purchase-verification, refund, security and dispute records are separated and kept only for mandatory retention or limitation periods, then deleted or anonymised. Provider backups expire through normal backup rotation.', '',
         '6. Rights and Requests', 'You may ask whether data is processed, request access and information, correction, recipient details, deletion where conditions apply, notification to recipients, object to solely automated adverse outcomes and seek compensation for unlawful processing. Submit a verified in-app support request or use the official privacy channel above. Requests are handled as soon as possible and no later than 30 days where Turkish law applies.', '',
         '7. Controls and Security', 'Delete the account under Profile, disable push through device settings and manage available advertising privacy choices through the consent/privacy controls. Authorisation, server verification, expiring upload links, media validation and rate limits are used to protect data. Material changes to this notice are announced in the app.',
@@ -152,7 +152,7 @@ export const legalDocuments: Record<LegalContentType, Record<LegalLocale, Locali
     tr: {
       title: 'Destek ve Şikâyet Politikası',
       body: [
-        'Son güncelleme: 21 Ağustos 2026', '', `Destek e-postası: ${SUPPORT_EMAIL}`, `KVKK başvuru kanalı: ${PRIVACY_EMAIL}`, '',
+        'Son güncelleme: 12 Eylül 2026', '', `Destek e-postası: ${SUPPORT_EMAIL}`, `KVKK başvuru kanalı: ${PRIVACY_EMAIL}`, '',
         '1. Destek Kanalları', 'Giriş yaptıysanız Mesajlar > Destek bölümünden güvenli bir destek talebi açabilirsiniz. Hesaba erişemiyorsanız yukarıdaki destek e-postasını kullanabilirsiniz. Kişisel veri talepleri için KVKK başvuru kanalını veya kimliği doğrulanmış uygulama içi desteği kullanın.', '',
         '2. Yardım Edebileceğimiz Konular', 'Hesaba erişim ve doğrulama; oyun içi işlem hatası; kayıp veya yanlış teslim edilen oyun parası; Apple/Google satın alma doğrulaması; reklam ödülünün gelmemesi; ilan veya teklif sorunu; uygunsuz içerik veya oyuncu şikâyeti; hesap silme ve gizlilik talepleri.', '',
         '3. Talepte Bulunması Gerekenler', 'Kullanıcı adınızı, sorunun tarih/saatini, ilgili ilan/araç/işlem kimliğini, kullandığınız platformu ve sorunu tekrar etme adımlarını yazın. Satın alma için mağazanın işlem kimliğini ekleyebilirsiniz. Şifrenizi, tek kullanımlık doğrulama kodunu, tam kart numarasını, CVV’yi, banka şifresini veya gereksiz kimlik belgesini kesinlikle göndermeyin. Ekran görüntüsünde bu bilgileri kapatın.', '',
@@ -167,7 +167,7 @@ export const legalDocuments: Record<LegalContentType, Record<LegalLocale, Locali
     en: {
       title: 'Support and Complaints Policy',
       body: [
-        'Last updated: 21 August 2026', '', `Support email: ${SUPPORT_EMAIL}`, `Privacy request channel: ${PRIVACY_EMAIL}`, '',
+        'Last updated: 12 September 2026', '', `Support email: ${SUPPORT_EMAIL}`, `Privacy request channel: ${PRIVACY_EMAIL}`, '',
         'Use Messages > Support while signed in, or email support if you cannot access the account. Support covers access, game transactions, purchase delivery, rewarded ads, listings, offers, reports, deletion and privacy requests.', '',
         'Include your username, date/time, relevant listing or transaction identifier, platform and reproduction steps. Never send passwords, one-time codes, full card numbers, CVV, banking passwords or unnecessary identity documents.', '',
         'The target for an initial normal-support response is three business days, but complex provider investigations may take longer. Data-protection requests are handled as soon as possible and within 30 days where Turkish law applies.', '',

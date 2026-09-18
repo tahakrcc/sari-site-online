@@ -3,7 +3,7 @@ import { v } from 'convex/values';
 import { mutation } from './_generated/server';
 import { internal } from './_generated/api';
 import { isSystemUsername } from './lib/systemAccounts';
-import { normalizeUsername, usernamePolicyError } from '../shared/usernamePolicy';
+import { normalizeUsername, usernamePolicyError, usernameRegistrationError } from '../shared/usernamePolicy';
 
 // Kayıt ekranı, hesap oluşturmayı denemeden önce kullanıcı adının boşta olup
 // olmadığını sorar. Bu yüzey doğası gereği "bu kullanıcı adı var mı" sorusuna
@@ -23,7 +23,7 @@ export const isUsernameAvailable = mutation({
   ),
   handler: async (ctx, args) => {
     const username = normalizeUsername(args.username);
-    if (usernamePolicyError(username) || isSystemUsername(username)) {
+    if (usernameRegistrationError(username) || isSystemUsername(username)) {
       return { ok: true as const, available: false };
     }
 

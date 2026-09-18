@@ -58,7 +58,7 @@ kaynağa gider). Alım-satım kuralları yalnızca sunucu mutation'larında uygu
 4. **Hesap oluştur**: Uygulamada "Kayıt ol" ile kullanıcı adı/şifre gir. Yeni hesaplar
    her zaman `player` olur. İlk owner, mevcut oyuncunun immutable `playerId` değeriyle
    internal provisioning işlemi üzerinden bir kez atanır; ardından mobil uygulamada
-   authenticator TOTP kurulumu tamamlanır.
+   mobil uygulamadan geçici yönetici giriş kodu üretilir.
 
 5. **Piyasayı doldur**: Profil → "Piyasa verisi yükle (admin)" → başlangıç
    kataloğu (araçlar + ilanlar) Convex'e yüklenir. İşlem idempotenttir.
@@ -85,7 +85,7 @@ artırma sonuçlarındaki görünen kullanıcı adlarını anonimleştirir.
 ## Dosya yükleme yaşam döngüsü
 
 İlan fotoğrafları oyuncuya; katalog, sistem ilanı ve 3D model dosyaları ise adminin
-MFA doğrulanmış auth oturumuna ve kesin hedefe bağlı, kısa ömürlü upload intentleriyle
+yönetici koduyla doğrulanmış auth oturumuna ve kesin hedefe bağlı, kısa ömürlü upload intentleriyle
 yüklenir. Fotoğraflar gerçek JPEG/PNG/WebP decode, 5 MB, boyut ve toplam piksel
 sınırından geçmeden kullanılamaz. Kullanılmayan doğrulanmış dosyalar ve süresi dolan
 intentler saatlik, indeksli ve partili iş ile temizlenir.

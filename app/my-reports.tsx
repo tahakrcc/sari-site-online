@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppIcon } from '@/components/ui/AppIcon';
@@ -17,7 +17,7 @@ const ACTION_LABEL: Record<string, string> = {
 };
 
 export default function MyReportsScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const { items, isLoading, canLoadMore, loadMore } = useMyModerationReports();
 
   return (

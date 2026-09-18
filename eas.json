@@ -1,18 +1,19 @@
 {
   "cli": {
     "version": ">= 16.0.0",
-    "appVersionSource": "local"
+    "appVersionSource": "remote"
   },
   "build": {
     "preview": {
       "distribution": "internal"
     },
     "production": {
-      "autoIncrement": false,
+      "autoIncrement": true,
       "environment": "production",
       "env": {
         "EXPO_PUBLIC_CONVEX_URL": "https://shocking-rabbit-956.convex.cloud",
         "EXPO_PUBLIC_CONVEX_SITE_URL": "https://shocking-rabbit-956.convex.site",
+        "EXPO_PUBLIC_SIGNUP_VERIFICATION_URL": "https://sariaraba.com.tr/kayit-dogrula.html",
         "EXPO_PUBLIC_ADMOB_APP_ID_ANDROID": "ca-app-pub-3443283070030283~2500097836",
         "EXPO_PUBLIC_ADMOB_APP_ID_IOS": "ca-app-pub-3443283070030283~7261469920",
         "EXPO_PUBLIC_ADMOB_REWARDED_ANDROID": "ca-app-pub-3443283070030283/4462016381",
@@ -24,6 +25,7 @@
     },
     "local-apk": {
       "extends": "production",
+      "autoIncrement": false,
       "android": {
         "buildType": "apk"
       }
@@ -31,7 +33,9 @@
   },
   "submit": {
     "production": {
-      "ios": {},
+      "ios": {
+        "ascAppId": "6804392168"
+      },
       "android": {
         "track": "internal"
       }

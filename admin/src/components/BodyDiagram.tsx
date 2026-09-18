@@ -68,7 +68,7 @@ export function BodyDiagram({ value, onChange, onRandom }: { value: BodyMap; onC
         <div className="legend">
           {ORDER.map((s) => <span key={s} className="leg"><i style={{ background: STATUS_META[s].color }} /> {STATUS_META[s].label}</span>)}
         </div>
-        <button className="btn" onClick={onRandom}>🎲 Random</button>
+        <button type="button" className="btn" onClick={onRandom}>🎲 Random</button>
       </div>
       <p className="hint">Durumu değiştirmek için parçaya tıkla.</p>
       <div className="diagram">

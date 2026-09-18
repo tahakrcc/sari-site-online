@@ -1,13 +1,12 @@
+import { useSafeRouter } from '@/lib/navigation';
 import { runtimeLocaleTag } from "@/lib/runtimeLocale";
 
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { memo, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -38,9 +37,13 @@ import { Id } from "@/convex/_generated/dataModel";
 import { useListingFeePreview, useListingMutations } from "@/hooks/api";
 import { GuideTarget } from "@/components/tutorial/GuideTargets";
 import { prepareListingImage } from "@/lib/listingImage";
+import { SafeAreaView } from 'react-native-safe-area-context';
 // expo-file-system v57'de uploadAsync/UploadType ana modülden çağrılınca runtime'da
 // exception fırlatıyor; ikili (binary) yükleme için legacy API kullanılır.
 import * as FileSystem from 'expo-file-system/legacy';
+import { KeyboardSafeForm } from '@/components/ui/keyboard-safe-layout';
+import { errorMessage } from '@/lib/errors';
+import { useWithdrawGalleryDeal } from '@/hooks/useWithdrawGalleryDeal';
 const LISTING_BODY_STATUSES: readonly BodyPartStatus[] = [
   "original",
   "local_paint",
@@ -64,7 +67,7 @@ const VEHICLE_SORT_OPTIONS: { value: VehicleSort; label: string; icon: AppIconNa
 ];
 
 export default function CreateScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const { vehicleId: requestedVehicleId } = useLocalSearchParams<{
     vehicleId?: string;
   }>();
@@ -81,9 +84,17 @@ export default function CreateScreen() {
     isLoadingFirst: garageLoading,
     isLoadingMore: garageLoadingMore,
   } = useMyVehiclesPaged(undefined, 40);
-  const availableVehicles = useMemo(
-    () => garageVehicles.filter((vehicle) => (vehicle.listingEligibility ?? (vehicle.isListed ? "listed" : "eligible")) === "eligible"),
+  const { busyDealId, withdraw: withdrawGalleryDeal } = useWithdrawGalleryDeal();
+  const visibleVehicles = useMemo(
+    () => garageVehicles.filter((vehicle) => {
+      const status = vehicle.listingEligibility ?? (vehicle.isListed ? "listed" : "eligible");
+      return status === "eligible" || status === "gallery_deal";
+    }),
     [garageVehicles],
+  );
+  const availableVehicles = useMemo(
+    () => visibleVehicles.filter((vehicle) => (vehicle.listingEligibility ?? "eligible") === "eligible"),
+    [visibleVehicles],
   );
   const hiddenVehicleCounts = useMemo(() => garageVehicles.reduce(
     (counts, vehicle) => {
@@ -91,11 +102,11 @@ export default function CreateScreen() {
       if (status !== "eligible") counts[status] += 1;
       return counts;
     },
-    { listed: 0, damaged: 0, gallery_deal: 0 },
+    { listed: 0, damaged: 0, gallery_deal: 0, trade_offer: 0 },
   ), [garageVehicles]);
   const categoryOptions = useMemo(() => {
     const counts = new Map<string, { label: string; count: number }>();
-    availableVehicles.forEach((vehicle) => {
+    visibleVehicles.forEach((vehicle) => {
       const cat = vehicle.category ?? "automobile";
       const lbl =
         vehicle.categoryLabel ??
@@ -115,7 +126,7 @@ export default function CreateScreen() {
     });
 
     const list: { value: string; label: string; count: number; icon: AppIconName }[] = [
-      { value: "all", label: "Tümü", count: availableVehicles.length, icon: "car" },
+      { value: "all", label: "Tümü", count: visibleVehicles.length, icon: "car" },
     ];
     counts.forEach((val, key) => {
       list.push({
@@ -126,10 +137,10 @@ export default function CreateScreen() {
       });
     });
     return list;
-  }, [availableVehicles]);
+  }, [visibleVehicles]);
   const filteredVehicles = useMemo(() => {
     const query = vehicleSearch.trim().toLocaleLowerCase("tr-TR");
-    return availableVehicles
+    return visibleVehicles
       .filter((vehicle) => vehicleCategory === "all" || (vehicle.category ?? "automobile") === vehicleCategory)
       .filter((vehicle) => {
         if (!query) return true;
@@ -142,7 +153,7 @@ export default function CreateScreen() {
         if (vehicleSort === "value_asc") return a.marketValue - b.marketValue;
         return Date.parse(b.createdAt) - Date.parse(a.createdAt);
       });
-  }, [availableVehicles, vehicleCategory, vehicleSearch, vehicleSort]);
+  }, [visibleVehicles, vehicleCategory, vehicleSearch, vehicleSort]);
   const [selectedVehicleId, setSelectedVehicleId] = useState("");
 
   const [price, setPrice] = useState("");
@@ -170,8 +181,9 @@ export default function CreateScreen() {
   const usesBodyMap = Boolean(selectedVehicle);
   const usesAirbag = !["motorcycle", "atv", "utv", "marine"].includes(selectedVehicle?.category ?? "automobile");
   const numericPrice = Number(price);
-  const feePreview = useListingFeePreview(numericPrice);
+  const feePreview = useListingFeePreview(numericPrice, withGallery);
   const isGallerySeller = feePreview?.isGallery === true;
+  const usesGalleryQuota = feePreview?.usesGalleryQuota === true;
   const hasDamage = Object.values(bodyParts).some(status => status === 'damaged');
   const valid = Boolean(
     selectedVehicle &&
@@ -186,7 +198,7 @@ export default function CreateScreen() {
   // galeriye konsinye yönlendirilir.
   const isAdmin = player.role !== 'player';
   const insufficientFee = Boolean(
-    !isAdmin && feePreview && !isGallerySeller && feePreview.fee > 0 && player.balance < feePreview.fee,
+    !isAdmin && feePreview && !usesGalleryQuota && feePreview.fee > 0 && player.balance < feePreview.fee,
   );
 
   useEffect(() => {
@@ -260,7 +272,7 @@ export default function CreateScreen() {
 
   const publish = () => {
     if (!selectedVehicle || !valid || publishing) return;
-    if (!isAdmin && isGallerySeller && feePreview?.atLimit) {
+    if (!isAdmin && usesGalleryQuota && feePreview?.atLimit) {
       Alert.alert(
         "Galeri kapasiten dolu",
         `${feePreview.activeCount}/${feePreview.galleryLimit} ilan aktif. Yeni ilan için Galeri Kontrol Merkezi'nden kapasiteyi yükselt ya da bir ilanını kaldır.`,
@@ -340,7 +352,7 @@ export default function CreateScreen() {
     } catch (error) {
       Alert.alert(
         "İlan yayınlanamadı",
-        error instanceof Error ? error.message : "Beklenmeyen bir hata oluştu.",
+        errorMessage(error, "İlan şu anda yayınlanamadı. Lütfen tekrar dene."),
       );
     } finally {
       setPublishing(false);
@@ -348,28 +360,26 @@ export default function CreateScreen() {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.screen}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-    >
+    <View style={styles.screen}>
       <MarketHeader title="İlan Ver" compact />
-      <ScrollView
+      <KeyboardSafeForm
+        contentPadding={false}
         contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
+        safeAreaEdges={['left', 'right']}
+        showKeyboardToolbar
       >
-        {garageLoading || (garageLoadingMore && availableVehicles.length === 0) ? (
+        {garageLoading || (garageLoadingMore && visibleVehicles.length === 0) ? (
           <View style={styles.emptyState}>
             <ActivityIndicator color={colors.brandBlue} />
             <Text style={styles.emptyTitle}>Garajın hazırlanıyor</Text>
             <Text style={styles.emptyText}>İlana uygun araçlar kontrol ediliyor.</Text>
           </View>
-        ) : availableVehicles.length === 0 ? (
+        ) : visibleVehicles.length === 0 ? (
           <View style={styles.emptyState}>
             <AppIcon name="car" size={30} color={colors.muted} />
             <Text style={styles.emptyTitle}>İlana uygun araç bulunamadı</Text>
             <Text style={styles.emptyText}>
-              İlandaki, işlemdeki veya onarılmamış hasarı bulunan araçlar burada
-              gösterilmez.
+              İlandaki, takas işlemindeki veya onarılmamış hasarı bulunan araçlar burada gösterilmez.
             </Text>
           </View>
         ) : (
@@ -420,7 +430,7 @@ export default function CreateScreen() {
                   <View style={styles.vehicleSelectorEmpty}>
                     <AppIcon name="car" size={20} color={colors.brandBlue} />
                     <Text style={styles.vehicleSelectorPlaceholder}>
-                      Vasıta seçmek için dokun ({availableVehicles.length} uygun araç)
+                      Vasıta seçmek için dokun ({availableVehicles.length} uygun · {hiddenVehicleCounts.gallery_deal} galeri teklifinde)
                     </Text>
                     <AppIcon name="right" size={15} color={colors.brandBlue} />
                   </View>
@@ -483,9 +493,13 @@ export default function CreateScreen() {
               isGallerySeller ? (
                 <>
                   <Text style={[styles.pricePreview, feePreview.atLimit && styles.feeWarning]}>
-                    {feePreview.atLimit
-                      ? `Galeri ilan kapasiten dolu: ${feePreview.activeCount}/${feePreview.galleryLimit}. Kontrol merkezinden kapasiteyi yükselt.`
-                      : `Galeri kapasitesi: ${feePreview.activeCount}/${feePreview.galleryLimit} · ${feePreview.freeRemaining} slot boş`}
+                    {usesGalleryQuota
+                      ? feePreview.atLimit
+                        ? `Galeri ilan kapasiten dolu: ${feePreview.activeCount}/${feePreview.galleryLimit}. Kontrol merkezinden kapasiteyi yükselt.`
+                        : `Galeri hakkı: ${feePreview.activeCount}/${feePreview.galleryLimit} kullanıldı · ${feePreview.freeRemaining} boş`
+                      : feePreview.fee > 0
+                        ? `Kişisel ilan yayın bedeli: ${formatPrice(feePreview.fee)} (%${Math.round(feePreview.feeRate * 100)})`
+                        : `Kişisel hak: ${feePreview.activeCount}/${feePreview.freeQuota} kullanıldı · ${feePreview.freeRemaining} ücretsiz hak`}
                   </Text>
                   <View style={styles.galleryToggleRow}>
                     <Pressable accessibilityLabel="Galeriyle yayınla" onPress={() => selectGalleryMode(true)} style={[styles.galleryToggle, withGallery && styles.galleryToggleActive]}>
@@ -497,8 +511,8 @@ export default function CreateScreen() {
                   </View>
                   <Text style={styles.pricePreview}>
                     {withGallery
-                      ? "İlan galeri markanla (isim, rozet) yayınlanır."
-                      : "İlan galeri markası taşımadan, kişisel görünür. Yine de galeri kapasitene sayılır."}
+                      ? "Galeri hakkından düşer; satıcı olarak galeri adın görünür."
+                      : "Kişisel ilan hakkından düşer; galeri adın ve rozetin görünmez."}
                   </Text>
                 </>
               ) : (
@@ -544,6 +558,8 @@ export default function CreateScreen() {
             <View style={styles.mediaGrid}>
               <GuideTarget id="create.photos" style={styles.mediaPrimary}>
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Fotoğraf stüdyosunu aç"
                   onPress={() => setStudioOpen(true)}
                   style={styles.guideFill}
                 >
@@ -721,14 +737,14 @@ export default function CreateScreen() {
           </>
         )}
 
-      </ScrollView>
+      </KeyboardSafeForm>
       <Modal
         animationType="slide"
         presentationStyle="pageSheet"
         visible={vehicleListOpen}
         onRequestClose={() => setVehicleListOpen(false)}
       >
-        <View style={styles.vehiclePickerScreen}>
+        <SafeAreaView style={styles.vehiclePickerScreen} edges={['top', 'bottom']}>
           <View style={styles.vehiclePickerHeader}>
             <View>
               <Text style={styles.vehiclePickerEyebrow}>SATIŞA UYGUN GARAJ</Text>
@@ -871,17 +887,19 @@ export default function CreateScreen() {
           <View style={styles.vehicleResultBar}>
             <View style={styles.vehicleResultCopy}>
               <Text style={styles.vehicleResultCount}>
-                {filteredVehicles.length} uygun araç listeleniyor
+                {filteredVehicles.length} araç listeleniyor
               </Text>
               {(hiddenVehicleCounts.listed > 0 ||
                 hiddenVehicleCounts.damaged > 0 ||
-                hiddenVehicleCounts.gallery_deal > 0) && (
+                hiddenVehicleCounts.gallery_deal > 0 ||
+                hiddenVehicleCounts.trade_offer > 0) && (
                 <Text style={styles.vehicleResultMeta}>
-                  {hiddenVehicleCounts.listed > 0 ? `${hiddenVehicleCounts.listed} ilanda · ` : ""}
-                  {hiddenVehicleCounts.damaged > 0 ? `${hiddenVehicleCounts.damaged} hasarlı · ` : ""}
-                  {hiddenVehicleCounts.gallery_deal > 0
-                    ? `${hiddenVehicleCounts.gallery_deal} işlemde`
-                    : ""}
+                  {[
+                    hiddenVehicleCounts.listed > 0 ? `${hiddenVehicleCounts.listed} ilanda` : "",
+                    hiddenVehicleCounts.damaged > 0 ? `${hiddenVehicleCounts.damaged} hasarlı` : "",
+                    hiddenVehicleCounts.gallery_deal > 0 ? `${hiddenVehicleCounts.gallery_deal} galeri teklifinde ve listede` : "",
+                    hiddenVehicleCounts.trade_offer > 0 ? `${hiddenVehicleCounts.trade_offer} takas teklifinde` : "",
+                  ].filter(Boolean).join(' · ')}
                 </Text>
               )}
             </View>
@@ -916,9 +934,16 @@ export default function CreateScreen() {
               <VehiclePickerRow
                 vehicle={item}
                 selected={item.id === selectedVehicleId}
+                busy={Boolean(item.activeGalleryDeal && busyDealId === item.activeGalleryDeal.id)}
                 onPress={() => {
                   selectVehicle(item.id);
                   setVehicleListOpen(false);
+                }}
+                onDetails={() => {
+                  if (item.activeGalleryDeal) router.push(`/gallery/deal/${item.activeGalleryDeal.id}`);
+                }}
+                onWithdraw={() => {
+                  if (item.activeGalleryDeal) withdrawGalleryDeal(item.activeGalleryDeal);
                 }}
               />
             )}
@@ -927,8 +952,7 @@ export default function CreateScreen() {
                 <AppIcon name="search" size={26} color={colors.subtle} />
                 <Text style={styles.vehiclePickerEmptyTitle}>Araç bulunamadı</Text>
                 <Text style={styles.vehiclePickerEmptyText}>
-                  Arama veya kategori filtresini değiştir. İlandaki ve hasarlı
-                  araçlar seçim listesine alınmaz.
+                  Arama veya kategori filtresini değiştir. İlandaki, takastaki ve hasarlı araçlar seçim listesine alınmaz.
                 </Text>
               </View>
             }
@@ -941,7 +965,7 @@ export default function CreateScreen() {
               ) : null
             }
           />
-        </View>
+        </SafeAreaView>
       </Modal>
       {selectedVehicle ? (
         <GuideTarget id="create.publish" style={styles.publishBar}>
@@ -985,9 +1009,13 @@ export default function CreateScreen() {
           onPhotosTaken={(uris) => setPhotos(uris.slice(0, 4))}
           maxPhotos={4}
           studioScene={isGallerySeller && withGallery ? "showroom" : "white"}
+          galleryName={player.gallery?.name}
+          galleryMonogram={player.gallery?.logoText}
+          galleryTier={player.gallery?.benefits?.tier}
+          galleryCustomizationIds={player.gallery?.equippedCustomizationIds}
         />
       )}
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -1013,62 +1041,77 @@ function Info({ label, value }: { label: string; value: string }) {
 const VehiclePickerRow = memo(function VehiclePickerRow({
   vehicle,
   selected,
+  busy,
   onPress,
+  onDetails,
+  onWithdraw,
 }: {
   vehicle: Vehicle;
   selected: boolean;
+  busy: boolean;
   onPress: () => void;
+  onDetails: () => void;
+  onWithdraw: () => void;
 }) {
+  const galleryDeal = vehicle.activeGalleryDeal;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${vehicle.brand} ${vehicle.model} ${vehicle.trim} aracını seç`}
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.vehiclePickerRow,
-        selected && styles.vehiclePickerRowSelected,
-        pressed && styles.controlPressed,
-      ]}
-    >
-      <VehiclePhoto
-        photoUrls={vehicle.photoUrls}
-        label={vehicle.categoryLabel ?? "Otomobil"}
-        compact
-        style={styles.pickerThumbnail}
-      />
-      <View style={styles.vehiclePickerRowCopy}>
-        <View style={styles.vehiclePickerTitleRow}>
-          <Text style={styles.vehiclePickerRowTitle} numberOfLines={1}>
-            {vehicle.brand} {vehicle.model}
+    <View style={[styles.vehiclePickerRow, selected && styles.vehiclePickerRowSelected, galleryDeal && styles.vehiclePickerRowDeal]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={galleryDeal ? `${vehicle.brand} ${vehicle.model} galeri teklifini gör` : `${vehicle.brand} ${vehicle.model} ${vehicle.trim} aracını seç`}
+        accessibilityState={{ selected, disabled: Boolean(galleryDeal) }}
+        onPress={galleryDeal ? onDetails : onPress}
+        style={({ pressed }) => [styles.vehiclePickerRowMain, pressed && styles.controlPressed]}
+      >
+        <VehiclePhoto
+          photoUrls={vehicle.photoUrls}
+          label={vehicle.categoryLabel ?? "Otomobil"}
+          compact
+          style={styles.pickerThumbnail}
+        />
+        <View style={styles.vehiclePickerRowCopy}>
+          <View style={styles.vehiclePickerTitleRow}>
+            <Text style={styles.vehiclePickerRowTitle} numberOfLines={1}>
+              {vehicle.brand} {vehicle.model}
+            </Text>
+            <Text style={styles.vehiclePickerTrim} numberOfLines={1}>
+              {vehicle.trim}
+            </Text>
+          </View>
+          <Text style={styles.vehiclePickerRowMeta} numberOfLines={1}>
+            {vehicle.categoryLabel ?? "Otomobil"} · {vehicle.year} ·{" "}
+            {vehicle.mileage.toLocaleString(runtimeLocaleTag())} km
           </Text>
-          <Text style={styles.vehiclePickerTrim} numberOfLines={1}>
-            {vehicle.trim}
+          <Text style={styles.vehiclePickerRowId} numberOfLines={1}>
+            {galleryDeal ? `${galleryDeal.galleryName} · ${galleryDeal.status === 'countered' ? 'Karşı teklif var' : 'Yanıt bekleniyor'}` : `${vehicle.fuel ?? "Benzin"} · ${vehicle.transmission ?? "Otomatik"} · ${vehicle.id}`}
           </Text>
         </View>
-        <Text style={styles.vehiclePickerRowMeta} numberOfLines={1}>
-          {vehicle.categoryLabel ?? "Otomobil"} · {vehicle.year} ·{" "}
-          {vehicle.mileage.toLocaleString(runtimeLocaleTag())} km
-        </Text>
-        <Text style={styles.vehiclePickerRowId} numberOfLines={1}>
-          {vehicle.fuel ?? "Benzin"} · {vehicle.transmission ?? "Otomatik"} · {vehicle.id}
-        </Text>
-      </View>
-      <View style={styles.vehiclePickerValue}>
-        <Text style={styles.vehiclePickerValueText}>{formatPrice(vehicle.marketValue)}</Text>
-        {selected ? (
-          <View style={styles.vehiclePickerSelectedLabel}>
-            <AppIcon name="verified" size={12} color={colors.surface} />
-            <Text style={styles.vehiclePickerSelectedText}>SEÇİLİ</Text>
-          </View>
-        ) : (
-          <View style={styles.vehiclePickerSelectPrompt}>
-            <Text style={styles.vehiclePickerSelectPromptText}>Seç</Text>
-            <AppIcon name="right" size={12} color={colors.brandBlue} />
-          </View>
-        )}
-      </View>
-    </Pressable>
+        <View style={styles.vehiclePickerValue}>
+          <Text style={styles.vehiclePickerValueText}>{galleryDeal ? formatPrice(galleryDeal.price) : formatPrice(vehicle.marketValue)}</Text>
+          {galleryDeal ? <Text style={styles.vehiclePickerDealBadge}>GALERİ TEKLİFİNDE</Text> : selected ? (
+            <View style={styles.vehiclePickerSelectedLabel}>
+              <AppIcon name="verified" size={12} color={colors.surface} />
+              <Text style={styles.vehiclePickerSelectedText}>SEÇİLİ</Text>
+            </View>
+          ) : (
+            <View style={styles.vehiclePickerSelectPrompt}>
+              <Text style={styles.vehiclePickerSelectPromptText}>Seç</Text>
+              <AppIcon name="right" size={12} color={colors.brandBlue} />
+            </View>
+          )}
+        </View>
+      </Pressable>
+      {galleryDeal ? (
+        <View style={styles.vehiclePickerDealActions}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Galeri teklifinin detayını gör" onPress={onDetails} style={styles.vehiclePickerDealAction}>
+            <Text style={styles.vehiclePickerDealDetailsText}>TEKLİFİ GÖR</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Galeri teklifini geri çek" disabled={busy} onPress={onWithdraw} style={[styles.vehiclePickerDealAction, styles.vehiclePickerWithdrawAction, busy && styles.vehiclePickerActionDisabled]}>
+            <Text style={styles.vehiclePickerWithdrawText}>{busy ? 'GERİ ÇEKİLİYOR…' : 'GERİ ÇEK'}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </View>
   );
 });
 
@@ -1408,16 +1451,16 @@ const styles = StyleSheet.create({
     flexGrow: 1,
   },
   vehiclePickerRow: {
-    flexDirection: "row",
-    alignItems: "center",
     minHeight: 82,
     marginBottom: spacing.xs,
-    padding: spacing.sm,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.sm,
     backgroundColor: colors.surface,
+    overflow: "hidden",
   },
+  vehiclePickerRowMain: { flexDirection: "row", alignItems: "center", minHeight: 82, padding: spacing.sm },
+  vehiclePickerRowDeal: { borderColor: '#D9BD45', backgroundColor: '#FFFDF4' },
   vehiclePickerRowSelected: {
     borderColor: colors.brandBlue,
     backgroundColor: "#F4FAFD",
@@ -1470,6 +1513,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "900",
   },
+  vehiclePickerDealBadge: { marginTop: 5, color: colors.primaryDark, fontSize: 7, fontWeight: "900" },
+  vehiclePickerDealActions: { height: 38, flexDirection: "row", borderTopWidth: 1, borderTopColor: '#E7D98F' },
+  vehiclePickerDealAction: { flex: 1, alignItems: "center", justifyContent: "center" },
+  vehiclePickerWithdrawAction: { borderLeftWidth: 1, borderLeftColor: '#E7D98F' },
+  vehiclePickerDealDetailsText: { color: colors.brandBlue, fontSize: 8, fontWeight: "900" },
+  vehiclePickerWithdrawText: { color: colors.danger, fontSize: 8, fontWeight: "900" },
+  vehiclePickerActionDisabled: { opacity: 0.5 },
   vehiclePickerSelectedLabel: {
     flexDirection: "row",
     alignItems: "center",
@@ -1545,7 +1595,7 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 12,
   },
-  textarea: { height: 100, paddingTop: spacing.md, textAlignVertical: "top" },
+  textarea: { minHeight: 100, paddingTop: spacing.md, textAlignVertical: "top" },
   fieldCounter: { color: colors.subtle, fontSize: 8, marginTop: 4, textAlign: "right" },
   feeWarning: { color: colors.primaryDark, fontWeight: "800" },
   galleryToggleRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },

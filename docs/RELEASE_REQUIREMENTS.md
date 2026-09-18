@@ -4,13 +4,14 @@ Kod tarafındaki mağaza ve reklam akışları hazırdır. Aşağıdaki değerle
 
 ## Convex production ortamı
 
-- `ADMIN_MFA_ENCRYPTION_KEY` (en az 32 karakterlik rastgele secret; TOTP sırlarını şifreler)
+- `ADMIN_ACCESS_CODE_SECRET` (en az 32 karakterlik rastgele secret; tek kullanımlık yönetici kodlarını özetler)
+- `ADMIN_LOGIN_CONTEXT_SECRET` (en az 32 karakterlik rastgele secret; Convex ve Vercel'de aynı değer olmalı, sunucudan alınan IP/konum kaydını imzalar)
 - `APPLE_IAP_ISSUER_ID`, `APPLE_IAP_KEY_ID`, `APPLE_IAP_PRIVATE_KEY`
 - `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`
 
 İlk owner, kullanıcı adı allowlist'iyle değil mevcut oyuncunun immutable `playerId`
-değeri kullanılarak `internal.adminMfa.provisionFirstOwner` ile bir kez provision
-edilir. Owner/admin işlemleri authenticator TOTP doğrulaması olmadan çalışmaz.
+değeri kullanılarak `internal.adminAccess.provisionFirstOwner` ile bir kez provision
+edilir. Web panelindeki owner/admin işlemleri, mobil uygulamanın ürettiği tek kullanımlık kod doğrulanmadan çalışmaz.
 
 Apple ve Google mağazalarında `shared/storeProducts.ts` içindeki şu dört tüketilebilir ürün kimliği oluşturulup sandbox/license tester ile doğrulanmalıdır:
 
@@ -31,7 +32,7 @@ Apple ve Google mağazalarında `shared/storeProducts.ts` içindeki şu dört t�
 
 ## Manuel yayın kapıları
 
-- `app.json` içine gerçek EAS `extra.eas.projectId` eklenmeli.
+- `app.json` içindeki EAS `extra.eas.projectId` değerinin production projesiyle eşleştiği doğrulanmalı.
 - `EAS_IOS_SUBMIT_CREDENTIALS_VERIFIED=1` yalnız gerçek `ascAppId` ve App Store Connect submit yetkisi doğrulandıktan sonra verilmelidir.
 - `EAS_ANDROID_SUBMIT_CREDENTIALS_VERIFIED=1` yalnız Play service account submit yetkisi doğrulandıktan sonra verilmelidir. Kimlik dosyası repoya eklenmemelidir.
 - [OBSERVABILITY.md](./OBSERVABILITY.md) içindeki uygulama içi redaksiyonlu olay ekranı ve Convex Logs alarm sahipliği doğrulanmalı. Sentinel paketi mevcut olmadığı için bu coverage gap kabul edilmeden yayın yapılmamalı.

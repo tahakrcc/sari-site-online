@@ -1,0 +1,22 @@
+appId: com.sariaraba.app
+---
+- launchApp
+- openLink: "sariaraba://"
+- runFlow:
+    when:
+      visible: "^Aç$"
+    commands:
+      - tapOn: "^Aç$"
+- extendedWaitUntil:
+    visible: "Ana Sayfa.*"
+    timeout: 30000
+- assertVisible: "İlanlar.*"
+- assertVisible: "Mesajlar.*"
+- assertVisible: "Profil.*"
+- tapOn: "İlanlar.*"
+- assertVisible: "İlanlar.*"
+- tapOn: "Mesajlar.*"
+- assertVisible: "Mesajlar.*"
+- tapOn: "Profil.*"
+- assertVisible: "Profilim"
+- takeScreenshot: "logged-in-readonly-smoke"

@@ -1,0 +1,58 @@
+name: Kalite Kontrolleri
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Tip, test ve Expo uyumluluğu
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Kaynak kodu al
+        uses: actions/checkout@v4
+
+      - name: Node.js kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Bağımlılıkları kur
+        run: npm ci
+
+      - name: Yönetim paneli bağımlılıklarını kur
+        run: npm --prefix admin ci
+
+      - name: TypeScript kontrolü
+        run: npm run typecheck
+
+      - name: Birim testleri
+        run: npm run test:once
+
+      - name: Expo paket uyumluluğu
+        run: npx expo install --check
+
+      - name: Expo proje sağlığı
+        run: npm run doctor
+
+      - name: Yönetim panelini derle
+        run: npm run check:admin
+
+      - name: Ölçek regresyonları
+        run: npm run check:scale
+
+      - name: Yedekleme korumaları
+        run: npm run check:backup-guards

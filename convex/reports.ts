@@ -1,9 +1,11 @@
 import { v } from 'convex/values';
-import { paginationOptsValidator } from 'convex/server';
+import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 import { mutation, query } from './_generated/server';
 import { currentPlayer, requirePlayer } from './lib/players';
 import { requireAdmin } from './lib/admin';
 import { checkRateLimit } from './lib/rateLimit';
+import { adjustSystemMetrics } from './lib/metrics';
+import { insertNotification } from './lib/commonCounters';
 
 export const REPORT_REASONS = [
   'Yanıltıcı bilgi / sahte ilan',
@@ -14,6 +16,35 @@ export const REPORT_REASONS = [
   'Diğer',
 ];
 const CONTENT_REPORT_REASONS = ['Uygunsuz ad veya açıklama', 'Taklit / yanıltıcı profil', 'Taciz veya kötüye kullanım', 'Dolandırıcılık şüphesi', 'Diğer'];
+
+const reportStatusValidator = v.union(v.literal('open'), v.literal('reviewed'));
+const resolutionActionValidator = v.union(v.literal('removed'), v.literal('warning'), v.literal('no_action'));
+const clientReportValidator = v.object({
+  id: v.string(),
+  kind: v.union(v.literal('listing'), v.literal('profile'), v.literal('gallery')),
+  title: v.string(),
+  route: v.string(),
+  reason: v.string(),
+  note: v.optional(v.string()),
+  status: reportStatusValidator,
+  resolutionAction: v.optional(resolutionActionValidator),
+  resolutionNote: v.optional(v.string()),
+  resolvedByName: v.optional(v.string()),
+  resolvedAt: v.optional(v.number()),
+  createdAt: v.number(),
+});
+
+const openReportValidator = v.object({
+  id: v.string(),
+  kind: v.union(v.literal('listing'), v.literal('profile'), v.literal('gallery')),
+  route: v.string(),
+  listingGameId: v.optional(v.string()),
+  reason: v.string(),
+  note: v.optional(v.string()),
+  createdAt: v.number(),
+  title: v.string(),
+  listingActive: v.boolean(),
+});
 
 // Bir ilanı şikâyet eder (oyuncu başına ilan başına bir kez).
 export const submit = mutation({
@@ -43,6 +74,7 @@ export const submit = mutation({
       status: 'open',
       createdAt: Date.now(),
     });
+    await adjustSystemMetrics(ctx, { openReports: 1 });
     return null;
   },
 });
@@ -108,22 +140,22 @@ export const didReportContent = query({
 });
 
 // Admin: açık şikâyetler (ilan bilgisiyle).
-export const openReports = query({
-  args: {},
-  handler: async (ctx) => {
+export const openListingReportsPaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(openReportValidator),
+  handler: async (ctx, args) => {
     try {
       await requireAdmin(ctx);
     } catch {
-      return [];
+      return { page: [], isDone: true, continueCursor: '' };
     }
-    const items = await ctx.db
+    const result = await ctx.db
       .query('reports')
       .withIndex('by_status', (q) => q.eq('status', 'open'))
       .order('desc')
-      .take(200);
+      .paginate(args.paginationOpts);
     const enriched = await Promise.all(
-      items
-        .sort((a, b) => b.createdAt - a.createdAt)
+      result.page
         .map(async (r) => {
           let listingTitle = r.listingGameId;
           let listingActive = false;
@@ -132,8 +164,22 @@ export const openReports = query({
           return { id: r._id, kind: 'listing' as const, route: `/listing/${r.listingGameId}`, listingGameId: r.listingGameId, reason: r.reason, note: r.note, createdAt: r.createdAt, title: listingTitle, listingActive };
         }),
     );
-    const content = await ctx.db.query('contentReports').withIndex('by_status', (q) => q.eq('status', 'open')).order('desc').take(200);
-    return [...enriched, ...content.map((report) => ({
+    return { ...result, page: enriched };
+  },
+});
+
+export const openContentReportsPaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(openReportValidator),
+  handler: async (ctx, args) => {
+    try { await requireAdmin(ctx); } catch {
+      return { page: [], isDone: true, continueCursor: '' };
+    }
+    const result = await ctx.db.query('contentReports')
+      .withIndex('by_status', (q) => q.eq('status', 'open'))
+      .order('desc')
+      .paginate(args.paginationOpts);
+    return { ...result, page: result.page.map((report) => ({
       id: report._id,
       kind: report.targetType,
       route: report.targetType === 'gallery' ? `/gallery/${report.targetPlayerId}` : `/player/${report.targetPlayerId}`,
@@ -142,7 +188,7 @@ export const openReports = query({
       createdAt: report.createdAt,
       title: report.targetLabel,
       listingActive: false,
-    }))].sort((a, b) => b.createdAt - a.createdAt).slice(0, 200);
+    })) };
   },
 });
 
@@ -173,7 +219,8 @@ export const markListingReviewed = mutation({
       resolvedByName: player.displayName,
       resolvedAt: now,
     });
-    await ctx.db.insert('notifications', {
+    if (report.status === 'open') await adjustSystemMetrics(ctx, { openReports: -1 });
+    await insertNotification(ctx, {
       playerId: report.reporterId,
       type: 'report_resolved',
       title: `Şikâyetin sonuçlandı · ${actionLabel(action)}`,
@@ -204,7 +251,7 @@ export const markContentReviewed = mutation({
       resolvedByName: player.displayName, resolvedAt: now,
     });
     const subject = report.targetType === 'gallery' ? 'Galeri şikâyetin' : 'Profil şikâyetin';
-    await ctx.db.insert('notifications', {
+    await insertNotification(ctx, {
       playerId: report.reporterId,
       type: 'report_resolved',
       title: `Şikâyetin sonuçlandı · ${actionLabel(action)}`,
@@ -218,6 +265,7 @@ export const markContentReviewed = mutation({
 
 export const myListingReportsPaged = query({
   args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(clientReportValidator),
   handler: async (ctx, args) => {
     const player = await currentPlayer(ctx);
     if (!player) return { page: [], isDone: true, continueCursor: '' };
@@ -249,6 +297,7 @@ export const myListingReportsPaged = query({
 
 export const myContentReportsPaged = query({
   args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(clientReportValidator),
   handler: async (ctx, args) => {
     const player = await currentPlayer(ctx);
     if (!player) return { page: [], isDone: true, continueCursor: '' };

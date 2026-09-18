@@ -1,8 +1,10 @@
 import { v } from 'convex/values';
 
-import { internalMutation, mutation, query } from './_generated/server';
+import { internalMutation, internalQuery, mutation, query } from './_generated/server';
 import { requirePlayer } from './lib/players';
 import { storeProductById } from '../shared/storeProducts';
+import { patchPlayerWithMetrics, recordStorePurchaseMetrics } from './lib/metrics';
+import { adjustPromotionBalance, insertNotification } from './lib/commonCounters';
 
 const platformValidator = v.union(v.literal('ios'), v.literal('android'));
 
@@ -25,6 +27,26 @@ export const ensurePurchaseActor = internalMutation({
     const accountToken = player.iapAccountToken ?? crypto.randomUUID();
     if (!player.iapAccountToken) await ctx.db.patch(player._id, { iapAccountToken: accountToken });
     return { playerId: player._id, accountToken };
+  },
+});
+
+export const isPurchaseRecorded = internalQuery({
+  args: {
+    externalTransactionId: v.string(),
+    platform: platformValidator,
+    productId: v.string(),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const purchase = await ctx.db
+      .query('storePurchases')
+      .withIndex('by_external_transaction', (q) => q.eq('externalTransactionId', args.externalTransactionId))
+      .unique();
+    return Boolean(
+      purchase
+      && purchase.platform === args.platform
+      && purchase.productId === args.productId,
+    );
   },
 });
 
@@ -84,7 +106,8 @@ export const grantVerifiedPurchase = internalMutation({
       serverFinalizationStatus: args.serverFinalizationRequired ? 'pending' : 'not_required',
       serverFinalizationAttempts: 0,
     });
-    await ctx.db.patch(player._id, { balance });
+    await patchPlayerWithMetrics(ctx, player, { balance });
+    await recordStorePurchaseMetrics(ctx, { coinsGranted: product.coins, occurredAt: now });
     await ctx.db.insert('walletTransactions', {
       playerId: player._id,
       type: 'iap_credit',
@@ -102,9 +125,11 @@ export const grantVerifiedPurchase = internalMutation({
         status: 'available',
         purchaseId,
         createdAt: now,
+        balanceCounted: true,
       });
     }
-    await ctx.db.insert('notifications', {
+    if (product.bonusPromotionCount > 0) await adjustPromotionBalance(ctx, player._id, product.bonusPromotionCount);
+    await insertNotification(ctx, {
       playerId: player._id,
       type: 'store_purchase',
       title: 'Oyun parası hesabına eklendi',
@@ -176,12 +201,15 @@ export const processServerRefund = internalMutation({
     const player = await ctx.db.get(purchase.playerId);
     if (!player) throw new Error('Oyuncu bulunamadı.');
     const balance = player.balance - purchase.coins;
-    await ctx.db.patch(player._id, { balance });
+    await patchPlayerWithMetrics(ctx, player, { balance });
+    await recordStorePurchaseMetrics(ctx, { refunded: true, occurredAt: now });
     await ctx.db.patch(purchase._id, { status: 'refunded', refundedAt: now });
     await ctx.db.insert('walletTransactions', { playerId: player._id, type: 'iap_refund', amount: -purchase.coins, balanceAfter: balance, referenceId: purchase._id, description: 'Mağaza iadesi', createdAt: now });
     const bonuses = await ctx.db.query('promotionEntitlements').withIndex('by_purchase', (q) => q.eq('purchaseId', purchase._id)).take(10);
     for (const bonus of bonuses) if (bonus.status === 'available') await ctx.db.delete(bonus._id);
-    await ctx.db.insert('notifications', { playerId: player._id, type: 'store_refund', title: 'Mağaza iadesi işlendi', message: `${new Intl.NumberFormat('tr-TR').format(purchase.coins)} oyun parası bakiyenden düşüldü.`, read: false, createdAt: now });
+    const removedAvailable = bonuses.filter((bonus) => bonus.status === 'available' && bonus.balanceCounted).length;
+    if (removedAvailable) await adjustPromotionBalance(ctx, player._id, -removedAvailable);
+    await insertNotification(ctx, { playerId: player._id, type: 'store_refund', title: 'Mağaza iadesi işlendi', message: `${new Intl.NumberFormat('tr-TR').format(purchase.coins)} oyun parası bakiyenden düşüldü.`, read: false, createdAt: now });
     await ctx.db.insert('storeServerEvents', { provider: args.provider, eventId: args.eventId, eventType: args.eventType, externalTransactionId: args.externalTransactionId, outcome: 'processed', createdAt: now });
     return { duplicate: false, outcome: 'processed' as const };
   },
@@ -215,7 +243,8 @@ export const refundVerifiedPurchase = internalMutation({
     if (!player) throw new Error('Oyuncu bulunamadı.');
     const now = Date.now();
     const balance = player.balance - purchase.coins;
-    await ctx.db.patch(player._id, { balance });
+    await patchPlayerWithMetrics(ctx, player, { balance });
+    await recordStorePurchaseMetrics(ctx, { refunded: true, occurredAt: now });
     await ctx.db.patch(purchase._id, { status: 'refunded', refundedAt: now });
     await ctx.db.insert('walletTransactions', {
       playerId: player._id,
@@ -228,7 +257,9 @@ export const refundVerifiedPurchase = internalMutation({
     });
     const unusedBonuses = await ctx.db.query('promotionEntitlements').withIndex('by_purchase', (q) => q.eq('purchaseId', purchase._id)).take(10);
     for (const bonus of unusedBonuses) if (bonus.status === 'available') await ctx.db.delete(bonus._id);
-    await ctx.db.insert('notifications', {
+    const removedAvailable = unusedBonuses.filter((bonus) => bonus.status === 'available' && bonus.balanceCounted).length;
+    if (removedAvailable) await adjustPromotionBalance(ctx, player._id, -removedAvailable);
+    await insertNotification(ctx, {
       playerId: player._id,
       type: 'store_refund',
       title: 'Mağaza iadesi işlendi',

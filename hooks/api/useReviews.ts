@@ -13,7 +13,16 @@ export function useMyGivenReviews() {
   return useQuery(api.reviews.myGivenTransactionIds) ?? [];
 }
 
+export function useMyReviewForTransaction(transactionId?: string) {
+  return useQuery(
+    api.reviews.mineForTransaction,
+    transactionId ? { transactionId: transactionId as any } : 'skip',
+  );
+}
+
 export function useReviewMutations() {
   const submitReview = useMutation(api.reviews.submitReview);
-  return { submitReview };
+  const requestReview = useMutation(api.reviews.requestReview);
+  const dismissReviewPrompt = useMutation(api.reviews.dismissPrompt);
+  return { submitReview, requestReview, dismissReviewPrompt };
 }

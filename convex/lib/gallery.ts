@@ -15,7 +15,7 @@ export function maxCommissionRate(level: number): number {
 
 // Galerinin aynı anda tutabileceği outright envanter (sistem-dışı sahip olduğu araç) sayısı.
 export function inventorySlots(level: number): number {
-  return { 1: 12, 2: 24, 3: 40 }[galleryTier(level)];
+  return level >= 75 ? 45 : { 1: 12, 2: 24, 3: 40 }[galleryTier(level)];
 }
 
 // Galerinin aynı anda taşıyabileceği aktif konsinye ilan sayısı.

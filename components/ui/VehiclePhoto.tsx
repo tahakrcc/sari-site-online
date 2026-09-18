@@ -1,5 +1,6 @@
 import { memo } from 'react';
-import { Image, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
+import { StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
+import { Image } from 'expo-image';
 import { localAsset } from '@/lib/localAsset';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
@@ -24,7 +25,16 @@ export const VehiclePhoto = memo(function VehiclePhoto({ photoUrls, compact = fa
   return (
     <View style={[styles.canvas, compact && styles.canvasCompact, style]}>
       {uri ? (
-        <Image source={{ uri }} resizeMode={resizeMode} style={styles.image} />
+        // expo-image: memory-disk cache (ikinci açılışta yeniden indirmez) + görüntülenen
+        // boyuta göre decode (liste kartında tam çözünürlük decode edilmez) + recycle anahtarı.
+        <Image
+          source={{ uri }}
+          contentFit={resizeMode}
+          cachePolicy="memory-disk"
+          recyclingKey={uri}
+          transition={120}
+          style={styles.image}
+        />
       ) : (
         <View style={styles.placeholder}>
           <AppIcon name="car" size={compact ? 20 : 30} color={colors.subtle} />

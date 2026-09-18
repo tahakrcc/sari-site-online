@@ -4,6 +4,7 @@ import { internalMutation } from '../_generated/server';
 import { internal } from '../_generated/api';
 import { galleryListingFields } from '../lib/galleryDenorm';
 import type { Doc, Id } from '../_generated/dataModel';
+import { adjustActiveListingCount, listingUsesGalleryQuota } from '../lib/listingSellerStats';
 
 // Mevcut ilanlara galeri alanlarını (galleryName / galleryPlateText / galleryTier)
 // bir defaya mahsus işler. Bu alanlar eklenmeden önce oluşmuş ilanlar aksi hâlde
@@ -39,6 +40,14 @@ export const run = internalMutation({
         && listing.galleryPlateText === fields.galleryPlateText
         && listing.galleryTier === fields.galleryTier
       ) continue;
+      const statsSellerId = listing.sellerId as Id<'players'>;
+      const wasGalleryQuota = listingUsesGalleryQuota(listing, statsSellerId);
+      const nextListing = { ...listing, ...fields };
+      const willUseGalleryQuota = listingUsesGalleryQuota(nextListing, statsSellerId);
+      if (listing.status === 'active' && listing.sellerStatsCounted && wasGalleryQuota !== willUseGalleryQuota) {
+        await adjustActiveListingCount(ctx, listing, -1);
+        await adjustActiveListingCount(ctx, nextListing, 1);
+      }
       await ctx.db.patch(listing._id, {
         galleryName: fields.galleryName,
         galleryPlateText: fields.galleryPlateText,

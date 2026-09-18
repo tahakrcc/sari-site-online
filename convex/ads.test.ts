@@ -25,6 +25,9 @@ async function fixture(t: ReturnType<typeof convexTest>) {
       price: 1_000_000, location: 'İstanbul', sellerType: 'player', sellerId: playerId, sellerName: 'Ads Player', sellerRating: 5,
       status: 'active', fuel: 'Benzin', transmission: 'Otomatik', color: 'Sarı', postedAtLabel: 'Şimdi', publishedAt: Date.now(),
     });
+    // Üretim mutation'ları aktif ilanla aynı transaction içinde bu özeti de
+    // günceller; doğrudan test fixture yazımı aynı invarianta uymalı.
+    await ctx.db.insert('marketAggregations', { brand: 'Test', model: 'Car', category: 'automobile', count: 1 });
     const nonce = crypto.randomUUID();
     const dayKey = new Date().toISOString().slice(0, 10);
     await ctx.db.insert('adRewardIntents', { playerId, listingGameId, nonce, dayKey, expiresAt: Date.now() + 60_000 });
@@ -33,6 +36,16 @@ async function fixture(t: ReturnType<typeof convexTest>) {
 }
 
 describe('rewarded ad promotions', () => {
+  it('keeps the daily ad limit at two even when a legacy allowance exists', async () => {
+    const t = convexTest(schema, modules);
+    const data = await fixture(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert('adRewardAllowances', { playerId: data.playerId, dayKey: data.dayKey, bonusSlots: 4, updatedAt: Date.now() });
+    });
+    const status = await t.withIdentity({ subject: data.userId }).query(api.ads.status, {});
+    expect(status).toMatchObject({ usedToday: 0, dailyLimit: MAX_REWARDED_ADS_PER_DAY, remainingToday: MAX_REWARDED_ADS_PER_DAY });
+  });
+
   it('validateSsvFields doğru parametreleri ayrıştırır', () => {
     const config = { adUnitIds: ['ad-123'], rewardItem: 'Boost', rewardAmount: '1' };
     const valid = new URLSearchParams('custom_data=nonce123456789012345678901234567890123456789012345678901234567890123&user_id=usr123456789012345678901234567890123456789012345678901234567890123&transaction_id=tx-1&timestamp=1690000000&ad_unit=ad-123&reward_item=Boost&reward_amount=1');
@@ -47,6 +60,15 @@ describe('rewarded ad promotions', () => {
     const duplicate = new URLSearchParams('custom_data=nonce123456789012345678901234567890123456789012345678901234567890123&custom_data=n2&user_id=usr123456789012345678901234567890123456789012345678901234567890123&transaction_id=tx-1&timestamp=1690000000&ad_unit=ad-123&reward_item=Boost&reward_amount=1');
     expect(() => validateSsvFields(duplicate, config)).toThrow('invalid_fields');
   });
+
+  it('accepts Google SSV numeric unit IDs for both platforms and rejects SDK-formatted config', () => {
+    const config = { adUnitIds: ['4462016381', '5496886131'], rewardItem: 'Reward', rewardAmount: '1' };
+    for (const adUnit of config.adUnitIds) {
+      const params = new URLSearchParams({ custom_data: 'intent-nonce', user_id: 'account-token', transaction_id: 'tx-ssv', timestamp: '1788500000000', ad_unit: adUnit, reward_item: 'Reward', reward_amount: '1' });
+      expect(validateSsvFields(params, config).transactionId).toBe('tx-ssv');
+      expect(() => validateSsvFields(params, { ...config, adUnitIds: [`ca-app-pub-3443283070030283/${adUnit}`] })).toThrow('reward_mismatch');
+    }
+  });
   it('grants exactly three hours only after the internal SSV grant', async () => {
     const t = convexTest(schema, modules);
     const data = await fixture(t);
@@ -56,6 +78,9 @@ describe('rewarded ad promotions', () => {
     });
     expect(result.duplicate).toBe(false);
     expect(result.expiresAt).toBeGreaterThanOrEqual(before + PROMOTION_DURATION_MS);
+    const promoted = await t.query(api.listings.listActivePromoted, {});
+    expect(promoted.map((listing) => listing.id)).toContain(data.listingGameId);
+    expect(await t.query(api.listings.activeFilteredCount, { category: 'automobile' })).toBe(1);
     await t.run(async (ctx) => {
       const listing = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', data.listingGameId)).unique();
       expect(listing?.featuredUntil).toBe(result.expiresAt);
@@ -91,22 +116,41 @@ describe('rewarded ad promotions', () => {
     })).rejects.toThrow('sınırı');
   });
 
-  it('consumes a purchased promotion right once without spending game money', async () => {
+  it('stacks purchased promotion rights without spending game money', async () => {
+    const t = convexTest(schema, modules);
+    const data = await fixture(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert('promotionEntitlements', { playerId: data.playerId, source: 'iap', durationHours: 3, status: 'available', createdAt: Date.now() });
+      await ctx.db.insert('promotionEntitlements', { playerId: data.playerId, source: 'iap', durationHours: 3, status: 'available', createdAt: Date.now() + 1 });
+    });
+    const client = t.withIdentity({ subject: data.userId });
+    const before = Date.now();
+    const result = await client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId });
+    expect(result.expiresAt).toBeGreaterThanOrEqual(before + PROMOTION_DURATION_MS);
+    const second = await client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId });
+    expect(second.expiresAt).toBe(result.expiresAt + PROMOTION_DURATION_MS);
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(data.playerId))?.balance).toBe(1_000_000);
+      const rights = await ctx.db.query('promotionEntitlements').collect();
+      expect(rights).toHaveLength(2);
+      expect(rights.every((right) => right.status === 'used')).toBe(true);
+    });
+  });
+
+  it('adds an ad promotion after a package promotion on the same listing', async () => {
     const t = convexTest(schema, modules);
     const data = await fixture(t);
     await t.run(async (ctx) => {
       await ctx.db.insert('promotionEntitlements', { playerId: data.playerId, source: 'iap', durationHours: 3, status: 'available', createdAt: Date.now() });
     });
     const client = t.withIdentity({ subject: data.userId });
-    const before = Date.now();
-    const result = await client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId });
-    expect(result.expiresAt).toBeGreaterThanOrEqual(before + PROMOTION_DURATION_MS);
-    await expect(client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId })).rejects.toThrow('zaten');
-    await t.run(async (ctx) => {
-      expect((await ctx.db.get(data.playerId))?.balance).toBe(1_000_000);
-      const rights = await ctx.db.query('promotionEntitlements').collect();
-      expect(rights).toHaveLength(1);
-      expect(rights[0].status).toBe('used');
+    const packageResult = await client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId });
+    const adResult = await t.mutation(internal.ads.grantSsvReward, {
+      nonce: data.nonce,
+      accountToken: data.accountToken,
+      providerTransactionId: 'admob-after-package',
+      callbackTimestamp: Date.now(),
     });
+    expect(adResult.expiresAt).toBe(packageResult.expiresAt + PROMOTION_DURATION_MS);
   });
 });

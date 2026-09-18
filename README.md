@@ -28,7 +28,7 @@ Aktif pazar yalnızca vasıta alım-satımına odaklanır. Kiralama, emlak, ikin
 
 Başlıca özellikler: sabit fiyatlı ilanlar, teklifler, güvenli hazır mesajlar, ekspertiz, favori/fiyat alarmı, galeri yönetimi, alım talepleri, haftalık galeri oylaması, değerlendirme, başarımlar, görevler, günlük ödül ve ilk ziyaret rehberidir. Profil/galeri içerikleri ile ilanlar moderasyon kuyruğuna şikâyet edilebilir; engellenen oyuncuların içerik ve etkileşimleri iki yönlü gizlenir.
 
-Yeni profiller her zaman `player` rolüyle oluşur. İlk `owner`, kullanıcı adından bağımsız immutable oyuncu kimliğiyle internal olarak provision edilir. Owner mobil yönetim alanından admin atayabilir; bütün owner/admin işlemleri oturuma bağlı authenticator TOTP doğrulaması gerektirir.
+Yeni profiller her zaman `player` rolüyle oluşur. İlk `owner`, kullanıcı adından bağımsız immutable oyuncu kimliğiyle internal olarak provision edilir. Owner yönetim panelinden admin atayabilir. Yönetici paneli, mobil uygulamada üretilen tek kullanımlık 8 haneli kodla açılır ve doğrulanan web oturumu 30 dakika sürer.
 
 ## Mağaza derlemeleri
 

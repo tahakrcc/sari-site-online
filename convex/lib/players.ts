@@ -27,7 +27,7 @@ export async function requirePlayer(ctx: QueryCtx | MutationCtx): Promise<Doc<'p
   if (player.deletionRequestedAt || player.accountStatus === 'deleted') {
     throw new Error('ACCOUNT_CLOSED: Bu hesap kapalıdır. Yalnızca hesap kurtarma veya çıkış işlemi yapılabilir.');
   }
-  if (player.bannedUntil && player.bannedUntil > Date.now()) {
+  if (player.banPermanent || (player.bannedUntil && player.bannedUntil > Date.now())) {
     throw new Error(`Hesabınız askıya alınmıştır. Neden: ${player.banReason || 'Belirtilmedi'}`);
   }
   return player;

@@ -1,9 +1,11 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useSafeRouter } from '@/lib/navigation';
+import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 import { LocalizedTextInput as TextInput } from "@/components/ui/LocalizedTextInput";
 import { LocalizedAlert as Alert } from "@/lib/localizedAlert";
+import { errorMessage } from '@/lib/errors';
 
 import { AppIcon } from "@/components/ui/AppIcon";
 import { ActionButton } from "@/components/ui/ActionButton";
@@ -14,10 +16,11 @@ import { useMyAlerts, useWatchlistMutations } from "@/hooks/api";
 import { useListingById } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
 import { useListingMutations } from "@/hooks/api";
+import { KeyboardSafeForm } from "@/components/ui/keyboard-safe-layout";
 
 export default function PriceAlertScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
+  const router = useSafeRouter();
   const listing = useListingById(id);
   const player = usePlayerStore((state) => state.player);
   const alerts = useMyAlerts();
@@ -71,7 +74,7 @@ export default function PriceAlertScreen() {
       }
     } catch (reason) {
       setMessage(
-        reason instanceof Error ? reason.message : "İşlem tamamlanamadı.",
+        errorMessage(reason),
       );
     } finally {
       setSaving(false);
@@ -89,7 +92,8 @@ export default function PriceAlertScreen() {
           style: "destructive",
           onPress: async () => {
             await removeListing({ gameId: listing.id });
-            router.replace("/listings");
+            if (router.canGoBack()) router.back();
+            else router.replace("/my-listings");
           },
         },
       ],
@@ -102,7 +106,7 @@ export default function PriceAlertScreen() {
         compact
         onBack={() => router.back()}
       />
-      <ScrollView contentContainerStyle={styles.content}>
+      <KeyboardSafeForm contentPadding={false} contentContainerStyle={styles.content} showKeyboardToolbar>
         <View style={styles.vehicle}>
           <Text style={styles.vehicleId}>{listing.vehicleId}</Text>
           <Text style={styles.vehicleTitle}>
@@ -135,6 +139,8 @@ export default function PriceAlertScreen() {
             value={value}
             onChangeText={(text) => setValue(text.replace(/[^0-9]/g, ""))}
             keyboardType="number-pad"
+            returnKeyType="done"
+            onSubmitEditing={() => { void save(); }}
             style={styles.input}
           />
           <Text style={styles.preview}>{formatPrice(numericValue || 0)}</Text>
@@ -174,7 +180,7 @@ export default function PriceAlertScreen() {
             style={styles.remove}
           />
         )}
-      </ScrollView>
+      </KeyboardSafeForm>
     </View>
   );
 }
@@ -244,9 +250,10 @@ const styles = StyleSheet.create({
   },
   input: {
     alignSelf: "stretch",
-    height: 48,
+    minHeight: 48,
     marginTop: 6,
     paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
     borderWidth: 1,
     borderColor: colors.border,
     color: colors.ink,

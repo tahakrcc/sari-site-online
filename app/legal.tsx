@@ -1,4 +1,5 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
+import { useLocalSearchParams } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
@@ -16,7 +17,7 @@ const tabs: Array<{ type: LegalContentType; label: string }> = [
 // Kullanım Koşulları / KVKK aydınlatma metnini uygulama içinde gösterir.
 // /legal?type=terms veya /legal?type=privacy ile açılır.
 export default function LegalScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const { locale } = useLocale();
   const params = useLocalSearchParams<{ type?: string }>();
   const type = legalRouteToType[params.type ?? 'terms'] ?? 'terms';

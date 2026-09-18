@@ -1,4 +1,5 @@
-import { usePathname, useRouter } from 'expo-router';
+import { isRouteActive, useSafeRouter } from '@/lib/navigation';
+import { usePathname } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
@@ -16,22 +17,22 @@ const TABS: { label: string; icon: AppIconName; route: string }[] = [
 
 // Stack ekranlarından ana sekmelere gitmek için kalıcı alt bar.
 export function BottomTabBar() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const pathname = usePathname();
   return (
     <GuideTarget id="nav.tabs" style={styles.bar}>
       {TABS.map((tab) => {
-        const active = pathname === tab.route;
+        const active = isRouteActive(pathname, tab.route as any);
         if (tab.route === '/create') {
           return (
-            <GuideTarget key={tab.route} id="tab.create" style={styles.tab}><Pressable accessibilityRole="button" accessibilityLabel={tab.label} onPress={() => router.push(tab.route as any)} style={styles.tabPressable}>
+            <GuideTarget key={tab.route} id="tab.create" style={styles.tab}><Pressable accessibilityRole="button" accessibilityLabel={tab.label} accessibilityState={{ selected: active, disabled: active }} disabled={active} onPress={() => router.push(tab.route as any)} style={styles.tabPressable}>
               <View style={styles.addButton}><AppIcon name="add" size={22} color={colors.surface} /></View>
               <Text style={styles.label}>{tab.label}</Text>
             </Pressable></GuideTarget>
           );
         }
         return (
-          <GuideTarget key={tab.route} id={`tab.${tab.route === '/' ? 'home' : tab.route.slice(1)}`} style={styles.tab}><Pressable accessibilityRole="button" accessibilityLabel={tab.label} onPress={() => router.push(tab.route as any)} style={styles.tabPressable}>
+          <GuideTarget key={tab.route} id={`tab.${tab.route === '/' ? 'home' : tab.route.slice(1)}`} style={styles.tab}><Pressable accessibilityRole="button" accessibilityLabel={tab.label} accessibilityState={{ selected: active, disabled: active }} disabled={active} onPress={() => router.push(tab.route as any)} style={styles.tabPressable}>
             <AppIcon name={tab.icon} size={20} color={active ? colors.brandBlue : colors.subtle} />
             <Text style={[styles.label, active && styles.labelActive]}>{tab.label}</Text>
           </Pressable></GuideTarget>

@@ -1,6 +1,7 @@
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx } from '../_generated/server';
 import { galleryTier } from './gallery';
+import { adjustActiveListingCount, listingUsesGalleryQuota } from './listingSellerStats';
 
 // İlan kartında gösterilen galeri bilgisi ilan belgesine denormalize edilir.
 // Gerekçe: aksi hâlde her ilan listesi sorgusu satıcının `players` belgesini de
@@ -66,6 +67,13 @@ export async function syncListingGalleryFields(
       galleryTier: listing.galleryTier,
     };
     if (sameFields(current, fields)) continue;
+    const wasGalleryQuota = listingUsesGalleryQuota(listing, sellerId);
+    const nextListing = { ...listing, ...fields };
+    const willUseGalleryQuota = listingUsesGalleryQuota(nextListing, sellerId);
+    if (listing.sellerStatsCounted && wasGalleryQuota !== willUseGalleryQuota) {
+      await adjustActiveListingCount(ctx, listing, -1);
+      await adjustActiveListingCount(ctx, nextListing, 1);
+    }
     await ctx.db.patch(listing._id, {
       galleryName: fields.galleryName,
       galleryPlateText: fields.galleryPlateText,

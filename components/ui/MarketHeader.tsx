@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
-import { useRouter, useSegments } from 'expo-router';
-import { Pressable, StyleSheet, View } from 'react-native';
+import type { ReactNode } from 'react';
+import { usePathname } from 'expo-router';
+import { isRouteActive, useSafeRouter } from '@/lib/navigation';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -19,6 +21,7 @@ import { BrandHeaderLogo, BrandMark } from './BrandMark';
 import { useUnreadNotificationCount } from '@/hooks/api/useNotifications';
 import { useDailyReward } from '@/hooks/api/useDailyReward';
 import { useWeeklyMissions } from '@/hooks/api/useWeeklyMissions';
+import { useDailyWheel } from '@/hooks/api/useDailyWheel';
 
 type Props = {
   title?: string;
@@ -29,14 +32,17 @@ type Props = {
   profilePlayerId?: string;
   profileLabel?: string;
   hideActions?: boolean;
+  rightAction?: ReactNode;
 };
 
-export function MarketHeader({ title = 'Sarı Araba', subtitle = "Türkiye'nin genel ilan ve ticaret pazarı", compact, brandOnly, onBack, profilePlayerId, profileLabel, hideActions = false }: Props) {
+export function MarketHeader({ title = 'Sarı Araba', subtitle = "Türkiye'nin genel ilan ve ticaret pazarı", compact, brandOnly, onBack, profilePlayerId, profileLabel, hideActions = false, rightAction }: Props) {
+  const { width } = useWindowDimensions();
+  const dense = width < 380;
   return (
-    <View style={[styles.header, { paddingTop: compact ? 8 : 12 }]}>
+    <View style={[styles.header, dense && styles.headerDense, { paddingTop: compact ? 8 : 12 }]}>
       <View style={styles.row}>
         {onBack ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Geri dön" onPress={onBack} hitSlop={12} style={styles.backButton}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Geri dön" onPress={onBack} hitSlop={12} style={[styles.backButton, dense && styles.backButtonDense]}>
             <AppIcon name="back" size={21} color={colors.surface} />
           </Pressable>
         ) : brandOnly ? (
@@ -47,14 +53,16 @@ export function MarketHeader({ title = 'Sarı Araba', subtitle = "Türkiye'nin g
           </View>
         )}
         <View style={styles.titleWrap}>
-          {!brandOnly ? <Text style={styles.title}>{title}</Text> : null}
+          {!brandOnly ? <Text style={[styles.title, dense && styles.titleDense]} numberOfLines={1} ellipsizeMode="tail">{title}</Text> : null}
           {!brandOnly && !compact ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
         </View>
+        {rightAction}
         {!hideActions ? (
           <MarketHeaderActions
             profilePlayerId={profilePlayerId}
             profileLabel={profileLabel}
             title={title}
+            dense={dense}
           />
         ) : null}
       </View>
@@ -62,23 +70,17 @@ export function MarketHeader({ title = 'Sarı Araba', subtitle = "Türkiye'nin g
   );
 }
 
-function MarketHeaderActions({ profilePlayerId, profileLabel, title }: Pick<Props, 'profilePlayerId' | 'profileLabel'> & { title: string }) {
-  const router = useRouter();
-  const segments = useSegments();
-  const isTab = segments[0] === '(tabs)';
-
-  const navigateTo = (path: any) => {
-    if (isTab) {
-      router.push(path);
-    } else {
-      router.replace(path);
-    }
-  };
+function MarketHeaderActions({ profilePlayerId, profileLabel, title, dense }: Pick<Props, 'profilePlayerId' | 'profileLabel'> & { title: string; dense: boolean }) {
+  const router = useSafeRouter();
+  const pathname = usePathname();
+  const navigateTo = (path: any) => router.push(path);
 
   const unreadNotificationCount = useUnreadNotificationCount();
   const dailyReward = useDailyReward();
   const weeklyMissions = useWeeklyMissions();
+  const dailyWheel = useDailyWheel();
   const availableRewardCount = (dailyReward?.canClaim ? 1 : 0)
+    + (dailyWheel?.canSpin ? 1 : 0)
     + (weeklyMissions?.missions.filter((mission) => mission.completed && !mission.claimed).length ?? 0);
 
   return (
@@ -87,28 +89,34 @@ function MarketHeaderActions({ profilePlayerId, profileLabel, title }: Pick<Prop
         <HeaderAction
           name="profile"
           label={`${profileLabel ?? title} profiline git`}
+          disabled={isRouteActive(pathname, `/player/${profilePlayerId}`)}
           onPress={() => navigateTo(`/player/${profilePlayerId}`)}
+          dense={dense}
         />
       ) : null}
       <HeaderAction
         name="gift"
         label={availableRewardCount > 0 ? `Ödül merkezini aç, alınabilir ${availableRewardCount} ödül var` : 'Ödül merkezini aç'}
         badgeCount={availableRewardCount}
+        disabled={isRouteActive(pathname, '/rewards')}
         onPress={() => navigateTo('/rewards')}
+        dense={dense}
       />
       <HeaderAction
         name="bell"
         label={unreadNotificationCount > 0 ? `Bildirimleri aç, ${unreadNotificationCount} okunmamış bildirim` : 'Bildirimleri aç'}
         badgeCount={unreadNotificationCount}
+        disabled={isRouteActive(pathname, '/notifications')}
         onPress={() => navigateTo('/notifications')}
+        dense={dense}
       />
-      <StoreHeaderAction onPress={() => navigateTo('/store')} />
-      <HeaderAction name="heart" label="Favorileri aç" onPress={() => navigateTo('/watchlist')} />
+      <StoreHeaderAction dense={dense} disabled={isRouteActive(pathname, '/store')} onPress={() => navigateTo('/store')} />
+      <HeaderAction dense={dense} name="heart" label="Favorileri aç" disabled={isRouteActive(pathname, '/watchlist')} onPress={() => navigateTo('/watchlist')} />
     </View>
   );
 }
 
-function StoreHeaderAction({ onPress }: { onPress: () => void }) {
+function StoreHeaderAction({ dense, disabled, onPress }: { dense: boolean; disabled?: boolean; onPress: () => void }) {
   const reducedMotion = useReducedMotion();
   const redOpacity = useSharedValue(reducedMotion ? 1 : 0);
 
@@ -140,9 +148,11 @@ function StoreHeaderAction({ onPress }: { onPress: () => void }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel="Oyun parası mağazasını aç"
+      accessibilityState={{ disabled }}
+      disabled={disabled}
       hitSlop={4}
       onPress={onPress}
-      style={styles.action}
+      style={[styles.action, dense && styles.actionDense, disabled && styles.actionDisabled]}
     >
       <AppIcon name="cart" size={20} color={colors.surface} />
       <Animated.View pointerEvents="none" style={[styles.animatedIcon, redIconStyle]}>
@@ -152,9 +162,9 @@ function StoreHeaderAction({ onPress }: { onPress: () => void }) {
   );
 }
 
-function HeaderAction({ name, label, badgeCount = 0, onPress }: { name: AppIconName; label: string; badgeCount?: number; onPress: () => void }) {
+function HeaderAction({ name, label, badgeCount = 0, disabled, onPress, dense }: { name: AppIconName; label: string; badgeCount?: number; disabled?: boolean; onPress: () => void; dense: boolean }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles.action}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={[styles.action, dense && styles.actionDense, disabled && styles.actionDisabled]}>
       <AppIcon name={name} size={20} color={colors.surface} />
       {badgeCount > 0 ? (
         <View style={styles.badge}>
@@ -167,6 +177,7 @@ function HeaderAction({ name, label, badgeCount = 0, onPress }: { name: AppIconN
 
 const styles = StyleSheet.create({
   header: { backgroundColor: '#000000', paddingHorizontal: spacing.lg, paddingBottom: 10, borderBottomWidth: 3, borderBottomColor: colors.primary },
+  headerDense: { paddingHorizontal: spacing.sm },
   row: { flexDirection: 'row', alignItems: 'center' },
   logoMark: {
     height: 38, borderRadius: 10, backgroundColor: '#000000', paddingHorizontal: 4,
@@ -177,13 +188,17 @@ const styles = StyleSheet.create({
     width: 36, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.12)', marginRight: spacing.md,
   },
-  titleWrap: { flex: 1 },
+  backButtonDense: { marginRight: spacing.xs },
+  titleWrap: { flex: 1, minWidth: 0 },
   title: { color: colors.surface, fontSize: 18, fontWeight: '800', letterSpacing: -0.3 },
+  titleDense: { fontSize: 16 },
   subtitle: { color: '#BDBDBD', fontSize: 9, fontWeight: '600', marginTop: 1 },
   headerActions: { flexDirection: 'row', gap: 2 },
   action: {
     width: 36, height: 36, alignItems: 'center', justifyContent: 'center',
   },
+  actionDense: { width: 31 },
+  actionDisabled: { opacity: 0.38 },
   animatedIcon: {
     ...StyleSheet.absoluteFill,
     alignItems: 'center',

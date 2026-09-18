@@ -6,10 +6,14 @@ import { internal } from './_generated/api';
 const scalar = v.union(v.string(), v.number(), v.boolean(), v.null());
 const dataValidator = v.record(v.string(), scalar);
 const recipientValidator = v.object({ playerId: v.id('players'), token: v.string() });
-const ticketResultValidator = v.object({ playerId: v.id('players'), token: v.string(), ticketId: v.optional(v.string()), ok: v.boolean(), errorCode: v.optional(v.string()) });
+const ticketResultValidator = v.object({ playerId: v.id('players'), token: v.string(), ticketId: v.optional(v.string()), ok: v.boolean(), errorCode: v.optional(v.string()), errorMessage: v.optional(v.string()) });
 const checkReceiptsRef = makeFunctionReference<'action', { ticketIds: string[] }, { checked: number; retrying: number }>('push:checkReceipts');
 
 function validToken(value: string) { return value.length <= 200 && /^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]{8,180}\]$/.test(value); }
+function safeProviderMessage(value: unknown) {
+  if (typeof value !== 'string') return undefined;
+  return value.replace(/(?:ExponentPushToken|ExpoPushToken)\[[^\]]+\]/g, '[PUSH_TOKEN]').replace(/[\u0000-\u001F]/g, ' ').trim().slice(0, 300) || undefined;
+}
 async function expoFetch(url: string, body: unknown): Promise<Response> {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const controller = new AbortController();
@@ -38,7 +42,7 @@ export const persistTickets = internalMutation({
         const player = await ctx.db.get(result.playerId);
         if (player) await ctx.db.patch(player._id, { pushTokens: (player.pushTokens ?? []).filter((token) => token !== result.token) });
       }
-      await ctx.db.insert('pushDeliveries', { ticketId: result.ticketId, playerId: result.playerId, token: result.token, status: result.ok ? 'ticket_ok' : 'ticket_error', errorCode: result.errorCode, receiptAttempts: 0, createdAt: now, updatedAt: now });
+      await ctx.db.insert('pushDeliveries', { ticketId: result.ticketId, playerId: result.playerId, token: result.token, status: result.ok ? 'ticket_ok' : 'ticket_error', errorCode: result.errorCode, errorMessage: result.errorMessage, receiptAttempts: 0, createdAt: now, updatedAt: now });
       if (result.ok && result.ticketId) receiptIds.push(result.ticketId);
     }
     return receiptIds;
@@ -61,9 +65,9 @@ export const deliver = internalAction({
     let payload: unknown; try { payload = await response.json(); } catch { payload = null; }
     const tickets = typeof payload === 'object' && payload !== null && Array.isArray((payload as { data?: unknown }).data) ? (payload as { data: unknown[] }).data : [];
     const results = recipients.map((recipient, index) => {
-      const ticket = typeof tickets[index] === 'object' && tickets[index] !== null ? tickets[index] as { status?: unknown; id?: unknown; details?: { error?: unknown } } : {};
+      const ticket = typeof tickets[index] === 'object' && tickets[index] !== null ? tickets[index] as { status?: unknown; id?: unknown; message?: unknown; details?: { error?: unknown } } : {};
       const ok = response.ok && ticket.status === 'ok' && typeof ticket.id === 'string';
-      return { ...recipient, ok, ticketId: ok ? ticket.id as string : undefined, errorCode: typeof ticket.details?.error === 'string' ? ticket.details.error.slice(0, 80) : response.ok ? 'invalid_ticket' : `http_${response.status}` };
+      return { ...recipient, ok, ticketId: ok ? ticket.id as string : undefined, errorCode: typeof ticket.details?.error === 'string' ? ticket.details.error.slice(0, 80) : response.ok ? 'invalid_ticket' : `http_${response.status}`, errorMessage: safeProviderMessage(ticket.message) };
     });
     const receiptIds = await ctx.runMutation(internal.push.persistTickets, { results });
     if (receiptIds.length) await ctx.scheduler.runAfter(15 * 60 * 1000, checkReceiptsRef, { ticketIds: receiptIds });
@@ -72,7 +76,7 @@ export const deliver = internalAction({
 });
 
 export const applyReceipts = internalMutation({
-  args: { receipts: v.array(v.object({ ticketId: v.string(), ok: v.boolean(), errorCode: v.optional(v.string()), transient: v.boolean() })) },
+  args: { receipts: v.array(v.object({ ticketId: v.string(), ok: v.boolean(), errorCode: v.optional(v.string()), errorMessage: v.optional(v.string()), transient: v.boolean() })) },
   returns: v.array(v.string()),
   handler: async (ctx, args) => {
     const retry: string[] = [];
@@ -87,7 +91,7 @@ export const applyReceipts = internalMutation({
         if (player) await ctx.db.patch(player._id, { pushTokens: (player.pushTokens ?? []).filter((token) => token !== delivery.token) });
       }
       const shouldRetry = receipt.transient && attempts < 3;
-      await ctx.db.patch(delivery._id, { status: receipt.ok ? 'receipt_ok' : shouldRetry ? 'retry_pending' : 'receipt_error', errorCode: receipt.errorCode, receiptAttempts: attempts, updatedAt: Date.now() });
+      await ctx.db.patch(delivery._id, { status: receipt.ok ? 'receipt_ok' : shouldRetry ? 'retry_pending' : 'receipt_error', errorCode: receipt.errorCode, errorMessage: receipt.errorMessage, receiptAttempts: attempts, updatedAt: Date.now() });
       if (shouldRetry) retry.push(receipt.ticketId);
     }
     return retry;
@@ -110,9 +114,9 @@ export const checkReceipts = internalAction({
     let payload: unknown; try { payload = await response.json(); } catch { payload = null; }
     const data = typeof payload === 'object' && payload !== null && typeof (payload as { data?: unknown }).data === 'object' && (payload as { data?: unknown }).data !== null ? (payload as { data: Record<string, unknown> }).data : {};
     const receipts = ids.map((ticketId) => {
-      const item = typeof data[ticketId] === 'object' && data[ticketId] !== null ? data[ticketId] as { status?: unknown; details?: { error?: unknown } } : {};
+      const item = typeof data[ticketId] === 'object' && data[ticketId] !== null ? data[ticketId] as { status?: unknown; message?: unknown; details?: { error?: unknown } } : {};
       const errorCode = typeof item.details?.error === 'string' ? item.details.error.slice(0, 80) : item.status === 'ok' ? undefined : 'receipt_unavailable';
-      return { ticketId, ok: item.status === 'ok', errorCode, transient: !response.ok || !item.status || errorCode === 'MessageRateExceeded' };
+      return { ticketId, ok: item.status === 'ok', errorCode, errorMessage: safeProviderMessage(item.message), transient: !response.ok || !item.status || errorCode === 'MessageRateExceeded' };
     });
     const retry: string[] = await ctx.runMutation(internal.push.applyReceipts, { receipts });
     if (retry.length) await ctx.scheduler.runAfter(5 * 60 * 1000, checkReceiptsRef, { ticketIds: retry });

@@ -62,8 +62,8 @@ describe("Players and Gallery System", () => {
     expect(player?.gallery?.name).toBe("Super Motors");
     
     // 500.000 kuruluş bedeli düşer; bu yapay test oyuncusu daha önce Seviye 10
-    // ve galeri başarımlarını almadığı için aynı mutation'da 550.000 ödül kazanır.
-    expect(player?.balance).toBe(10_050_000);
+    // ve galeri başarımlarını almadığı için aynı mutation'da yeni dengede 400.000 ödül kazanır.
+    expect(player?.balance).toBe(9_900_000);
 
     // 2. Purchase a customization
     // Let's find a valid customization ID from `convex/lib/market.ts`. Assuming 'pro-store' or 'vip-border' exists.

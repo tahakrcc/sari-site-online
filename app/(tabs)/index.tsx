@@ -1,11 +1,14 @@
-import { useRouter } from "expo-router";
+import { EmergencyListings } from "@/components/ui/EmergencyListings";
+import { useSafeRouter } from "@/lib/navigation";
 import { useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useMinuteNow } from "@/hooks/useClockRefresh";
+import { isListingPromoted } from "@/lib/promotion";
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 import { LocalizedTextInput as TextInput } from "@/components/ui/LocalizedTextInput";
 
 import { AppIcon } from "@/components/ui/AppIcon";
-import { BrandMark } from "@/components/ui/BrandMark";
 import { MarketHeader } from "@/components/ui/MarketHeader";
 import {
   MixedShowcaseCard,
@@ -19,7 +22,7 @@ import { marketCategories } from "@/data/categories";
 import { formatPrice } from "@/data/mock";
 import { usePreviousGarageContestWinner } from "@/hooks/api";
 import { useMarketActivity } from "@/hooks/useMarketActivity";
-import { useAllListings } from "@/hooks/useMarketData";
+import { useMarketCategorySummary, usePromotedListings, useRecommendedListings, useScrapShowcaseListings } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
 
 const categories = marketCategories.filter((category) => category.id !== "all");
@@ -41,11 +44,21 @@ const departments = [
 ];
 
 export default function HomeScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
+  const insets = useSafeAreaInsets();
   const player = usePlayerStore((state) => state.player);
-  const listings = useAllListings();
+  // Ana sayfanın tamamı için 100 büyük ilan belgesi okumak yerine yalnızca
+  // gerçekten gösterilecek promosyonları ve kategori dengeli örneklemi al.
+  const promotedListings = usePromotedListings();
+  const recommendedListings = useRecommendedListings(0).items;
+  const scrapShowcase = useScrapShowcaseListings();
+  const listings = [...new Map(
+    [...promotedListings, ...recommendedListings].map((listing) => [listing.id, listing]),
+  ).values()];
+  const marketCategorySummary = useMarketCategorySummary();
   const marketActivity = useMarketActivity();
   const previousGarageWinner = usePreviousGarageContestWinner();
+  const promotionNow = useMinuteNow();
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryDrawerOpen, setCategoryDrawerOpen] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
@@ -69,17 +82,14 @@ export default function HomeScreen() {
           price: listing.price,
           path: `/listing/${listing.id}` as const,
         }));
-  const vehicleShowcase = listings
-    .filter((listing) => listing.featured)
+  const vehicleShowcase = promotedListings
+    .filter((listing) => isListingPromoted(listing, promotionNow))
     .slice(0, 8);
   const mixedShowcase: MixedShowcaseItem[] = vehicleShowcase.map((listing) => ({
     kind: "vehicle",
     id: `vehicle-${listing.id}`,
     listing,
   }));
-  const scrapShowcase = listings
-    .filter((listing) => listing.category === "scrap")
-    .slice(0, 8);
   const mixedScrapShowcase: MixedShowcaseItem[] = scrapShowcase.map((listing) => ({
     kind: "vehicle",
     id: `scrap-${listing.id}`,
@@ -91,14 +101,15 @@ export default function HomeScreen() {
       id: "vehicle",
       label: "Vasıta",
       monogram: "VA",
-      count: listings.length,
+      count: marketCategorySummary.total,
       allLabel: "Tüm Vasıta İlanları",
       allRoute: "/listings",
       items: categories.map((category) => ({
         id: category.id,
         label: category.label,
-        count: listings.filter((listing) => listing.category === category.id)
-          .length,
+        count: marketCategorySummary.categories
+          .filter((row) => (row.category ?? "automobile") === category.id)
+          .reduce((sum, row) => sum + row.count, 0),
         route: { pathname: "/listings", params: { category: category.id } },
       })),
     },
@@ -141,12 +152,14 @@ export default function HomeScreen() {
           <View style={styles.search}>
             <AppIcon name="search" size={17} color={colors.muted} />
             <TextInput
-              accessibilityLabel="Ana sayfa ilan veya oyuncu araması"
+              accessibilityLabel="Ana sayfa akıllı ilan veya oyuncu araması"
               value={searchQuery}
               onChangeText={setSearchQuery}
               onSubmitEditing={openSearch}
-              placeholder="İlan veya @kullanıcı ara"
+              placeholder="Marka, model, şehir veya @kullanıcı"
               placeholderTextColor={colors.subtle}
+              returnKeyType="search"
+              autoCorrect={false}
               style={styles.searchInput}
             />
             <Pressable
@@ -172,6 +185,8 @@ export default function HomeScreen() {
             </Text>
           </View>
         </View>
+
+        <EmergencyListings />
 
         <SectionHeading
           title="Öne Çıkan İlanlar"
@@ -304,10 +319,7 @@ export default function HomeScreen() {
       >
         <View style={styles.drawerLayer}>
           <View style={styles.drawer}>
-            <View style={styles.drawerHeader}>
-              <View style={styles.drawerLogo}>
-                <BrandMark size={34} />
-              </View>
+            <View style={[styles.drawerHeader, { paddingTop: insets.top + spacing.sm }]}>
               <View style={styles.drawerHeaderCopy}>
                 <Text style={styles.drawerTitle}>Tüm Kategoriler</Text>
                 <Text style={styles.drawerSubtitle}>
@@ -664,25 +676,16 @@ const styles = StyleSheet.create({
   drawer: { width: "86%", maxWidth: 410, backgroundColor: "#F3F3F3" },
   drawerScrim: { flex: 1 },
   drawerHeader: {
-    minHeight: 88,
+    minHeight: 66,
     flexDirection: "row",
     alignItems: "center",
-    paddingTop: spacing.xl,
     paddingHorizontal: spacing.md,
-    paddingBottom: spacing.md,
+    paddingBottom: spacing.sm,
     borderBottomWidth: 3,
     borderBottomColor: colors.primary,
     backgroundColor: "#2D2D2D",
   },
-  drawerLogo: {
-    width: 38,
-    height: 38,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 10,
-    backgroundColor: "#000000",
-  },
-  drawerHeaderCopy: { flex: 1, marginLeft: spacing.md },
+  drawerHeaderCopy: { flex: 1 },
   drawerTitle: { color: colors.surface, fontSize: 15, fontWeight: "900" },
   drawerSubtitle: { color: "#BDBDBD", fontSize: 7, marginTop: 3 },
   drawerClose: {

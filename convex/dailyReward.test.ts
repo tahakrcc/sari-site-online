@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import schema from './schema';
 import { api } from './_generated/api';
 import { modules } from './test.setup';
-import { DAILY_REWARDS } from './dailyReward';
+import { DAILY_REWARDS, dayIndexFromRefreshKey } from './dailyReward';
 
 async function createPlayer(t: ReturnType<typeof convexTest>, suffix: string, balance: number) {
   const userId = await t.run((ctx) => ctx.db.insert('users', { email: `${suffix}@example.com` }));
@@ -58,7 +58,7 @@ describe('günlük ödül', () => {
   it('ödül takvimini bakiyeden bağımsız gösterir', async () => {
     const t = convexTest(schema, modules);
     const rich = await createPlayer(t, 'Zengin2', 500_000_000);
-    const status = await rich.client.query(api.dailyReward.status, {});
+    const status = await rich.client.query(api.dailyReward.status, { refreshKey: new Date().toISOString().slice(0, 10) });
     expect(status!.rewards.map((reward) => reward.cash)).toEqual(DAILY_REWARDS.map((reward) => reward.cash));
   });
 
@@ -67,5 +67,10 @@ describe('günlük ödül', () => {
     const player = await createPlayer(t, 'Tekrar', 1_000);
     await player.client.mutation(api.dailyReward.claim, {});
     await expect(player.client.mutation(api.dailyReward.claim, {})).rejects.toThrow('zaten aldın');
+  });
+
+  it('yenileme anahtarını UTC takvim gününe çevirir', () => {
+    expect(dayIndexFromRefreshKey('2026-08-26') + 1).toBe(dayIndexFromRefreshKey('2026-08-27'));
+    expect(() => dayIndexFromRefreshKey('26-08-2026')).toThrow('Geçersiz');
   });
 });

@@ -1,4 +1,5 @@
 import { convexTest } from 'convex-test';
+import { makeFunctionReference } from 'convex/server';
 import { describe, expect, test } from 'vitest';
 import { api } from './_generated/api';
 import { Id } from './_generated/dataModel';
@@ -92,9 +93,15 @@ describe('Messaging', () => {
     const thread = await client.query(api.messaging.getThread, { otherPlayerId });
     expect(thread?.id).toEqual(newThreadId);
 
-    const list = await client.query(api.messaging.myThreads, {});
+    const listResult = participant1Id === playerId
+      ? await client.query(api.messaging.myThreadsAsParticipant1Paged, { paginationOpts: { numItems: 20, cursor: null } })
+      : await client.query(api.messaging.myThreadsAsParticipant2Paged, { paginationOpts: { numItems: 20, cursor: null } });
+    const list = listResult.page;
     expect(list).toHaveLength(1);
     expect(list[0]?.id).toEqual(newThreadId);
+    const legacyList = await client.query(api.messaging.myThreads, {});
+    expect(legacyList).toHaveLength(1);
+    expect(legacyList[0]?.id).toEqual(newThreadId);
 
     await expect(client.mutation(api.messaging.ensureThread, { otherPlayerId })).resolves.toEqual(newThreadId);
     const storedThreadIds = await t.run(async (ctx) =>
@@ -107,4 +114,110 @@ describe('Messaging', () => {
     expect(storedThreadIds).toEqual(expect.arrayContaining([oldThreadId, newThreadId]));
     expect(storedThreadIds).toHaveLength(2);
   });
+
+  test('conversation list and normalized message history continue beyond old limits', async () => {
+    const t = convexTest(schema, modules);
+    const { userId, playerId, historyThreadId } = await t.run(async (ctx) => {
+      const userId = await ctx.db.insert('users', {});
+      const playerId = await ctx.db.insert('players', playerDocument(userId, 'History User', 'history-user'));
+      const now = Date.now();
+      let historyThreadId: Id<'messageThreads'> | undefined;
+      for (let index = 0; index < 125; index += 1) {
+        const threadId = await ctx.db.insert('messageThreads', {
+          participant1Id: playerId,
+          participant2Id: `system-history-${index}`,
+          participant1Name: 'History User',
+          participant2Name: `Kullanıcı ${index}`,
+          messages: [],
+          messagesNormalizedAt: now,
+          participant1UnreadCount: 0,
+          participant2UnreadCount: 0,
+          createdAt: now + index,
+          updatedAt: now + index,
+        });
+        if (index === 124) historyThreadId = threadId;
+      }
+      if (!historyThreadId) throw new Error('History thread missing');
+      for (let index = 0; index < 245; index += 1) {
+        await ctx.db.insert('marketMessages', {
+          threadId: historyThreadId,
+          messageId: `history-message-${index}`,
+          presetId: 'hello',
+          text: `Mesaj ${index}`,
+          senderId: index % 2 === 0 ? playerId : 'system-history-124',
+          senderName: index % 2 === 0 ? 'History User' : 'Kullanıcı 124',
+          sentAt: now + index,
+          readByIds: [index % 2 === 0 ? playerId : 'system-history-124'],
+        });
+      }
+      return { userId, playerId, historyThreadId };
+    });
+    const client = t.withIdentity({ subject: userId });
+
+    const threads = await collectPages((cursor) => client.query(
+      api.messaging.myThreadsAsParticipant1Paged,
+      { paginationOpts: { numItems: 19, cursor } },
+    ));
+    const messages = await collectPages((cursor) => client.query(
+      api.messaging.threadMessagesPaged,
+      { threadId: historyThreadId, paginationOpts: { numItems: 23, cursor } },
+    ));
+    expect(threads).toHaveLength(125);
+    expect(new Set(threads.map((thread) => thread.id)).size).toBe(125);
+    expect(messages).toHaveLength(245);
+    expect(new Set(messages.map((message) => message.id)).size).toBe(245);
+    expect(threads.every((thread) => thread.participant1Id === playerId)).toBe(true);
+  });
+
+  test('legacy embedded messages migrate idempotently without losing history', async () => {
+    const t = convexTest(schema, modules);
+    const { userId, threadId } = await t.run(async (ctx) => {
+      const userId = await ctx.db.insert('users', {});
+      const playerId = await ctx.db.insert('players', playerDocument(userId, 'Legacy User', 'legacy-user'));
+      const now = Date.now();
+      const messages = Array.from({ length: 75 }, (_, index) => ({
+        id: `legacy-${index}`,
+        presetId: 'hello',
+        text: `Eski mesaj ${index}`,
+        senderId: index % 2 === 0 ? playerId : 'system-legacy',
+        senderName: index % 2 === 0 ? 'Legacy User' : 'Eski Kullanıcı',
+        sentAt: now + index,
+        readByIds: [index % 2 === 0 ? playerId : 'system-legacy'],
+      }));
+      const threadId = await ctx.db.insert('messageThreads', {
+        participant1Id: playerId,
+        participant2Id: 'system-legacy',
+        participant1Name: 'Legacy User',
+        participant2Name: 'Eski Kullanıcı',
+        messages,
+        createdAt: now,
+        updatedAt: now + 74,
+      });
+      return { userId, threadId };
+    });
+    const migrate = makeFunctionReference<'mutation', {}, { threads: number; messages: number; isDone: boolean }>('migrations/normalizeMarketMessages:run');
+    await t.mutation(migrate, {});
+    await t.mutation(migrate, {});
+    const client = t.withIdentity({ subject: userId });
+    const messages = await collectPages((cursor) => client.query(
+      api.messaging.threadMessagesPaged,
+      { threadId, paginationOpts: { numItems: 16, cursor } },
+    ));
+    expect(messages).toHaveLength(75);
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(threadId))?.messages).toHaveLength(3);
+      expect(await ctx.db.query('marketMessages').withIndex('by_thread_sentAt', (q) => q.eq('threadId', threadId)).collect()).toHaveLength(75);
+    });
+  });
 });
+
+async function collectPages<T>(load: (cursor: string | null) => Promise<{ page: T[]; isDone: boolean; continueCursor: string }>) {
+  const items: T[] = [];
+  let cursor: string | null = null;
+  do {
+    const result = await load(cursor);
+    items.push(...result.page);
+    cursor = result.isDone ? null : result.continueCursor;
+  } while (cursor !== null);
+  return items;
+}

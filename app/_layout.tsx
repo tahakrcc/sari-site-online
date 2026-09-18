@@ -4,7 +4,8 @@ import { LogBox } from 'react-native';
 import { DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 import { useSettings } from '@/store/settings';
 
@@ -21,6 +22,7 @@ import { PushRegistrar } from '@/components/PushRegistrar';
 import { OfflineNotice } from '@/components/OfflineNotice';
 import { GuideTargetProvider } from '@/components/tutorial/GuideTargets';
 import { GuideOverlay } from '@/components/tutorial/GuideOverlay';
+import { NetworkStatusProvider } from '@/providers/NetworkStatusProvider';
 
 const navigationTheme = {
   ...DefaultTheme,
@@ -45,9 +47,11 @@ export default function RootLayout() {
   useEffect(() => { useSettings.getState().loadSettings(); }, []);
 
   return (
-    <SafeAreaProvider>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <KeyboardProvider>
       <AppErrorBoundary>
       <LocaleProvider>
+        <NetworkStatusProvider>
         <ConvexClientProvider>
         <ThemeProvider value={navigationTheme}>
           <StatusBar hidden />
@@ -57,6 +61,8 @@ export default function RootLayout() {
             <Stack screenOptions={{ headerShown: false }}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="listing/[id]" />
+          <Stack.Screen name="listing/edit/[id]" />
+          <Stack.Screen name="listing/edit-request/[id]" />
           <Stack.Screen name="search" />
           <Stack.Screen name="player/[id]" />
           <Stack.Screen name="inspection/[id]" />
@@ -80,6 +86,7 @@ export default function RootLayout() {
           <Stack.Screen name="blocked" />
           <Stack.Screen name="my-reports" />
           <Stack.Screen name="reviews" />
+          <Stack.Screen name="transaction-history" />
           <Stack.Screen name="review/[id]" />
           <Stack.Screen name="collections" />
           <Stack.Screen name="gallery/manage" />
@@ -87,6 +94,7 @@ export default function RootLayout() {
           <Stack.Screen name="gallery/[id]" />
           <Stack.Screen name="gallery/sell" />
           <Stack.Screen name="gallery/deals" />
+          <Stack.Screen name="gallery/deal/[id]" />
           <Stack.Screen name="buy-requests" />
           <Stack.Screen name="buy-request/new" />
           <Stack.Screen name="garage-contest" />
@@ -94,31 +102,26 @@ export default function RootLayout() {
           <Stack.Screen name="legal" />
           <Stack.Screen name="leaderboard" />
           <Stack.Screen name="settings" />
-              <Stack.Screen name="admin/generate" />
-              <Stack.Screen name="admin/model-photos" />
-              <Stack.Screen name="admin/moderation" />
+          <Stack.Screen name="support/index" />
+          <Stack.Screen name="support/[id]" />
               <Stack.Screen name="my-listings" />
               <Stack.Screen name="inventory" />
               <Stack.Screen name="galleries" />
-              <Stack.Screen name="admin/vehicles/new" />
-              <Stack.Screen name="admin/index" />
-              <Stack.Screen name="admin/mfa" />
-              <Stack.Screen name="admin/players" />
-              <Stack.Screen name="admin/player/[id]" />
-              <Stack.Screen name="admin/broadcast" />
-              <Stack.Screen name="admin/announcements" />
-              <Stack.Screen name="admin/audit" />
+              <Stack.Screen name="admin/access" />
             </Stack>
             <InspectionWatcher />
             <PushRegistrar />
 
-            <OfflineNotice />
             <GuideOverlay />
-          </AuthGate></GuideTargetProvider>
+          </AuthGate>
+            <OfflineNotice />
+          </GuideTargetProvider>
         </ThemeProvider>
         </ConvexClientProvider>
+        </NetworkStatusProvider>
       </LocaleProvider>
       </AppErrorBoundary>
+      </KeyboardProvider>
     </SafeAreaProvider>
   );
 }

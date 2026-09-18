@@ -1,6 +1,5 @@
-import { runtimeLocaleTag } from '@/lib/runtimeLocale';
-
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
+import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
@@ -16,7 +15,9 @@ import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { usePlayerDirectoryState } from '@/hooks/api';
 import { useGlobalSearchListings } from '@/hooks/useMarketData';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { Listing } from '@/types/market';
+import { matchesSmartSearch, normalizeSearchText } from '@/shared/search';
 
 type SearchRow =
   | { kind: 'header'; id: string; title: string; count: number; unit: string }
@@ -24,22 +25,21 @@ type SearchRow =
   | { kind: 'player'; id: string; item: ReturnType<typeof usePlayerDirectoryState>['items'][number] };
 
 export default function GlobalSearchScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const params = useLocalSearchParams<{ q?: string }>();
   const [query, setQuery] = useState(params.q ?? '');
-  
-  const normalized = query.trim().toLocaleLowerCase(runtimeLocaleTag());
-  const vehiclesState = useGlobalSearchListings(normalized);
+  const deferredQuery = useDebouncedValue(query, 300);
+  const normalized = normalizeSearchText(deferredQuery);
+  const searchReady = normalized.length >= 2;
+  const vehiclesState = useGlobalSearchListings(searchReady ? deferredQuery : '');
   const playerState = usePlayerDirectoryState();
   const vehicleResults = vehiclesState.items;
   const playerResults = useMemo(() => {
     if (!normalized) return [];
-    return playerState.items.filter((player) =>
-      `${player.displayName} @${player.username} ${player.city} ${player.gallery?.name ?? ''}`
-        .toLocaleLowerCase(runtimeLocaleTag())
-        .includes(normalized),
-    );
-  }, [normalized, playerState.items]);
+    return playerState.items.filter((player) => matchesSmartSearch([
+      player.displayName, player.username, player.city, player.gallery?.name,
+    ], deferredQuery));
+  }, [deferredQuery, normalized, playerState.items]);
   const total = vehicleResults.length + playerResults.length;
   const rows = useMemo<SearchRow[]>(() => {
     const result: SearchRow[] = [];
@@ -56,14 +56,16 @@ export default function GlobalSearchScreen() {
 
   return <View style={styles.screen}>
     <MarketHeader title="İlan ve Oyuncu Ara" compact onBack={() => router.back()} />
-    <View style={styles.searchBar}><AppIcon name="search" size={18} color={colors.muted} /><TextInput accessibilityLabel="İlan veya oyuncu ara" autoFocus={!params.q} value={query} onChangeText={setQuery} placeholder="İlan, marka, isim veya @kullanıcı adı" placeholderTextColor={colors.subtle} style={styles.input} /><Pressable accessibilityLabel="Aramayı temizle" onPress={() => setQuery('')} style={styles.clear}><Text style={styles.clearText}>TEMİZLE</Text></Pressable></View>
-    <View style={styles.resultStrip}><Text style={styles.resultText}>{normalized ? `“${query.trim()}” için ` : ''}{total} sonuç bulundu</Text></View>
+    <View style={styles.searchBar}><AppIcon name="search" size={18} color={colors.muted} /><TextInput accessibilityLabel="Akıllı ilan veya oyuncu araması" autoFocus={!params.q} value={query} onChangeText={setQuery} placeholder="Marka, model, yıl, şehir, ilan no veya @kullanıcı" placeholderTextColor={colors.subtle} returnKeyType="search" autoCorrect={false} style={styles.input} />{query ? <Pressable accessibilityLabel="Aramayı temizle" onPress={() => setQuery('')} style={styles.clear}><Text style={styles.clearText}>TEMİZLE</Text></Pressable> : null}</View>
+    <View style={styles.resultStrip}><View style={styles.resultCopy}><Text style={styles.resultText}>{searchReady ? `“${deferredQuery.trim()}” için ${total} sonuç bulundu` : 'En az 2 karakterle akıllı arama yapın'}</Text><Text style={styles.searchHint}>Kelime sırası ve Türkçe karakter fark etmez.</Text></View>{searchReady ? <Pressable accessibilityLabel="Aramayı detaylı filtrelerle aç" onPress={() => router.push({ pathname: '/listings', params: { q: deferredQuery.trim() } })} style={styles.detailButton}><AppIcon name="filter" size={14} color={colors.brandBlue} /><Text style={styles.detailButtonText}>DETAYLI</Text></Pressable> : null}</View>
     <FlatList<SearchRow>
       data={rows}
       keyExtractor={(item) => item.id}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
-      ListEmptyComponent={vehiclesState.isLoading || playerState.isLoading ? <ScreenState kind="loading" compact title="Sonuçlar aranıyor" description="İlan ve oyuncu bilgileri yükleniyor." /> : <View style={styles.empty}><AppIcon name="search" size={32} color={colors.subtle} /><Text style={styles.emptyTitle}>Sonuç bulunamadı</Text><Text style={styles.emptyText}>İlan bilgisini veya kullanıcı adını değiştirin.</Text></View>}
+      onEndReachedThreshold={0.5}
+      onEndReached={() => { if (searchReady && playerState.canLoadMore && !playerState.isLoadingMore) playerState.loadMore(); }}
+      ListEmptyComponent={!searchReady ? <View style={styles.empty}><AppIcon name="search" size={32} color={colors.subtle} /><Text style={styles.emptyTitle}>Ne aradığınızı yazın</Text><Text style={styles.emptyText}>Örnek: “2020 BMW otomatik İstanbul” veya “@kullanıcı”.</Text></View> : vehiclesState.isLoading || playerState.isLoading ? <ScreenState kind="loading" compact title="Sonuçlar aranıyor" description="İlan ve oyuncu bilgileri yükleniyor." /> : <View style={styles.empty}><AppIcon name="search" size={32} color={colors.subtle} /><Text style={styles.emptyTitle}>Sonuç bulunamadı</Text><Text style={styles.emptyText}>Yazımı sadeleştirin veya detaylı filtreleri kullanın.</Text></View>}
       renderItem={({ item: row }) => {
         if (row.kind === 'header') return <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>{row.title}</Text><Text style={styles.sectionCount}>{row.count} {row.unit}</Text></View>;
         if (row.kind === 'player') {
@@ -79,7 +81,7 @@ export default function GlobalSearchScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background }, searchBar: { height: 50, flexDirection: 'row', alignItems: 'center', margin: spacing.md, marginBottom: 0, paddingLeft: spacing.md, borderWidth: 1, borderColor: '#BFC2C4', backgroundColor: colors.surface }, input: { flex: 1, height: '100%', paddingHorizontal: spacing.sm, color: colors.text, fontSize: 10 }, clear: { height: '100%', justifyContent: 'center', paddingHorizontal: spacing.md }, clearText: { color: colors.brandBlue, fontSize: 7, fontWeight: '900' },
-  resultStrip: { minHeight: 35, justifyContent: 'center', paddingHorizontal: spacing.lg, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: '#EBEBEB' }, resultText: { color: colors.muted, fontSize: 8, fontWeight: '800' }, content: { paddingHorizontal: spacing.lg, paddingBottom: 90 }, sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.lg, marginBottom: spacing.sm }, sectionTitle: { color: colors.ink, fontSize: 13, fontWeight: '900' }, sectionCount: { color: colors.brandBlue, fontSize: 8, fontWeight: '800' },
+  resultStrip: { minHeight: 48, flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.lg, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: '#EBEBEB' }, resultCopy: { flex: 1, minWidth: 0 }, resultText: { color: colors.muted, fontSize: 8, fontWeight: '800' }, searchHint: { color: colors.subtle, fontSize: 7, marginTop: 3 }, detailButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: spacing.sm }, detailButtonText: { color: colors.brandBlue, fontSize: 7, fontWeight: '900' }, content: { paddingHorizontal: spacing.lg, paddingBottom: 90 }, sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.lg, marginBottom: spacing.sm }, sectionTitle: { color: colors.ink, fontSize: 13, fontWeight: '900' }, sectionCount: { color: colors.brandBlue, fontSize: 8, fontWeight: '800' },
   result: { minHeight: 104, flexDirection: 'row', alignItems: 'center', padding: spacing.sm, borderWidth: 1, borderBottomWidth: 0, borderColor: colors.border, backgroundColor: colors.surface }, visual: { width: 82, height: 82, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E9EBEE' }, copy: { flex: 1, alignSelf: 'stretch', justifyContent: 'center', paddingHorizontal: spacing.md }, title: { color: colors.text, fontSize: 9, lineHeight: 13, fontWeight: '900' }, meta: { color: colors.muted, fontSize: 7, marginTop: 5 }, location: { color: colors.brandBlue, fontSize: 7, fontWeight: '700', marginTop: 6 }, priceWrap: { width: 75, alignItems: 'flex-end' }, price: { width: 78, color: colors.brandBlue, fontSize: 9, fontWeight: '900', textAlign: 'right' }, suffix: { color: colors.muted, fontSize: 6, marginTop: 3 },
   playerResult: { minHeight: 82, flexDirection: 'row', alignItems: 'center', padding: spacing.md, borderWidth: 1, borderBottomWidth: 0, borderColor: colors.border, backgroundColor: colors.surface },
   playerName: { color: colors.ink, fontSize: 11, fontWeight: '900' },

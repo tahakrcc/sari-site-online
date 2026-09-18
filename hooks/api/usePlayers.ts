@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useAction, usePaginatedQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
+import { useIstanbulWeekRefreshKey } from '@/hooks/useClockRefresh';
 
 export function usePublicProfile(playerId?: string) {
   return useQuery(api.players.publicProfile, playerId ? { playerId: playerId as any } : 'skip');
@@ -69,12 +70,14 @@ export const useDeleteAccountMutation = () => useMutation(api.players.requestAcc
 export const useRestoreAccountMutation = () => useMutation(api.players.restoreAccount);
 export const useUpdatePreferencesMutation = () => useMutation(api.players.updatePreferences);
 export const useCompleteTutorialStepMutation = () => useMutation(api.players.completeTutorialStep);
+export const useSetTutorialModeMutation = () => useMutation(api.players.setTutorialMode);
 export const useResetTutorialMutation = () => useMutation(api.players.resetTutorial);
 export const useSyncAchievementsMutation = () => useMutation(api.players.syncAchievements);
 export const useUpdateProfileMutation = () => useMutation(api.players.updateProfile);
 export const useToggleFollowMutation = () => useMutation(api.players.toggleFollow);
 export const useToggleBlockMutation = () => useMutation(api.players.toggleBlock);
 export const useToggleShowcaseMutation = () => useMutation(api.players.toggleShowcase);
+export const useSetShowcasePhotoMutation = () => useMutation(api.vehicles.setShowcasePhoto);
 export const useShowcaseCapacity = () => useQuery(api.players.showcaseCapacity);
 export const useSelectFrameMutation = () => useMutation(api.players.selectFrame);
 export const useSelectBadgeMutation = () => useMutation(api.players.selectBadge);
@@ -91,7 +94,11 @@ export function useGalleryProfileMutations() {
 }
 
 export const useRegisterPushTokenMutation = () => useMutation(api.players.registerPushToken);
+export const useUnregisterPushTokenMutation = () => useMutation(api.players.unregisterPushToken);
 
 export function useLeaderboard() {
-  return useQuery(api.weeklyLeaderboard.leaderboard, {});
+  // Hafta penceresi (istanbulWeekWindow) Pazartesi 00:00 İstanbul'da devrilir; refreshKey
+  // değişince sorgu yeniden abone olur (query içi Date.now() reaktif değildir).
+  const refreshKey = useIstanbulWeekRefreshKey();
+  return useQuery(api.weeklyLeaderboard.leaderboard, { refreshKey });
 }

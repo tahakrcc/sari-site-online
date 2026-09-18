@@ -1,0 +1,133 @@
+appId: com.sariaraba.app
+env:
+  E2E_USERNAME: ${E2E_USERNAME}
+  E2E_PASSWORD: ${E2E_PASSWORD}
+  E2E_NEW_PASSWORD: ${E2E_NEW_PASSWORD}
+---
+- clearState
+- launchApp
+- openLink: "exp+sari-araba://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081"
+- runFlow: dismiss-dev-prompts.yaml
+- extendedWaitUntil:
+    visible: "Tekrar hoş geldin"
+    timeout: 60000
+
+# Yerel kayıt ve profil oluşturma.
+- tapOn:
+    id: "auth-switch-flow"
+- tapOn:
+    id: "auth-username"
+- inputText: ${E2E_USERNAME}
+- hideKeyboard
+- tapOn:
+    point: "50%,61%"
+- runFlow:
+    when:
+      visible: "Güçlü Parola Kullanılsın mı?"
+    commands:
+      - tapOn:
+          point: "91%,58%"
+- tapOn:
+    id: "auth-password"
+- inputText: ${E2E_PASSWORD}
+- hideKeyboard
+- tapOn:
+    point: "50%,70%"
+- runFlow:
+    when:
+      visible: "Güçlü Parola Kullanılsın mı?"
+    commands:
+      - tapOn:
+          point: "91%,58%"
+- tapOn:
+    id: "auth-confirm-password"
+- inputText: ${E2E_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: "auth-submit"
+- extendedWaitUntil:
+    visible: "Profilini Oluştur"
+    timeout: 60000
+- tapOn:
+    id: "onboarding-display-name"
+- inputText: "E2E Oyuncusu"
+- hideKeyboard
+- tapOn:
+    id: "onboarding-terms"
+- tapOn:
+    id: "onboarding-privacy"
+- tapOn:
+    id: "onboarding-submit"
+
+# İlk kurtarma kodunu panoya al ve hesabı aç.
+- extendedWaitUntil:
+    visible: "Kurtarma kodun"
+    timeout: 60000
+- tapOn:
+    id: "recovery-code-copy"
+- tapOn:
+    id: "recovery-code-confirm"
+- tapOn:
+    id: "recovery-code-continue"
+- extendedWaitUntil:
+    visible: "Ana Sayfa"
+    timeout: 60000
+
+# Oturumu temizle, kopyalanan kodla şifreyi değiştir.
+- clearState
+- launchApp
+- openLink: "exp+sari-araba://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081"
+- runFlow: dismiss-dev-prompts.yaml
+- extendedWaitUntil:
+    visible: "Tekrar hoş geldin"
+    timeout: 60000
+- tapOn: "Şifremi unuttum"
+- assertVisible: "Hesabını kurtar"
+- tapOn:
+    id: "recovery-username"
+- inputText: ${E2E_USERNAME}
+- tapOn:
+    id: "recovery-code"
+- pasteText
+- tapOn: "Yeni şifre"
+- runFlow:
+    when:
+      visible: "Güçlü Parola Kullanılsın mı?"
+    commands:
+      - tapOn:
+          point: "91%,58%"
+- tapOn:
+    id: "recovery-new-password"
+- inputText: ${E2E_NEW_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: "recovery-submit"
+- extendedWaitUntil:
+    visible: "ŞİFRE DEĞİŞTİ"
+    timeout: 60000
+- assertVisible: "Yeni kurtarma kodun"
+- tapOn:
+    id: "recovery-return-login"
+
+# Eski şifre reddedilmeli, yeni şifre giriş yapmalı.
+- tapOn:
+    id: "auth-username"
+- inputText: ${E2E_USERNAME}
+- tapOn: "Şifreni gir"
+- inputText: ${E2E_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: "auth-submit"
+- extendedWaitUntil:
+    visible: "Kullanıcı adı veya şifre hatalı."
+    timeout: 30000
+- tapOn:
+    id: "auth-password"
+- eraseText
+- inputText: ${E2E_NEW_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: "auth-submit"
+- extendedWaitUntil:
+    visible: "Ana Sayfa"
+    timeout: 60000

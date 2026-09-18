@@ -1,0 +1,22 @@
+appId: com.sariaraba.app
+---
+- launchApp
+- openLink: "sariaraba://store"
+- runFlow:
+    when:
+      visible: "^Aç$"
+    commands:
+      - tapOn: "^Aç$"
+- runFlow:
+    when:
+      visible: "^Aç$"
+    commands:
+      - tapOn: "^Aç$"
+- extendedWaitUntil:
+    visible: "Oyun Parası"
+    timeout: 30000
+- assertVisible: "Temel Paket · oyun parası"
+- assertVisible: "Başlangıç Paketi · oyun parası"
+- assertVisible: "Avantajlı Paket · oyun parası"
+- assertVisible: "Büyük Paket · oyun parası"
+- takeScreenshot: "store-catalog-smoke"

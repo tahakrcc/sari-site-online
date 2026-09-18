@@ -17,6 +17,7 @@ expo-env.d.ts
 *.p12
 *.key
 *.mobileprovision
+/credentials.json
 
 # Metro
 .metro-health-check*
@@ -32,6 +33,8 @@ yarn-error.*
 
 # local env files
 .env*.local
+.admin-portal-credentials.txt
+.admin-portal-password-hash.tmp
 
 # typescript
 *.tsbuildinfo
@@ -53,3 +56,4 @@ backup-artifacts/
 # Build/araç çıktıları — repoya gerekmez
 dist-web/
 graphify-out/
+.vercel

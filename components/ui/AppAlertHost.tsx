@@ -1,21 +1,43 @@
 import { useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 
-import { colors, spacing } from '@/constants/theme';
+import { colors, radius, shadow, spacing } from '@/constants/theme';
 import { AppAlertRequest, subscribeToAppAlerts } from '@/lib/localizedAlert';
-import { AppIcon } from '@/components/ui/AppIcon';
+import { AppIcon, AppIconName } from '@/components/ui/AppIcon';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
+type AlertTone = 'success' | 'danger' | 'warning' | 'info';
+
+function alertTone(request: AppAlertRequest): AlertTone {
+  const text = `${request.title} ${request.message ?? ''}`;
+  if (request.buttons.some((button) => button.style === 'destructive')) return 'warning';
+  if (/yayınlandı|tamamlandı|başarılı|alındı|eklendi|kopyalandı|güncellendi/iu.test(text)) return 'success';
+  if (/başarısız|hata|yüklenemedi|bulunamadı|tamamlanamadı|yayınlanamadı|alınamadı|bağlan/iu.test(text)) return 'danger';
+  if (/uyarı|emin misin|onay|ücret|yetersiz|dolu|kaldır|iptal|çıkış/iu.test(text)) return 'warning';
+  return 'info';
+}
+
+const toneStyles: Record<AlertTone, { color: string; soft: string; label: string; icon: AppIconName }> = {
+  success: { color: colors.success, soft: colors.successSoft, label: 'İŞLEM TAMAMLANDI', icon: 'verified' },
+  danger: { color: colors.danger, soft: '#FFF2F2', label: 'BİR SORUN OLUŞTU', icon: 'warning' },
+  warning: { color: colors.primaryDark, soft: '#FFF9DE', label: 'DİKKAT', icon: 'warning' },
+  info: { color: colors.brandBlue, soft: colors.infoSoft, label: 'SARI ARABA', icon: 'info' },
+};
+
 export function AppAlertHost() {
-  const [request, setRequest] = useState<AppAlertRequest | null>(null);
+  const [queue, setQueue] = useState<AppAlertRequest[]>([]);
 
-  useEffect(() => subscribeToAppAlerts(setRequest), []);
+  useEffect(() => subscribeToAppAlerts((request) => {
+    setQueue((current) => [...current, request]);
+  }), []);
 
+  const request = queue[0];
   if (!request) return null;
 
-  const destructive = request.buttons.some((button) => button.style === 'destructive');
-  const close = () => {
-    setRequest(null);
+  const tone = alertTone(request);
+  const appearance = toneStyles[tone];
+  const dismiss = () => {
+    setQueue((current) => current.slice(1));
     request.options?.onDismiss?.();
   };
 
@@ -24,21 +46,30 @@ export function AppAlertHost() {
       visible
       transparent
       animationType="fade"
+      statusBarTranslucent
+      navigationBarTranslucent
       onRequestClose={() => {
-        if (request.options?.cancelable !== false) close();
+        if (request.options?.cancelable === true) dismiss();
       }}
     >
-      <View style={styles.overlay}>
-        <View style={styles.dialog} accessibilityRole="alert">
-          <View style={[styles.icon, destructive && styles.iconDestructive]}>
+      <View style={styles.overlay} accessibilityViewIsModal>
+        {request.options?.cancelable === true ? (
+          <Pressable
+            accessibilityLabel="Uyarıyı kapat"
+            onPress={dismiss}
+            style={StyleSheet.absoluteFill}
+          />
+        ) : null}
+        <View style={[styles.dialog, { borderTopColor: appearance.color }]} accessibilityRole="alert">
+          <View style={[styles.icon, { borderColor: appearance.color, backgroundColor: appearance.soft }]}>
             <AppIcon
-              name={destructive ? 'warning' : 'info'}
+              name={appearance.icon}
               size={24}
-              color={destructive ? colors.danger : colors.brandBlue}
+              color={appearance.color}
             />
           </View>
-          <Text style={[styles.eyebrow, destructive && styles.eyebrowDestructive]}>
-            {destructive ? 'İŞLEM ONAYI' : 'SARI SİTE ONLINE'}
+          <Text style={[styles.eyebrow, { color: appearance.color }]}>
+            {appearance.label}
           </Text>
           <Text style={styles.title}>{request.title}</Text>
           {request.message ? <Text style={styles.message}>{request.message}</Text> : null}
@@ -51,7 +82,7 @@ export function AppAlertHost() {
                   key={`${button.text ?? 'button'}-${index}`}
                   accessibilityLabel={button.text}
                   onPress={() => {
-                    setRequest(null);
+                    setQueue((current) => current.slice(1));
                     button.onPress?.();
                   }}
                   style={[
@@ -93,6 +124,8 @@ const styles = StyleSheet.create({
     borderTopWidth: 4,
     borderTopColor: colors.primary,
     backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    ...shadow,
   },
   icon: {
     width: 48,
@@ -103,17 +136,15 @@ const styles = StyleSheet.create({
     borderColor: '#CADCE5',
     backgroundColor: '#F4F8FA',
   },
-  iconDestructive: { borderColor: '#E8BABA', backgroundColor: '#FFF5F5' },
   eyebrow: {
     color: colors.brandBlue,
-    fontSize: 8,
+    fontSize: 10,
     fontWeight: '900',
-    letterSpacing: 0.8,
+    letterSpacing: 1,
     marginTop: spacing.lg,
   },
-  eyebrowDestructive: { color: colors.danger },
-  title: { color: colors.ink, fontSize: 19, fontWeight: '900', marginTop: 4 },
-  message: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: spacing.sm },
+  title: { color: colors.ink, fontSize: 20, fontWeight: '900', lineHeight: 26, marginTop: 4 },
+  message: { color: colors.muted, fontSize: 14, lineHeight: 21, marginTop: spacing.sm },
   actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xl },
   actionsStacked: { flexDirection: 'column' },
   button: {
@@ -122,11 +153,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
   },
   cancelButton: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   primaryButton: { backgroundColor: colors.brandBlue },
   destructiveButton: { backgroundColor: colors.danger },
-  buttonText: { fontSize: 10, fontWeight: '900', textAlign: 'center' },
+  buttonText: { fontSize: 12, fontWeight: '900', textAlign: 'center' },
   cancelButtonText: { color: colors.ink },
   primaryButtonText: { color: colors.surface },
 });

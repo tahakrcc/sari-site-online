@@ -23,7 +23,16 @@ export type VehicleOwnershipRecord = {
 export type Vehicle = {
   id: string;
   isListed?: boolean;
-  listingEligibility?: 'eligible' | 'listed' | 'damaged' | 'gallery_deal';
+  listingEligibility?: 'eligible' | 'listed' | 'damaged' | 'gallery_deal' | 'trade_offer';
+  activeGalleryDeal?: {
+    id: string;
+    galleryName: string;
+    status: 'pending' | 'countered';
+    mode: 'outright' | 'consignment';
+    price: number;
+    commissionRate?: number;
+    cancellationFee: number;
+  };
   brand: string;
   model: string;
   trim: string;

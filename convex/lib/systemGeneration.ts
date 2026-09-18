@@ -3,6 +3,10 @@ import type { MutationCtx } from '../_generated/server';
 import { incrementMarketCount } from './aggregations';
 import { synthesizeCondition } from './inspection';
 import { vehiclePartIds } from '../../shared/vehicleParts';
+import { listingPhotoOrder, listingPhotoSequenceFromKey } from '../../shared/listingPhotoOrder';
+import { buildListingSearchTokens } from '../../shared/search';
+import { insertVehicleWithMetrics, recordVehicleOwnerTypeChange, recordVehicleOwnershipChange } from './metrics';
+import { recordOwnershipTransition } from './vehicleOwnershipEvents';
 
 const CITIES = ['İstanbul, Kadıköy', 'İstanbul, Beşiktaş', 'Ankara, Çankaya', 'İzmir, Bornova', 'Bursa, Nilüfer', 'Antalya, Muratpaşa'];
 const COLORS = [{ v: 'graphite', n: 'Grafit Gri' }, { v: 'blue', n: 'Lacivert' }, { v: 'red', n: 'Kırmızı' }, { v: 'white', n: 'Beyaz' }, { v: 'green', n: 'Yeşil' }];
@@ -43,6 +47,7 @@ export async function createSystemListingFromModel(
   model: Doc<'vehicleCatalog'>,
   now: number,
   targetYear?: number,
+  photoSequence?: number,
 ): Promise<{ vehicleGameId: string; listingGameId: string }> {
   const color = pick(COLORS);
   let year = targetYear ?? rnd(2016, 2025);
@@ -60,7 +65,11 @@ export async function createSystemListingFromModel(
   const vehicleGameId = await uniqueVehicleGameId(ctx);
   const categoryLabel = model.category === 'electric' ? 'Elektrikli Araçlar' : model.category === 'suv' ? 'Arazi, SUV & Pickup' : 'Otomobil';
   const condition = synthesizeCondition({ gameId: vehicleGameId, rarity: 'standard', mileage });
-  await ctx.db.insert('vehicles', {
+  const orderedPhotos = listingPhotoOrder(
+    model.photos ?? [],
+    photoSequence ?? listingPhotoSequenceFromKey(vehicleGameId),
+  );
+  await insertVehicleWithMetrics(ctx, {
     gameId: vehicleGameId, brand: model.brand, model: model.model, trim, year, mileage, color: color.v, colorName: color.n,
     fuel: model.defaultFuel, transmission: model.defaultTransmission, marketValue: price, lastSalePrice: price, rarity: 'standard',
     category: model.category, categoryLabel, bodyType: model.bodyType, model3d: model.model3d, usageLabel: `${mileage.toLocaleString('tr-TR')} km`,
@@ -76,12 +85,16 @@ export async function createSystemListingFromModel(
     gameId: listingGameId, vehicleGameId, brand: model.brand, model: model.model, trim, year, mileage, price, location,
     sellerType: 'system', sellerId: 'system-market', sellerName: 'Sistem Pazarı', sellerRating: 5, status: 'active', featured: false,
     fuel: model.defaultFuel, transmission: model.defaultTransmission, color: color.v, category: model.category, categoryLabel,
-    bodyType: model.bodyType, model3d: model.model3d, mediaStorageIds: model.photos?.length ? model.photos : undefined,
-    mediaCount: model.photos?.length || undefined, sellerDeclaration: declarationFromCondition(model.category, condition), usageLabel: `${mileage.toLocaleString('tr-TR')} km`,
+    bodyType: model.bodyType, model3d: model.model3d, mediaStorageIds: orderedPhotos.length ? orderedPhotos : undefined,
+    mediaCount: orderedPhotos.length || undefined, sellerDeclaration: declarationFromCondition(model.category, condition), usageLabel: `${mileage.toLocaleString('tr-TR')} km`,
     postedAtLabel: 'Şimdi', publishedAt: now,
-    searchTokens: `${model.brand} ${model.model} ${trim} ${categoryLabel} ${location} ${listingGameId}`.toLowerCase(),
+    searchTokens: buildListingSearchTokens([
+      listingGameId, vehicleGameId, model.brand, model.model, trim, year, mileage,
+      model.defaultFuel, model.defaultTransmission, color.v, categoryLabel, model.bodyType,
+      location, 'Sistem Pazarı',
+    ]),
   });
-  await incrementMarketCount(ctx, model.brand, model.model, 1, model.category);
+  await incrementMarketCount(ctx, model.brand, model.model, 1, model.category, 'system');
   return { vehicleGameId, listingGameId };
 }
 
@@ -98,24 +111,43 @@ export async function relistDeletionPoolVehicle(
   if (!condition) await ctx.db.insert('vehicleConditions', { vehicleGameId: vehicle.gameId, ...effectiveCondition });
   const price = Math.max(1, Math.round(vehicle.lastSalePrice || vehicle.marketValue || model.baseMarketValue));
   const listingGameId = `system-replenished-${crypto.randomUUID()}`;
+  const ownershipHistory = await recordOwnershipTransition(ctx, {
+    vehicle,
+    eventKey: `${vehicle.gameId}:system_replenishment:${crypto.randomUUID()}`,
+    ownerType: 'system',
+    ownerId: 'system-market',
+    ownerName: 'Sistem Pazarı',
+    acquiredAt: now,
+    acquiredPrice: price,
+    source: 'system_replenishment',
+  });
+  await recordVehicleOwnershipChange(ctx, vehicle, {
+    ownerType: 'system', ownerId: 'system-market', deletionArchiveState: undefined,
+  });
   await ctx.db.patch(vehicle._id, {
     ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı',
     deletionArchiveState: undefined, deletionArchivedAt: undefined, deletionDeadlineAt: undefined,
     deletionTombstoneId: undefined, eligibleForReplenishment: undefined,
-    ownershipHistory: [...vehicle.ownershipHistory, {
-      id: `own-${crypto.randomUUID()}`, ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı', acquiredAt: now, acquiredPrice: price,
-    }],
+    ownershipSummaryVersion: 1,
+    ownershipEventsVersion: 1,
+    ownershipHistory,
   });
+  await recordVehicleOwnerTypeChange(ctx, vehicle.ownerType, 'system');
   const location = pick(CITIES);
+  const orderedPhotos = listingPhotoOrder(model.photos ?? [], listingPhotoSequenceFromKey(listingGameId));
   await ctx.db.insert('listings', {
     gameId: listingGameId, vehicleGameId: vehicle.gameId, brand: vehicle.brand, model: vehicle.model, trim: vehicle.trim,
     year: vehicle.year, mileage: vehicle.mileage, price, location, sellerType: 'system', sellerId: 'system-market', sellerName: 'Sistem Pazarı',
     sellerRating: 5, status: 'active', featured: false, fuel: vehicle.fuel, transmission: vehicle.transmission, color: vehicle.color,
     category: vehicle.category, categoryLabel: vehicle.categoryLabel, bodyType: vehicle.bodyType, model3d: vehicle.model3d,
-    mediaStorageIds: model.photos?.length ? model.photos : undefined, mediaCount: model.photos?.length || undefined,
+    mediaStorageIds: orderedPhotos.length ? orderedPhotos : undefined, mediaCount: orderedPhotos.length || undefined,
     sellerDeclaration: declarationFromCondition(vehicle.category, effectiveCondition), usageLabel: vehicle.usageLabel, postedAtLabel: 'Şimdi', publishedAt: now,
-    searchTokens: `${vehicle.brand} ${vehicle.model} ${vehicle.trim} ${vehicle.categoryLabel ?? ''} ${location} ${listingGameId}`.toLowerCase(),
+    searchTokens: buildListingSearchTokens([
+      listingGameId, vehicle.gameId, vehicle.brand, vehicle.model, vehicle.trim,
+      vehicle.year, vehicle.mileage, vehicle.fuel, vehicle.transmission, vehicle.color,
+      vehicle.categoryLabel, vehicle.bodyType, location, 'Sistem Pazarı',
+    ]),
   });
-  await incrementMarketCount(ctx, vehicle.brand, vehicle.model, 1, vehicle.category);
+  await incrementMarketCount(ctx, vehicle.brand, vehicle.model, 1, vehicle.category, 'system');
   return { vehicleGameId: vehicle.gameId, listingGameId };
 }

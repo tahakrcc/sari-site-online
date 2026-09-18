@@ -1,5 +1,9 @@
-import { useMemo } from 'react';
+import { forwardRef, useImperativeHandle, useMemo, useRef } from 'react';
 import { WebView } from 'react-native-webview';
+import { isAllowedInlineNavigation, safeCssColor, safeInlineJson } from './webViewSecurity';
+import type { StudioHandle } from './WebViewVehicleStudio';
+import { GALLERY_CAR_HEADING } from '@/data/catalog';
+import { GALLERY_ENGINE_SCRIPT } from './generated/webViewVendorScripts';
 
 // Native'de galeri 3D'sini WebView içinde three.js ile gösterir: tier'a göre showroom
 // binası + yükseltmeyle gelen eklentiler (bayraklar, ek bina, lüks iç mekân, tabela) +
@@ -14,6 +18,10 @@ type Props = {
   tier?: 1 | 2 | 3;
   customizationIds?: string[];
   backgroundColor?: string;
+  onPhoto?: (dataUri: string) => void;
+  onReady?: () => void;
+  onError?: (message: string) => void;
+  focusCar?: boolean;
 };
 
 function buildHtml(
@@ -23,35 +31,40 @@ function buildHtml(
   tier: number,
   customizationIds: string[],
   bg: string,
+  focusCar = false,
 ): string {
-  const data = JSON.stringify({
+  const safeBg = safeCssColor(bg, '#0e1013');
+  const data = safeInlineJson({
     cars: carUrls,
     name: name.slice(0, 40),
     mono: (monogram || name.slice(0, 2)).slice(0, 3).toUpperCase(),
     tier,
     cust: customizationIds,
+    focusCar,
+    carHeading: GALLERY_CAR_HEADING,
   });
   return `<!doctype html><html><head>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<style>html,body{margin:0;padding:0;height:100%;overflow:hidden;background:${bg}}#c{width:100%;height:100%;display:block}#err{position:absolute;top:0;left:0;right:0;color:#f88;font:11px monospace;white-space:pre-wrap;padding:8px;z-index:9}</style>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob: https:; connect-src https: blob: data:; worker-src blob:">
+<style>html,body{margin:0;padding:0;height:100%;overflow:hidden;background:${safeBg}}#c{width:100%;height:100%;display:block}#err{position:absolute;top:0;left:0;right:0;color:#f88;font:11px monospace;white-space:pre-wrap;padding:8px;z-index:9}</style>
 <script>
 window.__report=function(m){var d=document.getElementById('err');if(d)d.textContent=String(m);if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage('ERR:'+m);};
 window.addEventListener('error',function(e){window.__report((e&&e.message)||(e&&e.error)||'error');});
 window.addEventListener('unhandledrejection',function(e){window.__report('promise: '+((e&&e.reason&&e.reason.message)||e.reason));});
 </script>
-<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
+<script>${GALLERY_ENGINE_SCRIPT}</script>
 </head><body>
 <div id="err"></div>
 <canvas id="c"></canvas>
-<script type="module">
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+<script>
 try {
+const THREE = window.__SA_THREE__;
+const GLTFLoader = window.__SA_GLTFLoader__;
+const OrbitControls = window.__SA_OrbitControls__;
+const RoomEnvironment = window.__SA_RoomEnvironment__;
 const D = ${data};
 const canvas = document.getElementById('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -60,20 +73,20 @@ renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('${bg}');
+scene.background = new THREE.Color('${safeBg}');
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth/window.innerHeight, 0.1, 400);
-camera.position.set(0, 3.5, 16); // karşıdan (önden) bakış
+camera.position.set(0, D.focusCar ? 2.7 : 3.5, D.focusCar ? 10.5 : 16);
 const controls = new OrbitControls(camera, canvas);
-controls.enablePan = false; controls.enableZoom = false;
+controls.enablePan = false; controls.enableZoom = Boolean(D.focusCar);
 controls.autoRotate = false; // otomatik dönme kapalı
 controls.rotateSpeed = 0.4; // elle çevirme daha yavaş
 controls.enableDamping = true; controls.dampingFactor = 0.1;
 controls.minPolarAngle = Math.PI * 0.28;
 controls.maxPolarAngle = Math.PI/2 - 0.05;
-controls.target.set(0, 2, -6); // bina cephesine odak
+controls.target.set(0, D.focusCar ? 1.1 : 2, D.focusCar ? 1 : -6);
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x505050, 0.7));
 const dir = new THREE.DirectionalLight(0xffffff, 1.2);
@@ -174,16 +187,29 @@ if (cust.includes('annex')){
 // --- vitrin araçları (bina önünde, z=2) ---
 const loader = new GLTFLoader();
 const spacing = 4.5; const cars = D.cars || []; const total = cars.length || 1;
+const showcaseFootprint = total === 1 ? 6.4 : total === 2 ? 5.2 : 4.4;
 cars.forEach((url,i)=>{
   loader.load(url, (gltf)=>{
     const model = gltf.scene;
-    const b = new THREE.Box3().setFromObject(model);
-    const size = b.getSize(new THREE.Vector3()); const center = b.getCenter(new THREE.Vector3());
-    const foot = Math.max(size.x,size.z)||1; const scale = 4.0/foot;
+    let b = new THREE.Box3().setFromObject(model);
+    let size = b.getSize(new THREE.Vector3());
+
+    // VehicleModel ile aynı yön kuralı: önce bütün modellerin uzun eksenini X'e
+    // getir, sonra vitrinin sabit üç çeyrek açısını uygula. Böylece Meshy'den
+    // farklı eksenlerde gelen araçlar vitrinde aynı yönde durur.
+    model.rotation.y = (size.z > size.x ? Math.PI/2 : 0) + D.carHeading;
+    model.updateMatrixWorld(true);
+
+    // Döndürülmüş sınırları yeniden ölç. Eski sınırlara göre merkezlemek bazı
+    // modelleri yana kaydırıyor ve aracın yatay durduğu izlenimini veriyordu.
+    b = new THREE.Box3().setFromObject(model);
+    size = b.getSize(new THREE.Vector3());
+    const center = b.getCenter(new THREE.Vector3());
+    const foot = Math.max(size.x,size.z)||1;
+    const scale = (D.focusCar ? 6.2 : showcaseFootprint)/foot;
     model.scale.setScalar(scale);
     const xPos = (i-(total-1)/2)*spacing;
-    model.position.set(xPos-center.x*scale, -b.min.y*scale, 2-center.z*scale);
-    if (size.z>size.x) model.rotation.y = Math.PI/2;
+    model.position.set(xPos-center.x*scale, -b.min.y*scale, (D.focusCar ? 1 : 2)-center.z*scale);
     scene.add(model);
   }, undefined, ()=>{});
 });
@@ -191,28 +217,52 @@ cars.forEach((url,i)=>{
 function resize(){ renderer.setSize(window.innerWidth,window.innerHeight); camera.aspect=window.innerWidth/window.innerHeight; camera.updateProjectionMatrix(); }
 window.addEventListener('resize', resize);
 function animate(){ requestAnimationFrame(animate); controls.update(); renderer.render(scene,camera); }
+window.__capture=function(){ renderer.render(scene,camera); return renderer.domElement.toDataURL('image/jpeg',0.88); };
 animate();
+requestAnimationFrame(function(){if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage('READY');});
 } catch(e){ window.__report((e&&e.message)||e); }
 </script>
 </body></html>`;
 }
 
-export function WebViewGalleryViewer({ carUrls, galleryName = 'Galeri', monogram = 'SA', tier = 1, customizationIds = [], backgroundColor = '#0e1013' }: Props) {
+export const WebViewGalleryViewer = forwardRef<StudioHandle, Props>(function WebViewGalleryViewer({ carUrls, galleryName = 'Galeri', monogram = 'SA', tier = 1, customizationIds = [], backgroundColor = '#0e1013', onPhoto, onReady, onError, focusCar = false }, ref) {
+  const webRef = useRef<WebView>(null);
   const html = useMemo(
-    () => buildHtml(carUrls.filter(Boolean), galleryName, monogram, tier, customizationIds, backgroundColor),
-    [carUrls, galleryName, monogram, tier, customizationIds, backgroundColor],
+    () => buildHtml(carUrls.filter(Boolean), galleryName, monogram, tier, customizationIds, backgroundColor, focusCar),
+    [carUrls, galleryName, monogram, tier, customizationIds, backgroundColor, focusCar],
   );
+  useImperativeHandle(ref, () => ({
+    capture: () => webRef.current?.injectJavaScript(
+      "(function(){try{var data=window.__capture&&window.__capture();if(data)window.ReactNativeWebView.postMessage(data);else window.ReactNativeWebView.postMessage('ERR:no-capture');}catch(e){window.ReactNativeWebView.postMessage('ERR:'+e);}})();true;",
+    ),
+  }));
   return (
     <WebView
-      originWhitelist={['*']}
+      ref={webRef}
+      originWhitelist={['about:blank']}
       source={{ html }}
+      onShouldStartLoadWithRequest={({ url }) => isAllowedInlineNavigation(url)}
+      onMessage={(event) => {
+        const data = event.nativeEvent.data;
+        if (data?.startsWith('data:image')) onPhoto?.(data);
+        else if (data === 'READY') onReady?.();
+        else if (data?.startsWith('ERR:')) onError?.(data.slice(4));
+      }}
+      onError={(event) => onError?.(event.nativeEvent.description || '3D önizleme yüklenemedi.')}
+      onHttpError={(event) => onError?.(`3D önizleme yüklenemedi (${event.nativeEvent.statusCode}).`)}
       style={{ flex: 1, backgroundColor }}
       scrollEnabled={false}
       bounces={false}
       javaScriptEnabled
       domStorageEnabled
+      setSupportMultipleWindows={false}
+      javaScriptCanOpenWindowsAutomatically={false}
+      mixedContentMode="never"
+      allowFileAccess={false}
+      automaticallyAdjustContentInsets={false}
+      contentInsetAdjustmentBehavior="never"
       allowsInlineMediaPlayback
       androidLayerType="hardware"
     />
   );
-}
+});

@@ -1,4 +1,5 @@
-import { useQuery, useMutation } from 'convex/react';
+import { useEffect, useMemo } from 'react';
+import { useQuery, useMutation, usePaginatedQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { VehicleOffer } from '@/types/offer';
 
@@ -9,6 +10,9 @@ const toVehicleOffer = (offer: any): VehicleOffer => ({
   vehicleId: offer.vehicleGameId,
   createdAt: new Date(offer.createdAt).toISOString(),
   updatedAt: new Date(offer.updatedAt).toISOString(),
+  expiresAt: offer.expiresAt ? new Date(offer.expiresAt).toISOString() : undefined,
+  sellerAcceptedAt: offer.sellerAcceptedAt ? new Date(offer.sellerAcceptedAt).toISOString() : undefined,
+  lastFundsReadyNotifiedAt: offer.lastFundsReadyNotifiedAt ? new Date(offer.lastFundsReadyNotifiedAt).toISOString() : undefined,
   events: offer.events.map((event: any) => ({
     ...event,
     createdAt: new Date(event.createdAt).toISOString(),
@@ -23,19 +27,38 @@ export function useOffersForListing(listingId?: string): VehicleOffer[] {
   return (offers ?? []).map(toVehicleOffer);
 }
 
-export function useMyOffers(): VehicleOffer[] {
-  const offers = useQuery(api.offers.mine);
-  return (offers ?? []).map(toVehicleOffer);
-}
-
 export function useMyOffersState() {
-  const offers = useQuery(api.offers.mine);
-  return { items: (offers ?? []).map(toVehicleOffer), isLoading: offers === undefined };
+  const buyer = usePaginatedQuery(api.offers.mineAsBuyerPaged, {}, { initialNumItems: 30 });
+  const seller = usePaginatedQuery(api.offers.mineAsSellerPaged, {}, { initialNumItems: 30 });
+  useEffect(() => {
+    if (buyer.status === 'CanLoadMore' && buyer.results.length === 0) buyer.loadMore(30);
+  }, [buyer.status, buyer.results.length, buyer.loadMore]);
+  useEffect(() => {
+    if (seller.status === 'CanLoadMore' && seller.results.length === 0) seller.loadMore(30);
+  }, [seller.status, seller.results.length, seller.loadMore]);
+  const items = useMemo(() => {
+    const unique = new Map<string, VehicleOffer>();
+    [...buyer.results, ...seller.results].map(toVehicleOffer).forEach((offer) => unique.set(offer.id, offer));
+    return [...unique.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }, [buyer.results, seller.results]);
+  return {
+    items,
+    isLoading: buyer.status === 'LoadingFirstPage' || seller.status === 'LoadingFirstPage',
+    isLoadingMore: buyer.status === 'LoadingMore' || seller.status === 'LoadingMore',
+    canLoadMore: buyer.status === 'CanLoadMore' || seller.status === 'CanLoadMore',
+    loadMore: () => {
+      if (buyer.status === 'CanLoadMore') buyer.loadMore(30);
+      if (seller.status === 'CanLoadMore') seller.loadMore(30);
+    },
+  };
 }
 
 export function useOfferMutations() {
   const submitOffer = useMutation(api.offers.submit);
   const respondToOffer = useMutation(api.offers.respond);
-  
-  return { submitOffer, respondToOffer };
+  const withdrawOffer = useMutation(api.offers.withdraw);
+  const notifyFundsReady = useMutation(api.offers.notifyFundsReady);
+  const completeAfterFunds = useMutation(api.offers.completeAfterFunds);
+
+  return { submitOffer, respondToOffer, withdrawOffer, notifyFundsReady, completeAfterFunds };
 }

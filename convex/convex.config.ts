@@ -3,7 +3,12 @@ import { v } from 'convex/values';
 
 export default defineApp({
   env: {
-    ADMIN_MFA_ENCRYPTION_KEY: v.optional(v.string()),
+    ADMIN_ACCESS_CODE_SECRET: v.optional(v.string()),
+    ADMIN_LOGIN_CONTEXT_SECRET: v.optional(v.string()),
+    SIGNUP_PROOF_SECRET: v.optional(v.string()),
+    LOCAL_SIGNUP_WITHOUT_PROOF: v.optional(v.string()),
+    ADMIN_PORTAL_USERNAME: v.optional(v.string()),
+    ADMIN_PORTAL_PASSWORD_HASH: v.optional(v.string()),
     APPLE_IAP_ISSUER_ID: v.optional(v.string()),
     APPLE_IAP_KEY_ID: v.optional(v.string()),
     APPLE_IAP_PRIVATE_KEY: v.optional(v.string()),

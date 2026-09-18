@@ -1,7 +1,8 @@
+import { useSafeRouter } from '@/lib/navigation';
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
@@ -9,15 +10,15 @@ import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { BodyConditionSelector } from '@/components/vehicle/BodyConditionSelector';
 import { InspectionComparison } from '@/components/vehicle/InspectionComparison';
-import { ActionButton } from '@/components/ui/ActionButton';
 import { colors, spacing } from '@/constants/theme';
 import { formatMileage, formatPrice } from '@/data/mock';
-import { useMyReports } from '@/hooks/api';
+import { useAnyListing, useInspectionMutations, useMyReports } from '@/hooks/api';
 import { useInspectionTimers, inspectionRemainingMs, INSPECTION_DURATION_MS } from '@/store/inspection';
 import { useListingById, useVehicleById } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
+import { errorMessage } from '@/lib/errors';
 import { calculateInspectionFee } from '@/types/inspection';
-import { createOriginalBodyCondition } from '@/types/market';
+import { createOriginalBodyCondition, type Listing } from '@/types/market';
 
 // Ekranda dönen "canlı" efekt satırları.
 const LIVE_MESSAGES = [
@@ -35,18 +36,25 @@ const LIVE_MESSAGES = [
 
 export default function InspectionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
-  const listing = useListingById(id);
-  const vehicle = useVehicleById(listing?.vehicleId);
+  const router = useSafeRouter();
+  const activeListing = useListingById(id);
+  const anyListing = useAnyListing(id);
+  const listing = activeListing ?? (anyListing as unknown as Listing | undefined);
+  const listingLookupComplete = anyListing !== undefined;
+  const listingIsActive = Boolean(activeListing)
+    || (anyListing as { status?: string } | null | undefined)?.status === 'active';
   const player = usePlayerStore((state) => state.player);
   const reports = useMyReports();
-  const [error] = useState('');
+  const report = reports.find((item) => item.listingId === id && !item.isExpired);
+  const vehicle = useVehicleById(report?.vehicleId ?? listing?.vehicleId);
+  const { beginInspection } = useInspectionMutations();
+  const [error, setError] = useState('');
+  const [isStarting, setIsStarting] = useState(false);
   const [now, setNow] = useState(Date.now());
   const timers = useInspectionTimers((s) => s.active);
   const startTimer = useInspectionTimers((s) => s.start);
   const active = timers[id];
   const inspectionStarted = Boolean(active);
-  const report = reports.find((item) => item.listingId === id && !item.isExpired);
   const fee = calculateInspectionFee(listing?.price ?? 0);
   const conditionCategory = listing?.conditionCategory ?? listing?.category ?? 'automobile';
   const roadVehicle = ['automobile', 'suv', 'electric', 'classic', 'commercial'].includes(conditionCategory);
@@ -79,6 +87,25 @@ export default function InspectionScreen() {
     return () => clearInterval(timer);
   }, [active]);
 
+  const startInspection = async () => {
+    if (!listing || isStarting) return;
+    setError('');
+    setIsStarting(true);
+    try {
+      const request = await beginInspection({ listingGameId: listing.id });
+      if (request.requestId) {
+        const remaining = Math.max(0, request.readyAt - Date.now());
+        const elapsed = Math.max(0, INSPECTION_DURATION_MS - remaining);
+        startTimer(listing.id, request.requestId, Date.now() - elapsed);
+        setNow(Date.now());
+      }
+    } catch (cause) {
+      setError(errorMessage(cause, 'Ekspertiz başlatılamadı. Lütfen tekrar dene.'));
+    } finally {
+      setIsStarting(false);
+    }
+  };
+
   if (!listing || !vehicle) {
     return <View style={styles.screen}><MarketHeader title="Ekspertiz" compact onBack={() => router.back()} /><View style={styles.missing}><Text style={styles.missingTitle}>İlan veya araç kaydı bulunamadı.</Text></View></View>;
   }
@@ -89,10 +116,31 @@ export default function InspectionScreen() {
   const remainingLabel = `${Math.floor(remainingMs / 60000)}:${String(Math.floor((remainingMs % 60000) / 1000)).padStart(2, '0')}`;
   const activeStep = Math.min(inspectionSteps.length - 1, Math.floor((elapsedMs / INSPECTION_DURATION_MS) * inspectionSteps.length));
   const liveMessage = LIVE_MESSAGES[Math.floor(elapsedMs / 2500) % LIVE_MESSAGES.length];
+  const goToListingOrVehicle = () => {
+    if (!report) return;
+    if (listingIsActive) router.dismissTo(`/listing/${id}`);
+    else router.dismissTo(`/vehicle/${report.vehicleId}`);
+  };
 
   return (
     <View style={styles.screen}>
-      <MarketHeader title={report ? 'Ekspertiz Raporu' : 'Ekspertiz'} compact onBack={() => router.back()} />
+      <MarketHeader
+        title={report ? 'Ekspertiz Raporu' : 'Ekspertiz'}
+        compact
+        onBack={() => router.back()}
+        hideActions={Boolean(report)}
+        rightAction={report && listingLookupComplete ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={listingIsActive ? 'İlana git' : 'Araç detayına git'}
+            onPress={goToListingOrVehicle}
+            style={styles.listingLink}
+          >
+            <Text style={styles.listingLinkText}>{listingIsActive ? 'İLANA GİT' : 'ARACA GİT'}</Text>
+            <AppIcon name="right" size={14} color={colors.ink} />
+          </Pressable>
+        ) : undefined}
+      />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.vehicleCard}>
           <View style={styles.vehicleIcon}><AppIcon name="document" size={24} color={colors.brandBlue} /></View>
@@ -135,7 +183,7 @@ export default function InspectionScreen() {
               })}
             </View>
             {error ? <View style={styles.errorBox}><AppIcon name="warning" size={18} color={colors.danger} /><Text style={styles.errorText}>{error}</Text></View> : null}
-            <Text style={styles.finePrint}>Ekspertiz sürüyor; ekranı kapatma. Rapor tamamlandığında otomatik açılır ve ücret o an bakiyenden düşer.</Text>
+            <Text style={styles.finePrint}>Bu ekrandan ayrılabilirsin. Rapor tamamlandığında otomatik açılır ve ücret o an bakiyenden bir kez düşer.</Text>
           </View>
         ) : (
           <>
@@ -153,8 +201,8 @@ export default function InspectionScreen() {
               <View style={styles.paymentLine}><Text style={styles.paymentMeta}>İşlem sonrası</Text><Text style={styles.paymentMetaValue}>{formatPrice(Math.max(0, player.balance - fee))}</Text></View>
             </View>
             {error ? <View style={styles.errorBox}><AppIcon name="warning" size={18} color={colors.danger} /><Text style={styles.errorText}>{error}</Text></View> : null}
-            <Pressable accessibilityLabel="Ekspertizi başlat" disabled={player.balance < fee || vehicle.currentOwner.id === player.id} onPress={() => startTimer(listing.id)} style={[styles.startButton, (player.balance < fee || vehicle.currentOwner.id === player.id) && styles.disabled]}><Text style={styles.startButtonText}>{vehicle.currentOwner.id === player.id ? 'Kendi Aracın İçin Kullanılamaz' : 'Ekspertizi Başlat'}</Text></Pressable>
-            <Text style={styles.finePrint}>Onayladığında ücret bakiyenden düşer ve 25 XP kazanırsın.</Text>
+            <Pressable accessibilityLabel="Ekspertizi başlat" disabled={isStarting || player.balance < fee || vehicle.currentOwner.id === player.id} onPress={startInspection} style={[styles.startButton, (isStarting || player.balance < fee || vehicle.currentOwner.id === player.id) && styles.disabled]}><Text style={styles.startButtonText}>{vehicle.currentOwner.id === player.id ? 'Kendi Aracın İçin Kullanılamaz' : isStarting ? 'Başlatılıyor…' : 'Ekspertizi Başlat'}</Text></Pressable>
+            <Text style={styles.finePrint}>Rapor tamamlandığında ücret bakiyenden bir kez düşer ve 25 XP kazanırsın.</Text>
           </>
         ) : (
           <>
@@ -202,6 +250,8 @@ const formatReportDate = (value: string) => new Intl.DateTimeFormat(runtimeLocal
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
+  listingLink: { minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: spacing.sm, borderRadius: 5, backgroundColor: colors.primary },
+  listingLinkText: { color: colors.ink, fontSize: 8, fontWeight: '900' },
   content: { padding: spacing.lg, paddingBottom: spacing.xxxl },
   vehicleCard: { minHeight: 68, flexDirection: 'row', alignItems: 'center', padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   vehicleIcon: { width: 40, height: 40, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F4F8FA', alignItems: 'center', justifyContent: 'center' },

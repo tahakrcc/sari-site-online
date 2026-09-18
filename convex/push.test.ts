@@ -46,11 +46,11 @@ describe('push delivery receipts', () => {
     const t = convexTest(schema, modules);
     const { playerId, token } = await fixture(t);
     expect(await t.mutation(internal.push.persistTickets, { results: [{ playerId, token, ticketId: 'ticket-1', ok: true }] })).toEqual(['ticket-1']);
-    expect(await t.mutation(internal.push.applyReceipts, { receipts: [{ ticketId: 'ticket-1', ok: false, errorCode: 'DeviceNotRegistered', transient: false }] })).toEqual([]);
+    expect(await t.mutation(internal.push.applyReceipts, { receipts: [{ ticketId: 'ticket-1', ok: false, errorCode: 'DeviceNotRegistered', errorMessage: 'The device is no longer registered', transient: false }] })).toEqual([]);
     await t.run(async (ctx) => {
       expect((await ctx.db.get(playerId))?.pushTokens).toEqual([]);
       const delivery = await ctx.db.query('pushDeliveries').withIndex('by_ticket', (q) => q.eq('ticketId', 'ticket-1')).unique();
-      expect(delivery).toMatchObject({ playerId, token, status: 'receipt_error', receiptAttempts: 1, errorCode: 'DeviceNotRegistered' });
+      expect(delivery).toMatchObject({ playerId, token, status: 'receipt_error', receiptAttempts: 1, errorCode: 'DeviceNotRegistered', errorMessage: 'The device is no longer registered' });
     });
   });
 

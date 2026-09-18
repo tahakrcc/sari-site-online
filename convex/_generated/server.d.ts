@@ -30,7 +30,10 @@ import type { DataModel } from "./dataModel.js";
 type Env = {
   readonly CONVEX_CLOUD_URL: string;
   readonly CONVEX_SITE_URL: string;
-  readonly ADMIN_MFA_ENCRYPTION_KEY: string | undefined;
+  readonly ADMIN_ACCESS_CODE_SECRET: string | undefined;
+  readonly ADMIN_LOGIN_CONTEXT_SECRET: string | undefined;
+  readonly ADMIN_PORTAL_PASSWORD_HASH: string | undefined;
+  readonly ADMIN_PORTAL_USERNAME: string | undefined;
   readonly ADMOB_SSV_AD_UNIT_ID: string | undefined;
   readonly ADMOB_SSV_REWARD_AMOUNT: string | undefined;
   readonly ADMOB_SSV_REWARD_ITEM: string | undefined;
@@ -40,6 +43,8 @@ type Env = {
   readonly APPLE_IAP_PRIVATE_KEY: string | undefined;
   readonly EXPO_ACCESS_TOKEN: string | undefined;
   readonly GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: string | undefined;
+  readonly LOCAL_SIGNUP_WITHOUT_PROOF: string | undefined;
+  readonly SIGNUP_PROOF_SECRET: string | undefined;
 };
 
 /**

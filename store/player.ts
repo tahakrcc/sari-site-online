@@ -34,10 +34,14 @@ const initialPlayer: Player = {
   unlockedProfileFrames: ['standard'],
   xpEvents: [],
   garageContestAwards: [],
-  ownedVehicleIds: [],
+  ownedVehicleCount: 0,
   showcaseVehicleIds: [],
 };
 
 // Convex tek otoritedir. Bu store yalnızca sunucudan gelen profili mevcut ekranlara
 // dağıtan geçici bir istemci görünümüdür; oyun verisi cihazda kalıcılaştırılmaz.
 export const usePlayerStore = create<{ player: Player }>(() => ({ player: initialPlayer }));
+
+export function resetPlayerStore() {
+  usePlayerStore.setState({ player: initialPlayer });
+}

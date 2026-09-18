@@ -1,35 +1,32 @@
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
-import { useQuery } from 'convex/react';
 
 import { useMe, useSyncAchievementsMutation } from '@/hooks/api';
 import { usePlayerStore } from '@/store/player';
 import { Player, ProfileFrame } from '@/types/player';
-import { useLocale } from '@/providers/LocaleProvider';
-import { api } from '@/convex/_generated/api';
 import { colors } from '@/constants/theme';
 import { logBackgroundError } from '@/lib/errors';
+
+type LoadedPlayer = NonNullable<ReturnType<typeof useMe>>;
 
 // Convex'teki otoriter oyuncu profilini yerel zustand store'a yansıtır. Böylece
 // state.player okuyan tüm mevcut ekranlar hiç değişmeden canlı/çok oyunculu veriye geçer.
 // Yazma işlemleri Convex mutation'ları üzerinden yapılır (store action'ları değil).
-export function PlayerSync({ children }: { children: ReactNode }) {
-  const me = useMe();
-  const ownedVehicleIds = useQuery(api.vehicles.myVehicleIds);
+export function PlayerSync({
+  children,
+  me,
+}: {
+  children: ReactNode;
+  me: LoadedPlayer;
+}) {
   const syncAchievements = useSyncAchievementsMutation();
-  const { syncAccountLocale } = useLocale();
-  const [syncedPlayerId, setSyncedPlayerId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (me?.locale) syncAccountLocale(me.locale);
-  }, [me?.locale, syncAccountLocale]);
+  const cachedPlayerId = usePlayerStore((state) => state.player.id);
 
   useEffect(() => {
     if (me) syncAchievements({}).catch((error) => logBackgroundError('achievement-sync', error));
   }, [me?.id, syncAchievements]);
 
   useEffect(() => {
-    if (!me || ownedVehicleIds === undefined) return;
     const player: Player = {
       id: me.id,
       role: me.role as Player['role'],
@@ -57,17 +54,17 @@ export function PlayerSync({ children }: { children: ReactNode }) {
       xpEvents: (me.xpEvents ?? []) as Player['xpEvents'],
       gallery: me.gallery as Player['gallery'],
       garageContestAwards: (me.garageContestAwards ?? []) as Player['garageContestAwards'],
-      ownedVehicleIds,
+      ownedVehicleCount: me.ownedVehicleCount,
       showcaseVehicleIds: me.showcaseVehicleIds,
       locale: me.locale,
       tutorialVersion: me.tutorialVersion,
       tutorialCompletedSteps: me.tutorialCompletedSteps,
     };
     usePlayerStore.setState({ player });
-    setSyncedPlayerId(me.id);
-  }, [me, ownedVehicleIds]);
+  }, [me]);
 
-  if (!me || ownedVehicleIds === undefined || syncedPlayerId !== me.id) {
+  // Profil store'a ilk kez yazılırken yalnızca tek render bekle.
+  if (cachedPlayerId !== me.id) {
     return <View style={styles.loading}><ActivityIndicator color={colors.brandBlue} /></View>;
   }
   return <>{children}</>;

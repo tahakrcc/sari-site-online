@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
@@ -11,7 +11,7 @@ import { useMarketActivity } from '@/hooks/useMarketActivity';
 import { formatRelativeTime } from '@/lib/dateTime';
 
 export default function MarketActivityScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const activity = useMarketActivity();
   const [now, setNow] = useState(Date.now());
 

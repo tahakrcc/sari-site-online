@@ -2,7 +2,7 @@ import { convexTest } from 'convex-test';
 import { describe, expect, it } from 'vitest';
 
 import schema from './schema';
-import { api } from './_generated/api';
+import { api, internal } from './_generated/api';
 import { modules } from './test.setup';
 import {
   formatRecoveryCode,
@@ -10,15 +10,17 @@ import {
   recoveryCodeFormatError,
   RECOVERY_CODE_LENGTH,
 } from '../shared/recoveryCode';
+import { testSignupProof } from './testSignupProof';
 
-const PASSWORD = 'ilkSifre123';
-const NEW_PASSWORD = 'yeniSifre456';
+const PASSWORD = 'ilkSifre123!';
+const NEW_PASSWORD = 'yeniSifre456!';
 
 // Gerçek bir hesap yaratır (kayıt akışının kendisi ile).
 async function signUp(t: ReturnType<typeof convexTest>, username: string) {
+  const verification = await testSignupProof();
   await t.action(api.auth.signIn, {
     provider: 'password',
-    params: { username, password: PASSWORD, flow: 'signUp' },
+    params: { username, password: PASSWORD, flow: 'signUp', ...verification },
   });
   const userId = await t.run(async (ctx) => {
     const accounts = await ctx.db.query('authAccounts').collect();
@@ -44,6 +46,36 @@ describe('kurtarma kodu biçimi', () => {
 });
 
 describe('hesap kurtarma', () => {
+  it('aynı doğrulanmış kodu eşzamanlı olarak yalnızca bir kez tüketir', async () => {
+    const t = convexTest(schema, modules);
+    const userId = await t.run(async (ctx) => {
+      const id = await ctx.db.insert('users', {});
+      await ctx.db.insert('accountRecoveryCodes', {
+        userId: id,
+        codeHash: 'verified-hash',
+        createdAt: Date.now(),
+      });
+      return id;
+    });
+
+    const [first, second] = await Promise.all([
+      t.mutation(internal.accountRecoveryStore.consumeVerifiedCode, {
+        userId,
+        expectedCodeHash: 'verified-hash',
+        consumptionToken: 'first',
+        now: Date.now(),
+      }),
+      t.mutation(internal.accountRecoveryStore.consumeVerifiedCode, {
+        userId,
+        expectedCodeHash: 'verified-hash',
+        consumptionToken: 'second',
+        now: Date.now(),
+      }),
+    ]);
+
+    expect([first, second].filter(Boolean)).toHaveLength(1);
+  });
+
   it('kayıttan sonra bir kez kod verir, ikinci kez vermez', async () => {
     const t = convexTest(schema, modules);
     const { client } = await signUp(t, 'kurtarma1');
@@ -95,7 +127,7 @@ describe('hesap kurtarma', () => {
     const replay = await t.action(api.accountRecovery.resetPasswordWithCode, {
       username: 'kurtarma2',
       recoveryCode: issued.recoveryCode,
-      newPassword: 'baskaSifre789',
+      newPassword: 'baskaSifre789!',
     });
     expect(replay.ok).toBe(false);
   });

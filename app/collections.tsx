@@ -1,7 +1,7 @@
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 import { localAsset } from '@/lib/localAsset';
 
-import { useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
 import { FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
@@ -20,7 +20,7 @@ import { Vehicle, VehicleRarity } from '@/types/vehicle';
 type GallerySummary = ReturnType<typeof usePlayerGalleries>[number];
 
 export default function CollectionsScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const vehicles = useCollectibleVehicles();
   const vehicleIds = vehicles.map(v => v.id);
   const listingsQuery = useQuery(api.listings.activeByVehicleIds, vehicleIds.length > 0 ? { gameIds: vehicleIds } : 'skip');

@@ -27,8 +27,7 @@ describe('admin vehicle catalog', () => {
       const adminPlayerId = await ctx.db.insert('players', player(adminUserId, 'admin'));
       await ctx.db.insert('players', player(playerUserId, 'player'));
       const sessionId = await ctx.db.insert('authSessions', { userId: adminUserId, expirationTime: Date.now() + 86_400_000 });
-      await ctx.db.insert('adminMfaCredentials', { playerId: adminPlayerId, encryptedSecret: 'test', recoveryCodeHashes: [], enabledAt: Date.now(), updatedAt: Date.now() });
-      await ctx.db.insert('adminMfaSessions', { playerId: adminPlayerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 86_400_000, method: 'totp' });
+      await ctx.db.insert('adminWebSessions', { playerId: adminPlayerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 86_400_000 });
       return sessionId;
     });
     const storageId = await t.run((ctx) => ctx.storage.store(new Blob(['glb'], { type: 'model/gltf-binary' })));
@@ -48,9 +47,11 @@ describe('admin vehicle catalog', () => {
     await expect(admin.mutation(api.catalog.addModel, { ...draft, brand: 'test', model: 'car' })).rejects.toThrow('zaten');
     await admin.mutation(api.catalog.addModel, { ...draft, id, model: 'Car Plus', baseMarketValue: 1_200_000 });
 
-    const rows = await admin.query(api.catalog.list, {});
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ model: 'Car Plus', optimizedSize: 3, optimization: 'gltf-transform:webp-1024:no-draco' });
+    const rows = await admin.query(api.catalog.listPaged, {
+      paginationOpts: { cursor: null, numItems: 20 },
+    });
+    expect(rows.page).toHaveLength(1);
+    expect(rows.page[0]).toMatchObject({ model: 'Car Plus', optimizedSize: 3, optimization: 'gltf-transform:webp-1024:no-draco' });
 
     await expect(admin.mutation(api.catalog.removeModel, { id })).resolves.toEqual({ removed: true, modelFileRemoved: true });
     await t.run(async (ctx) => {
@@ -58,5 +59,111 @@ describe('admin vehicle catalog', () => {
       expect(await ctx.db.query('vehicleModels').collect()).toHaveLength(0);
       expect(await ctx.db.system.get('_storage', storageId)).toBeNull();
     });
+  });
+
+  it('pages through more than 500 catalog and model records and resolves one model source', async () => {
+    const t = convexTest(schema, modules);
+    const adminUserId = await t.run((ctx) => ctx.db.insert('users', { email: 'scale-admin' }));
+    const adminSessionId = await t.run(async (ctx) => {
+      const adminPlayerId = await ctx.db.insert('players', player(adminUserId, 'admin'));
+      const sessionId = await ctx.db.insert('authSessions', {
+        userId: adminUserId,
+        expirationTime: Date.now() + 86_400_000,
+      });
+      await ctx.db.insert('adminWebSessions', {
+        playerId: adminPlayerId,
+        authSessionId: sessionId,
+        verifiedAt: Date.now(),
+        verifiedUntil: Date.now() + 86_400_000,
+      });
+      return sessionId;
+    });
+    const storageId = await t.run((ctx) => ctx.storage.store(new Blob(['glb'], { type: 'model/gltf-binary' })));
+    await t.run(async (ctx) => {
+      for (let index = 0; index < 521; index += 1) {
+        const suffix = String(index).padStart(3, '0');
+        const slug = `scale-model-${suffix}`;
+        await ctx.db.insert('vehicleModels', { slug, storageId, updatedAt: 1_000 + index });
+        await ctx.db.insert('vehicleCatalog', {
+          brand: `Brand ${suffix}`,
+          model: `Model ${suffix}`,
+          normalizedKey: `brand ${suffix}__model ${suffix}`,
+          model3d: slug,
+          category: 'automobile',
+          bodyType: 'Sedan',
+          defaultFuel: 'Benzin',
+          defaultTransmission: 'Otomatik',
+          baseMarketValue: 1_000_000 + index,
+          createdAt: 1_000 + index,
+        });
+      }
+    });
+    const admin = t.withIdentity({ subject: `${adminUserId}|${adminSessionId}` });
+
+    let catalogCursor: string | null = null;
+    const catalogIds = new Set<string>();
+    do {
+      const result: {
+        page: Array<{ id: Id<'vehicleCatalog'> }>;
+        isDone: boolean;
+        continueCursor: string;
+      } = await admin.query(api.catalog.listPaged, {
+        paginationOpts: { cursor: catalogCursor, numItems: 73 },
+      });
+      result.page.forEach((row) => catalogIds.add(row.id));
+      catalogCursor = result.isDone ? null : result.continueCursor;
+      if (result.isDone) break;
+    } while (catalogCursor);
+    expect(catalogIds.size).toBe(521);
+
+    let photoCursor: string | null = null;
+    let photoRows = 0;
+    do {
+      const result: {
+        page: Array<{ id: Id<'vehicleCatalog'> }>;
+        isDone: boolean;
+        continueCursor: string;
+      } = await admin.query(api.catalog.listForPhotosPaged, {
+        paginationOpts: { cursor: photoCursor, numItems: 79 },
+        onlyMissing: true,
+      });
+      photoRows += result.page.length;
+      photoCursor = result.isDone ? null : result.continueCursor;
+      if (result.isDone) break;
+    } while (photoCursor);
+    expect(photoRows).toBe(521);
+
+    const catalogSearch = await admin.query(api.catalog.listPaged, {
+      paginationOpts: { cursor: null, numItems: 20 },
+      search: '520',
+    });
+    expect(catalogSearch.page).toHaveLength(1);
+    expect(catalogSearch.page[0]?.model3d).toBe('scale-model-520');
+
+    let modelCursor: string | null = null;
+    const slugs = new Set<string>();
+    do {
+      const result: {
+        page: Array<{ slug: string }>;
+        isDone: boolean;
+        continueCursor: string;
+      } = await admin.query(api.vehicleModels.listPaged, {
+        paginationOpts: { cursor: modelCursor, numItems: 73 },
+      });
+      result.page.forEach((row) => slugs.add(row.slug));
+      modelCursor = result.isDone ? null : result.continueCursor;
+      if (result.isDone) break;
+    } while (modelCursor);
+    expect(slugs.size).toBe(521);
+    expect(slugs.has('scale-model-520')).toBe(true);
+
+    const modelSearch = await admin.query(api.vehicleModels.listPaged, {
+      paginationOpts: { cursor: null, numItems: 20 },
+      search: 'scale-model-520',
+    });
+    expect(modelSearch.page.map((row) => row.slug)).toContain('scale-model-520');
+
+    await expect(t.query(api.vehicleModels.getSource, { slug: ' SCALE-MODEL-520 ' }))
+      .resolves.toMatchObject({ slug: 'scale-model-520', updatedAt: 1_520 });
   });
 });

@@ -7,21 +7,26 @@ import { formatMileage, formatPrice } from "@/data/mock";
 import { Listing } from "@/types/market";
 import { AppIcon } from "./AppIcon";
 import { VehiclePhoto } from "./VehiclePhoto";
-import { useMyFavorites, useWatchlistMutations, usePreviousGarageContestWinner } from "@/hooks/api";
+import { useIsFavoriteListing, useWatchlistMutations, usePreviousGarageContestWinner } from "@/hooks/api";
 import { notifyActionError } from "@/lib/errors";
 import { isListingPromoted, PROMOTION_BADGE_LABEL } from '@/lib/promotion';
 
-type Props = { listing: Listing; onPress: () => void; horizontal?: boolean };
+type Props = { listing: Listing; onPress: () => void; onEdit?: () => void; horizontal?: boolean; now?: number; championId?: string | null };
 
 export const ListingCard = memo(
-  function ListingCard({ listing, onPress, horizontal = false }: Props) {
-    const favorites = useMyFavorites();
-    const isFavorite = favorites.some((item) => item.listingId === listing.id);
-    // Haftalık galeri 1.'si (Convex query tüm kartlarda tekilleştirilir).
-    const weeklyWinner = usePreviousGarageContestWinner();
-    const isChampion = Boolean(weeklyWinner && listing.sellerId === weeklyWinner.winnerPlayerId);
+  function ListingCard({ listing, onPress, onEdit, horizontal = false, now = Date.now(), championId }: Props) {
+    // Ana liste bu bilgiyi kendi tek sunucu cevabında getirir. Kart diğer
+    // ekranlarda kullanıldığında eski tek-ilan sorgusu güvenli fallback'tir.
+    const isFavorite = useIsFavoriteListing(listing.id, listing.isFavorite);
+    // Haftalık galeri 1.'si: championId prop olarak geldiyse (liste ekranı bir kez
+    // okur) sorgu hiç açılmaz; aksi halde tekil kart için güvenli fallback sorgu.
+    const winnerFromQuery = usePreviousGarageContestWinner(championId === undefined);
+    const isChampion = championId !== undefined
+      ? listing.sellerId === championId
+      : Boolean(winnerFromQuery && listing.sellerId === winnerFromQuery.winnerPlayerId);
     const { toggleFavorite } = useWatchlistMutations();
     const [favoriteBusy, setFavoriteBusy] = useState(false);
+    const promoted = isListingPromoted(listing, now);
     const favorite = async () => {
       if (favoriteBusy) return;
       setFavoriteBusy(true);
@@ -52,7 +57,7 @@ export const ListingCard = memo(
               compact
               style={styles.thumbnail}
             />
-            <View style={styles.horizontalContent}>
+            <View style={[styles.horizontalContent, onEdit && styles.horizontalContentWithEdit]}>
               <View style={styles.titleRow}>
                 {isChampion ? <Text style={styles.champion}>♛</Text> : null}
                 <Text style={styles.title} numberOfLines={1}>
@@ -69,7 +74,7 @@ export const ListingCard = memo(
                 {listing.categoryLabel ?? "Otomobil"} · {listing.year} ·{" "}
                 {listing.usageLabel ?? formatMileage(listing.mileage)}
               </Text>
-              {isListingPromoted(listing) ? (
+              {promoted ? (
                 <Text style={styles.promoted}>{PROMOTION_BADGE_LABEL}</Text>
               ) : null}
               <Text style={styles.price}>{formatPrice(listing.price)}</Text>
@@ -79,6 +84,17 @@ export const ListingCard = memo(
               </Text>
             </View>
           </Pressable>
+          {onEdit ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${listing.title ?? `${listing.brand} ${listing.model}`} ilanını düzenle`}
+              onPress={onEdit}
+              style={styles.inlineEdit}
+            >
+              <AppIcon name="settings" size={13} color={colors.brandBlue} />
+              <Text style={styles.inlineEditText}>Düzenle</Text>
+            </Pressable>
+          ) : null}
           <Pressable
             disabled={favoriteBusy}
             accessibilityRole="button"
@@ -88,7 +104,7 @@ export const ListingCard = memo(
             style={[styles.inlineFavorite, favoriteBusy && styles.favoriteBusy]}
           >
             <AppIcon
-              name="heart"
+              name={isFavorite ? "heartFill" : "heart"}
               size={17}
               color={isFavorite ? colors.danger : colors.muted}
             />
@@ -122,7 +138,7 @@ export const ListingCard = memo(
                 {listing.serialNumber ? ` ${listing.serialNumber}` : ""}
               </Text>
             ) : (
-              listing.featured && <Text style={styles.featured}>ÖNE ÇIKAN</Text>
+              promoted && <Text style={styles.featured}>ÖNE ÇIKAN</Text>
             )}
           </View>
           <View style={styles.content}>
@@ -161,7 +177,7 @@ export const ListingCard = memo(
           style={[styles.favorite, favoriteBusy && styles.favoriteBusy]}
         >
           <AppIcon
-            name="heart"
+            name={isFavorite ? "heartFill" : "heart"}
             size={19}
             color={isFavorite ? colors.danger : colors.ink}
           />
@@ -171,7 +187,8 @@ export const ListingCard = memo(
   },
   (previous, next) =>
     previous.listing === next.listing &&
-    previous.horizontal === next.horizontal,
+    previous.horizontal === next.horizontal &&
+    previous.onEdit === next.onEdit,
 );
 
 const styles = StyleSheet.create({
@@ -247,6 +264,23 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  inlineEdit: {
+    position: "absolute",
+    right: spacing.sm,
+    bottom: spacing.sm,
+    zIndex: 2,
+    minHeight: 32,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    paddingHorizontal: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.brandBlue,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+  },
+  inlineEditText: { color: colors.brandBlue, fontSize: 10, fontWeight: "800" },
   favoriteBusy: { opacity: 0.5 },
   horizontal: {
     minHeight: 112,
@@ -280,6 +314,7 @@ const styles = StyleSheet.create({
     paddingLeft: spacing.md,
     paddingRight: 36,
   },
+  horizontalContentWithEdit: { paddingRight: 76 },
   meta: { color: colors.muted, fontSize: 11, marginTop: 4 },
   promoted: {
     color: colors.primaryDark,

@@ -5,7 +5,7 @@ export type PlayerAchievement = {
   unlockedAt?: string;
 };
 
-export type ProfileFrame = 'standard' | 'silver' | 'gold' | 'platinum' | 'legend' | 'admin';
+export type ProfileFrame = 'standard' | 'silver' | 'gold' | 'platinum' | 'legend' | 'master' | 'elite' | 'admin';
 export type { AvatarStyle } from '@/lib/avatarProgression';
 import type { AvatarStyle } from '@/lib/avatarProgression';
 
@@ -59,7 +59,7 @@ export type Player = {
   xpEvents: PlayerXpEvent[];
   gallery?: PlayerGallery;
   garageContestAwards: GarageContestAward[];
-  ownedVehicleIds: string[];
+  ownedVehicleCount: number;
   showcaseVehicleIds: string[];
   locale?: 'tr' | 'en';
   tutorialVersion?: number;

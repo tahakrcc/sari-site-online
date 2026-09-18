@@ -1,18 +1,23 @@
-appId: com.sarisite.online
+appId: com.sariaraba.app
 env:
-  E2E_EMAIL: ${E2E_EMAIL}
+  E2E_USERNAME: ${E2E_USERNAME}
   E2E_PASSWORD: ${E2E_PASSWORD}
 ---
+- clearState
 - launchApp
-- runFlow:
-    when:
-      visible: "TÜRKÇE"
-    commands:
-      - tapOn: "TÜRKÇE"
-- tapOn: "ornek@eposta.com"
-- inputText: ${E2E_EMAIL}
-- tapOn: "En az 10 karakter, harf ve rakam"
-- inputText: ${E2E_PASSWORD}
+- openLink: "exp+sari-araba://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081"
+- runFlow: dismiss-dev-prompts.yaml
+- extendedWaitUntil:
+    visible: "Tekrar hoş geldin"
+    timeout: 60000
+- tapOn: "ornek_kullanici"
+- inputText: ${E2E_USERNAME}
+- tapOn: "^Şifreyi göster$"
+- tapOn:
+    id: "auth-password"
+- setClipboard: "${E2E_PASSWORD}"
+- pasteText
+- hideKeyboard
 - tapOn: "GİRİŞ YAP"
 - assertVisible: "Ana Sayfa"
 - tapOn: "İlanlar"

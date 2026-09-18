@@ -13,13 +13,22 @@ assets/models/
 # Optimize modeller Convex'e yüklenir (scripts/upload-models-prod.sh); bundle'da değil.
 models-dist/
 
+# Mağaza pazarlama görselleri (App Store ekran görüntüleri/konseptleri, ~45MB).
+# Yalnız mağaza listelemesinde kullanılır; uygulama runtime'ında import edilmez
+# (grep ile app/components/hooks/app.json/eas.json'da referans yok — doğrulandı).
+assets/app-store/
+
 # Web/derleme çıktıları (iOS build için gereksiz)
 dist/
 dist-web/
 .expo/
+.convex/
 
-# Ayrı web admin paneli (mobil uygulama bunu import etmez)
-admin/
+# Ayrı web admin paneli (mobil uygulama bunu import etmez). Sonraki iki kural,
+# Expo Router içindeki app/admin ekranını yeniden pakete dahil eder.
+/admin/
+!app/admin/
+!app/admin/**
 
 # Geliştirme/araç dosyaları
 graphify-out/

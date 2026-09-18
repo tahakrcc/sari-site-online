@@ -1,8 +1,9 @@
 import { useId } from 'react';
-import { Platform, StyleSheet, View, ViewStyle } from 'react-native';
-import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
+import { Image, Platform, StyleSheet, View, ViewStyle } from 'react-native';
+import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 
 import { AvatarArt } from '@/components/ui/AvatarArt';
+import { avatarImage } from '@/data/avatarImages';
 import type { AvatarStyle, ProfileFrame } from '@/types/player';
 
 // Metalik çerçeve tanımları. stops: 5 duraklı cilalı metal degradesi
@@ -14,12 +15,15 @@ const FRAMES: Record<Exclude<ProfileFrame, 'standard'>, FrameSpec> = {
   gold: { stops: ['#8A5E08', '#FBDE84', '#D79A12', '#F2C64A', '#6B4600'], rim: '#4A3200', glow: 'rgba(214,155,18,0.4)', sparkle: false },
   platinum: { stops: ['#2A6E88', '#CDEBF6', '#7CC6E2', '#AFE0F1', '#24607A'], rim: '#173F4F', glow: 'rgba(80,199,232,0.4)', sparkle: true },
   legend: { stops: ['#4A1A86', '#E9C878', '#B457F5', '#E77FCF', '#3A1268'], rim: '#25104A', glow: 'rgba(170,90,240,0.5)', sparkle: true },
-  admin: { stops: ['#1A0000', '#FF1A1A', '#8B0000', '#FF4D4D', '#1A0000'], rim: '#0A0000', glow: 'rgba(255,26,26,0.6)', sparkle: true },
+  master: { stops: ['#073B4C', '#5EE6D0', '#118A8C', '#B8FFF1', '#052B36'], rim: '#031F28', glow: 'rgba(45,210,190,0.55)', sparkle: true },
+  elite: { stops: ['#17191D', '#F3F6F8', '#951D2A', '#FF4054', '#24272D'], rim: '#111318', glow: 'rgba(231,39,64,0.68)', sparkle: true },
+  admin: { stops: ['#160E02', '#FFF0A3', '#C88608', '#FFD75A', '#0B0802'], rim: '#221500', glow: 'rgba(255,196,45,0.7)', sparkle: true },
 };
 
 export function PlayerAvatar({ style: avatarStyle, frame = 'standard', size = 64 }: { style?: AvatarStyle | string; frame?: ProfileFrame | string; size?: number }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const specialVehicle = avatarStyle?.startsWith('vehicle:') ? specialVehiclePalette(avatarStyle) : null;
+  const portrait = avatarImage(avatarStyle);
   const spec = frame !== 'standard' ? (FRAMES[frame as Exclude<ProfileFrame, 'standard'>] ?? null) : null;
   // Çerçeveli avatar KARE (köşe boşluğu/kart beyazlığı olmasın); çerçevesiz yuvarlak.
   const outerRadius = spec ? Math.max(2, Math.round(size * 0.05)) : size * 0.26;
@@ -54,20 +58,102 @@ export function PlayerAvatar({ style: avatarStyle, frame = 'standard', size = 64
             </View>
             <View style={[styles.specialStar, { backgroundColor: specialVehicle.accent }]} />
           </>
+        ) : portrait ? (
+          <Image source={portrait} resizeMode="cover" style={styles.portrait} />
         ) : (
           <AvatarArt style={avatarStyle} />
         )}
       </View>
 
-      {spec ? <FrameSvg uid={uid} spec={spec} size={size} radius={outerRadius} stroke={stroke} /> : null}
+      {spec ? frame === 'admin'
+        ? <AdminFrameSvg uid={uid} size={size} radius={outerRadius} stroke={stroke} />
+        : <FrameSvg uid={uid} frame={frame as Exclude<ProfileFrame, 'standard' | 'admin'>} spec={spec} size={size} radius={outerRadius} stroke={stroke} />
+      : null}
     </View>
+  );
+}
+
+// Yöneticiye özel siyah-altın çerçeve. Alt plaka avatar görseline değil
+// çerçeveye aittir; bu sayede yönetici avatarı değişse bile TK imzası korunur.
+function AdminFrameSvg({ uid, size, radius, stroke }: { uid: string; size: number; radius: number; stroke: number }) {
+  const outer = Math.max(1, stroke * 0.38);
+  const inner = Math.max(0.8, stroke * 0.14);
+  const plaqueX = size * 0.29;
+  const plaqueY = size * 0.775;
+  const plaqueW = size * 0.42;
+  const plaqueH = size * 0.19;
+  const corner = size * 0.18;
+  const edge = stroke * 0.48;
+
+  return (
+    <Svg width={size} height={size} style={StyleSheet.absoluteFill} pointerEvents="none">
+      <Defs>
+        <LinearGradient id={`adminMetal${uid}`} x1="0" y1="0" x2="1" y2="1">
+          <Stop offset="0" stopColor="#4A2A00" />
+          <Stop offset="0.18" stopColor="#FFF3A6" />
+          <Stop offset="0.42" stopColor="#C88708" />
+          <Stop offset="0.68" stopColor="#FFE47A" />
+          <Stop offset="1" stopColor="#5B3400" />
+        </LinearGradient>
+        <LinearGradient id={`adminDark${uid}`} x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor="#252018" />
+          <Stop offset="0.52" stopColor="#080705" />
+          <Stop offset="1" stopColor="#201406" />
+        </LinearGradient>
+        <RadialGradient id={`adminSpark${uid}`} cx="0.5" cy="0.5" r="0.5">
+          <Stop offset="0" stopColor="#FFFFFF" stopOpacity="1" />
+          <Stop offset="0.32" stopColor="#FFF2A0" stopOpacity="0.9" />
+          <Stop offset="1" stopColor="#FFCC32" stopOpacity="0" />
+        </RadialGradient>
+      </Defs>
+
+      {/* Ana metal gövde ve iç parlak çizgi */}
+      <Rect x={outer / 2} y={outer / 2} width={size - outer} height={size - outer} rx={radius} fill="none" stroke="#130D04" strokeWidth={outer} />
+      <Rect x={stroke / 2} y={stroke / 2} width={size - stroke} height={size - stroke} rx={Math.max(2, radius - stroke * 0.1)} fill="none" stroke={`url(#adminMetal${uid})`} strokeWidth={stroke} />
+      <Rect x={stroke + inner / 2} y={stroke + inner / 2} width={size - stroke * 2 - inner} height={size - stroke * 2 - inner} rx={Math.max(1, radius - stroke)} fill="none" stroke="#FFF0A0" strokeOpacity="0.7" strokeWidth={inner} />
+
+      {/* Dört köşedeki yönetici işlemeleri */}
+      <Path d={`M ${edge} ${corner} L ${edge} ${edge} L ${corner} ${edge}`} fill="none" stroke="#FFF0A0" strokeWidth={inner} strokeLinecap="round" />
+      <Path d={`M ${size - corner} ${edge} L ${size - edge} ${edge} L ${size - edge} ${corner}`} fill="none" stroke="#FFF0A0" strokeWidth={inner} strokeLinecap="round" />
+      <Path d={`M ${edge} ${size - corner} L ${edge} ${size - edge} L ${corner} ${size - edge}`} fill="none" stroke="#C88708" strokeWidth={inner} strokeLinecap="round" />
+      <Path d={`M ${size - corner} ${size - edge} L ${size - edge} ${size - edge} L ${size - edge} ${size - corner}`} fill="none" stroke="#C88708" strokeWidth={inner} strokeLinecap="round" />
+
+      {/* Üst merkezde sade yönetici mührü */}
+      <Path
+        d={`M ${size * 0.5} ${size * 0.012} L ${size * 0.565} ${size * 0.075} L ${size * 0.5} ${size * 0.14} L ${size * 0.435} ${size * 0.075} Z`}
+        fill={`url(#adminMetal${uid})`}
+        stroke="#332000"
+        strokeWidth={Math.max(0.7, size * 0.012)}
+      />
+      <Circle cx={size * 0.5} cy={size * 0.075} r={Math.max(1, size * 0.018)} fill="#101010" stroke="#FFF0A0" strokeWidth={Math.max(0.5, size * 0.007)} />
+
+      {/* Çerçeveye sabitlenen TK isim plakası */}
+      <Rect x={plaqueX - size * 0.012} y={plaqueY + size * 0.014} width={plaqueW + size * 0.024} height={plaqueH} rx={size * 0.045} fill="#050403" opacity="0.72" />
+      <Rect x={plaqueX} y={plaqueY} width={plaqueW} height={plaqueH} rx={size * 0.04} fill={`url(#adminDark${uid})`} stroke={`url(#adminMetal${uid})`} strokeWidth={Math.max(1, size * 0.022)} />
+      <Rect x={plaqueX + size * 0.025} y={plaqueY + size * 0.025} width={plaqueW - size * 0.05} height={plaqueH - size * 0.05} rx={size * 0.022} fill="none" stroke="#FFF0A0" strokeOpacity="0.42" strokeWidth={Math.max(0.5, size * 0.007)} />
+      <Circle cx={plaqueX + size * 0.035} cy={plaqueY + plaqueH / 2} r={Math.max(0.8, size * 0.012)} fill="#FFD75A" />
+      <Circle cx={plaqueX + plaqueW - size * 0.035} cy={plaqueY + plaqueH / 2} r={Math.max(0.8, size * 0.012)} fill="#FFD75A" />
+      <SvgText
+        x={size / 2}
+        y={plaqueY + plaqueH * 0.7}
+        fill="#FFE681"
+        fontSize={size * 0.105}
+        fontWeight="900"
+        letterSpacing={size * 0.018}
+        textAnchor="middle"
+      >TK</SvgText>
+
+      {/* Metalin ışık yakaladığı küçük noktalar */}
+      <Circle cx={edge} cy={edge} r={Math.max(1.5, stroke * 0.48)} fill={`url(#adminSpark${uid})`} />
+      <Circle cx={size - edge} cy={edge} r={Math.max(1.5, stroke * 0.48)} fill={`url(#adminSpark${uid})`} />
+    </Svg>
   );
 }
 
 // Metalik çerçeveyi SVG ile çizer. Eş merkezli şeritlerle kabartma (bevel):
 // dış koyu kenar → cilalı metal bandı → beyaz iç highlight → iç koyu kenar.
 // Üstte hafif gloss yansıması, üst seviyelerde köşe pırıltıları.
-function FrameSvg({ uid, spec, size, radius, stroke }: { uid: string; spec: FrameSpec; size: number; radius: number; stroke: number }) {
+function FrameSvg({ uid, frame, spec, size, radius, stroke }: { uid: string; frame: Exclude<ProfileFrame, 'standard' | 'admin'>; spec: FrameSpec; size: number; radius: number; stroke: number }) {
   // Belirli bir inset ve strokeWidth için eş merkezli yuvarlatılmış dikdörtgen.
   const ring = (inset: number, sw: number, color: string, opacity = 1) => (
     <Rect
@@ -130,8 +216,78 @@ function FrameSvg({ uid, spec, size, radius, stroke }: { uid: string; spec: Fram
       {spec.sparkle
         ? corners.map(([cx, cy], i) => <Circle key={i} cx={cx} cy={cy} r={sparkleR} fill={`url(#sp${uid})`} />)
         : null}
+      <FrameOrnaments uid={uid} frame={frame} size={size} stroke={stroke} />
     </Svg>
   );
+}
+
+function FrameOrnaments({ uid, frame, size, stroke }: { uid: string; frame: Exclude<ProfileFrame, 'standard' | 'admin'>; size: number; stroke: number }) {
+  const e = stroke * 0.52;
+  const c = size * 0.17;
+  const thin = Math.max(0.65, size * 0.009);
+  const diamond = (cx: number, cy: number, r: number, fill: string, outline: string) => (
+    <Path d={`M ${cx} ${cy - r} L ${cx + r} ${cy} L ${cx} ${cy + r} L ${cx - r} ${cy} Z`} fill={fill} stroke={outline} strokeWidth={thin} />
+  );
+
+  if (frame === 'silver') {
+    return <>
+      {[e, size - e].flatMap((x) => [e, size - e].map((y) => <Circle key={`${x}-${y}`} cx={x} cy={y} r={Math.max(1, size * 0.021)} fill="#DCE5EA" stroke="#53636C" strokeWidth={thin} />))}
+      <Path d={`M ${c} ${e} H ${size - c} M ${c} ${size - e} H ${size - c}`} stroke="#F8FCFE" strokeOpacity="0.72" strokeWidth={thin} strokeLinecap="round" />
+    </>;
+  }
+
+  if (frame === 'gold') {
+    const leaf = (x: number, y: number, flip: number) => `M ${x} ${y} Q ${x + flip * size * 0.035} ${y - size * 0.055}, ${x + flip * size * 0.07} ${y - size * 0.015} Q ${x + flip * size * 0.035} ${y + size * 0.015}, ${x} ${y} Z`;
+    return <>
+      <Path d={leaf(size * 0.43, e, -1)} fill="#FFF1A1" stroke="#8D5E00" strokeWidth={thin} />
+      <Path d={leaf(size * 0.57, e, 1)} fill="#FFF1A1" stroke="#8D5E00" strokeWidth={thin} />
+      {diamond(size / 2, e, size * 0.032, '#FFE36E', '#7A4E00')}
+      <Path d={`M ${e} ${c} L ${e} ${e} L ${c} ${e} M ${size - c} ${size - e} L ${size - e} ${size - e} L ${size - e} ${size - c}`} fill="none" stroke="#FFF5BD" strokeWidth={thin * 1.3} />
+    </>;
+  }
+
+  if (frame === 'platinum') {
+    return <>
+      {diamond(e, e, size * 0.038, '#E8FBFF', '#347E98')}
+      {diamond(size - e, e, size * 0.038, '#E8FBFF', '#347E98')}
+      {diamond(e, size - e, size * 0.038, '#8FD8EF', '#255B70')}
+      {diamond(size - e, size - e, size * 0.038, '#8FD8EF', '#255B70')}
+      <Path d={`M ${c} ${e} L ${size * 0.36} ${e} L ${size * 0.42} ${stroke * 1.25} M ${size - c} ${e} L ${size * 0.64} ${e} L ${size * 0.58} ${stroke * 1.25}`} fill="none" stroke="#F4FEFF" strokeWidth={thin} />
+    </>;
+  }
+
+  if (frame === 'legend') {
+    return <>
+      {diamond(e, e, size * 0.05, '#F3B9FF', '#5A217F')}
+      {diamond(size - e, e, size * 0.05, '#FFD976', '#663586')}
+      {diamond(e, size - e, size * 0.05, '#FFD976', '#663586')}
+      {diamond(size - e, size - e, size * 0.05, '#F3B9FF', '#5A217F')}
+      <Path d={`M ${size * 0.39} ${e} L ${size * 0.44} ${stroke * 1.35} L ${size * 0.5} ${e} L ${size * 0.56} ${stroke * 1.35} L ${size * 0.61} ${e}`} fill="none" stroke="#FFE98B" strokeWidth={thin * 1.2} strokeLinejoin="round" />
+    </>;
+  }
+
+  if (frame === 'master') {
+    const node = (cx: number, cy: number) => <Path d={`M ${cx} ${cy - size * 0.035} L ${cx + size * 0.031} ${cy - size * 0.017} L ${cx + size * 0.031} ${cy + size * 0.017} L ${cx} ${cy + size * 0.035} L ${cx - size * 0.031} ${cy + size * 0.017} L ${cx - size * 0.031} ${cy - size * 0.017} Z`} fill="#83F6E3" stroke="#073E45" strokeWidth={thin} />;
+    return <>
+      {node(e, e)}{node(size - e, e)}{node(e, size - e)}{node(size - e, size - e)}
+      <Path d={`M ${c} ${e} H ${size * 0.37} L ${size * 0.42} ${stroke * 1.3} H ${size * 0.58} L ${size * 0.63} ${e} H ${size - c}`} fill="none" stroke="#C4FFF5" strokeWidth={thin * 1.15} strokeLinecap="round" />
+      <Circle cx={size / 2} cy={e} r={Math.max(1, size * 0.018)} fill="#052E37" stroke="#B8FFF1" strokeWidth={thin} />
+    </>;
+  }
+
+  const plaqueX = size * 0.27;
+  const plaqueY = size * 0.79;
+  const plaqueW = size * 0.46;
+  const plaqueH = size * 0.16;
+  return <>
+    <Path d={`M ${e} ${c} L ${e} ${e} L ${c} ${e} L ${c - size * 0.045} ${stroke * 1.35} L ${stroke * 1.35} ${c - size * 0.045} Z`} fill="#B51F31" stroke="#F5F7FA" strokeWidth={thin} />
+    <Path d={`M ${size - c} ${e} L ${size - e} ${e} L ${size - e} ${c} L ${size - stroke * 1.35} ${c - size * 0.045} L ${size - c + size * 0.045} ${stroke * 1.35} Z`} fill="#B51F31" stroke="#F5F7FA" strokeWidth={thin} />
+    <Path d={`M ${e} ${size - c} L ${e} ${size - e} L ${c} ${size - e} L ${c - size * 0.045} ${size - stroke * 1.35} L ${stroke * 1.35} ${size - c + size * 0.045} Z`} fill="#5F101B" stroke="#C8CDD2" strokeWidth={thin} />
+    <Path d={`M ${size - c} ${size - e} L ${size - e} ${size - e} L ${size - e} ${size - c} L ${size - stroke * 1.35} ${size - c + size * 0.045} L ${size - c + size * 0.045} ${size - stroke * 1.35} Z`} fill="#5F101B" stroke="#C8CDD2" strokeWidth={thin} />
+    <Rect x={plaqueX} y={plaqueY} width={plaqueW} height={plaqueH} rx={size * 0.025} fill="#15171B" stroke="#F0F3F5" strokeWidth={Math.max(0.8, size * 0.013)} />
+    <Path d={`M ${plaqueX + size * 0.025} ${plaqueY} H ${plaqueX + plaqueW - size * 0.025}`} stroke="#FF4054" strokeWidth={Math.max(1, size * 0.018)} />
+    <SvgText x={size / 2} y={plaqueY + plaqueH * 0.72} fill="#FF5366" fontSize={size * 0.072} fontWeight="900" letterSpacing={size * 0.008} textAnchor="middle">ELİT</SvgText>
+  </>;
 }
 
 function glowStyle(color: string): ViewStyle {
@@ -154,6 +310,7 @@ function specialVehiclePalette(value: string) {
 const styles = StyleSheet.create({
   outer: { overflow: 'visible' },
   canvas: { overflow: 'hidden', alignItems: 'center' },
+  portrait: { width: '100%', height: '100%' },
   specialGlow: { position: 'absolute', width: '115%', height: '22%', top: '12%', opacity: 0.22, transform: [{ rotate: '-15deg' }] },
   carBody: { position: 'absolute' },
   carCabin: { position: 'absolute', width: '46%', height: '65%', left: '24%', top: '-45%', borderTopLeftRadius: 8, borderTopRightRadius: 8, opacity: 0.9 },

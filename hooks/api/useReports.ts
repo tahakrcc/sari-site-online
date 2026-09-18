@@ -2,10 +2,6 @@ import { useMutation, useQuery, usePaginatedQuery } from 'convex/react';
 
 import { api } from '@/convex/_generated/api';
 
-export function useOpenReports() {
-  return useQuery(api.reports.openReports) ?? [];
-}
-
 export function useMyModerationReports() {
   const listing = usePaginatedQuery(api.reports.myListingReportsPaged, {}, { initialNumItems: 20 });
   const content = usePaginatedQuery(api.reports.myContentReportsPaged, {}, { initialNumItems: 20 });
@@ -31,7 +27,5 @@ export function useDidReportContent(targetType: 'profile' | 'gallery', targetPla
 export function useReportMutations() {
   const submitReport = useMutation(api.reports.submit);
   const submitContentReport = useMutation(api.reports.submitContent);
-  const markListingReportReviewed = useMutation(api.reports.markListingReviewed);
-  const markContentReportReviewed = useMutation(api.reports.markContentReviewed);
-  return { submitReport, submitContentReport, markListingReportReviewed, markContentReportReviewed };
+  return { submitReport, submitContentReport };
 }

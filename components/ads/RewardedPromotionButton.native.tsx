@@ -5,8 +5,25 @@ import mobileAds, { AdEventType, AdsConsent, RewardedAd, RewardedAdEventType, Te
 
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { api } from '@/convex/_generated/api';
+import { userFacingErrorMessage } from '@/lib/errorPresentation';
 
 type Props = { listingGameId?: string; disabled?: boolean; onMessage: (message: string, success?: boolean) => void; style?: any; children?: ReactNode | ((busy: boolean) => ReactNode) };
+
+// AdMob/UMP ham (çoğunlukla İngilizce) hatalarını kullanıcı dostu Türkçe mesaja çevirir.
+// Zaten Türkçe olan kendi mesajlarımıza dokunmaz.
+function friendlyAdError(message: string): string {
+  const raw = message.toLowerCase();
+  if (raw.includes('no form') || raw.includes("publisher's account") || raw.includes('account configuration') || raw.includes('consent')) {
+    return 'Reklam altyapısı henüz tamamlanmadı (AdMob yapılandırması). Öne çıkarma kısa süre içinde aktifleşecek; şimdilik paket hakkını kullanabilirsin.';
+  }
+  if (raw.includes('no fill') || raw.includes('no ad')) {
+    return 'Şu anda gösterilecek reklam bulunamadı. Paket hakkın varsa onu kullanabilir veya biraz sonra reklamı yeniden deneyebilirsin.';
+  }
+  if (raw.includes('network') || raw.includes('timeout') || raw.includes('internet')) {
+    return 'Bağlantı sorunu nedeniyle reklam yüklenemedi. Bağlantını kontrol edip tekrar dene.';
+  }
+  return userFacingErrorMessage(message, 'Reklam şu anda başlatılamadı. Biraz sonra tekrar dene.');
+}
 
 export function RewardedPromotionButton({ listingGameId, disabled, onMessage, style, children }: Props) {
   const createIntent = useMutation(api.ads.createRewardIntent);
@@ -14,7 +31,30 @@ export function RewardedPromotionButton({ listingGameId, disabled, onMessage, st
   const [nonce, setNonce] = useState<string>();
   const [pollNow, setPollNow] = useState(Date.now());
   const [busy, setBusy] = useState(false);
+  const [adClosed, setAdClosed] = useState(false);
   const earnedRef = useRef(false);
+  const cleanupRef = useRef<() => void>(() => {});
+  const verificationTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mountedRef = useRef(true);
+  const messageRef = useRef(onMessage);
+  messageRef.current = onMessage;
+
+  const finish = (message?: string, success = false) => {
+    cleanupRef.current();
+    clearTimeout(verificationTimerRef.current);
+    if (!mountedRef.current) return;
+    setBusy(false); setNonce(undefined);
+    if (message) messageRef.current(message, success);
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cleanupRef.current();
+      clearTimeout(verificationTimerRef.current);
+    };
+  }, []);
   const intentStatus = useQuery(api.ads.intentStatus, nonce ? { nonce, refreshKey: Math.floor(pollNow / 2_000) } : 'skip');
 
   useEffect(() => {
@@ -24,48 +64,79 @@ export function RewardedPromotionButton({ listingGameId, disabled, onMessage, st
   }, [nonce]);
 
   useEffect(() => {
+    // SSV may complete while the full-screen ad is still visible. Keep its
+    // close listener alive and show the result only after returning to the app.
+    if (!nonce || !adClosed) return;
     if (intentStatus?.state === 'completed') {
-      setBusy(false); setNonce(undefined); onMessage('İlanınız 3 saatliğine öne çıkarıldı.', true);
+      finish('İlanınızın öne çıkarma süresine 3 saat eklendi.', true);
     } else if (intentStatus?.state === 'expired') {
-      setBusy(false); setNonce(undefined); onMessage('Reklam doğrulaması zamanında ulaşmadı. Bakiyeniz veya hakkınız etkilenmedi.');
+      finish();
     }
-  }, [intentStatus?.state, onMessage]);
+  }, [intentStatus?.state, adClosed, nonce]);
 
   const start = async () => {
-    if (!listingGameId || busy || disabled) return;
+    if (!listingGameId || busy || nonce || disabled) return;
     let createdNonce: string | undefined;
-    setBusy(true); earnedRef.current = false; onMessage('Reklam hazırlanıyor…');
+    setBusy(true); setAdClosed(false); earnedRef.current = false;
+    const cancelPending = () => {
+      if (createdNonce) void cancelIntent({ nonce: createdNonce }).catch(() => {});
+    };
+    // Opt-in for registered test devices using our own SSV-configured ad unit.
+    const sampleAd = __DEV__ && process.env.EXPO_PUBLIC_ADMOB_SSV_TEST !== '1';
     try {
-      const { nonce: nextNonce, accountToken } = await createIntent({ listingGameId });
-      createdNonce = nextNonce;
-      setNonce(nextNonce);
-      await AdsConsent.gatherConsent({ tagForUnderAgeOfConsent: false });
+      if (__DEV__ && !sampleAd) await mobileAds().setRequestConfiguration({ testDeviceIdentifiers: ['EMULATOR'] });
+      // UMP can fail when no form is configured or when a previous consent
+      // response must be reused. Its own guidance says an ad request should
+      // still be attempted with the consent state from the prior session.
+      await AdsConsent.gatherConsent({ tagForUnderAgeOfConsent: false }).catch((error: unknown) => {
+        console.log('[ad-consent-warning]', error instanceof Error ? error.message : String(error));
+      });
       await mobileAds().initialize();
+      if (!mountedRef.current) return;
+      // Google's sample unit demonstrates playback, not our live SSV reward flow.
+      // Never reserve a real promotion right for a sample ad.
+      const intent = sampleAd ? undefined : await createIntent({ listingGameId });
+      createdNonce = intent?.nonce;
+      if (!mountedRef.current) { cancelPending(); return; }
+      setNonce(createdNonce);
       const productionUnit = Platform.OS === 'ios' ? process.env.EXPO_PUBLIC_ADMOB_REWARDED_IOS : process.env.EXPO_PUBLIC_ADMOB_REWARDED_ANDROID;
-      const adUnitId = __DEV__ ? TestIds.REWARDED : productionUnit;
+      const adUnitId = sampleAd ? TestIds.REWARDED : productionUnit;
       if (!adUnitId) throw new Error('Bu sürümde reklam birimi yapılandırılmamış.');
       const ad = RewardedAd.createForAdRequest(adUnitId, {
         requestNonPersonalizedAdsOnly: true,
-        serverSideVerificationOptions: { userId: accountToken, customData: nextNonce },
+        ...(intent ? { serverSideVerificationOptions: { userId: intent.accountToken, customData: intent.nonce } } : {}),
       });
-      const unsubLoaded = ad.addAdEventListener(RewardedAdEventType.LOADED, () => ad.show());
-      const unsubEarned = ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => { earnedRef.current = true; onMessage('Reklam izlendi; sunucu doğrulaması bekleniyor…'); });
+      let loadTimer: ReturnType<typeof setTimeout>;
+      const fail = (message: string) => { cancelPending(); finish(friendlyAdError(message)); };
+      const unsubLoaded = ad.addAdEventListener(RewardedAdEventType.LOADED, () => {
+        clearTimeout(loadTimer);
+        void ad.show().catch(() => fail('Reklam gösterilemedi. Lütfen tekrar deneyin.'));
+      });
+      const unsubEarned = ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => { earnedRef.current = true; });
       const unsubClosed = ad.addAdEventListener(AdEventType.CLOSED, () => {
-        unsubLoaded(); unsubEarned(); unsubClosed(); unsubError();
-        if (!earnedRef.current) { void cancelIntent({ nonce: nextNonce }); setBusy(false); setNonce(undefined); onMessage('Reklam tamamlanmadı; öne çıkarma hakkı kullanılmadı.'); }
+        cleanupRef.current();
+        setAdClosed(true);
+        if (!earnedRef.current) { fail('Reklam tamamlanmadı; öne çıkarma hakkı kullanılmadı.'); return; }
+        if (sampleAd) { finish(); return; }
+        // Continue checking silently for late SSV approval, without a delay popup.
+        verificationTimerRef.current = setTimeout(() => {
+          if (mountedRef.current) setBusy(false);
+        }, 30_000);
       });
       const unsubError = ad.addAdEventListener(AdEventType.ERROR, (error) => {
-        unsubLoaded(); unsubEarned(); unsubClosed(); unsubError(); void cancelIntent({ nonce: nextNonce }); setBusy(false); setNonce(undefined); onMessage(error.message || 'Reklam yüklenemedi.');
+        fail(error.message || 'Reklam yüklenemedi.');
       });
+      cleanupRef.current = () => { clearTimeout(loadTimer); unsubLoaded(); unsubEarned(); unsubClosed(); unsubError(); };
+      loadTimer = setTimeout(() => fail('Reklam yüklenemedi. Lütfen tekrar deneyin.'), 30_000);
       ad.load();
     } catch (error) {
-      if (createdNonce) void cancelIntent({ nonce: createdNonce });
-      setBusy(false); setNonce(undefined); onMessage(error instanceof Error ? error.message : 'Reklam başlatılamadı.');
+      cancelPending();
+      finish(friendlyAdError(error instanceof Error ? error.message : 'Reklam başlatılamadı.'));
     }
   };
 
   return (
-    <Pressable accessibilityLabel="3 saat öne çıkarmak için reklam izle" disabled={!listingGameId || disabled || busy} onPress={start} style={style || [styles.button, (!listingGameId || disabled || busy) && styles.disabled]}>
+    <Pressable accessibilityLabel="3 saat öne çıkarmak için reklam izle" disabled={!listingGameId || disabled || busy || !!nonce} onPress={start} style={style || [styles.button, (!listingGameId || disabled || busy || !!nonce) && styles.disabled]}>
       {typeof children === 'function' ? children(busy) : children || <Text style={styles.text}>{busy ? 'Reklam doğrulanıyor…' : 'Reklam İzle · 3 Saat Öne Çıkar'}</Text>}
     </Pressable>
   );

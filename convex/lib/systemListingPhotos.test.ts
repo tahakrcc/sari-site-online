@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { systemListingCameraPoses, systemListingPhotoCount } from '../../lib/systemListingPhotos';
+import { cameraOrbitForPosition, systemListingCameraPoses, systemListingPhotoCount } from '../../lib/systemListingPhotos';
 
 describe('system listing photography', () => {
   it('creates a deterministic four-photo set', () => {
@@ -14,5 +14,11 @@ describe('system listing photography', () => {
   it('does not repeat a camera angle in one listing', () => {
     const poses = systemListingCameraPoses('SSO-A82F-7821');
     expect(new Set(poses.map((pose) => pose.join(','))).size).toBe(poses.length);
+  });
+
+  it('converts every studio position to a distinct model-viewer orbit', () => {
+    const orbits = systemListingCameraPoses('SSO-A82F-7821').map(cameraOrbitForPosition);
+    expect(new Set(orbits).size).toBe(4);
+    expect(orbits.every((orbit) => orbit.endsWith('deg auto'))).toBe(true);
   });
 });

@@ -1,14 +1,31 @@
 import { v } from 'convex/values';
 import { mutation, query, internalMutation } from './_generated/server';
-import { paginationOptsValidator } from 'convex/server';
+import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 import { internal } from './_generated/api';
 import { Doc } from './_generated/dataModel';
 import { currentPlayer, requirePlayer } from './lib/players';
 import { assertPlayersCanInteract, blockedPlayerIds } from './lib/blocks';
 import { GALLERY_CONTEST_REWARDS, getContestWeek } from './lib/contest';
+import { levelUpBonus } from './lib/leveling';
+import { applyXpAndPatch } from './lib/playerXp';
+import { notifyLevelUp } from './lib/trade';
+import { insertNotification } from './lib/commonCounters';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const fmt = (value: number) => new Intl.NumberFormat('tr-TR').format(value);
+const SCORE_VERSION = 1;
+const SCORE_BACKFILL_KEY = 'contest_scores_v1';
+const SCORE_BACKFILL_PAGE_SIZE = 500;
+const SCORE_BACKFILL_STALE_MS = 5 * 60 * 1_000;
+const entryClientValidator = v.object({
+  id: v.id('contestEntries'),
+  playerId: v.id('players'),
+  playerName: v.string(),
+  galleryName: v.string(),
+  showcaseVehicleIds: v.array(v.string()),
+  score: v.number(),
+  joinedAt: v.string(),
+});
 
 function rankingKey(score: number, joinedAt: number) {
   const inverseTime = 9_999_999_999_999 - Math.min(9_999_999_999_999, Math.max(0, Math.floor(joinedAt)));
@@ -22,6 +39,15 @@ function scoreEntry(entry: Doc<'contestEntries'>) {
 // En son sonuçlanmış haftanın gerçek şampiyonu.
 export const previousWinner = query({
   args: {},
+  returns: v.union(v.null(), v.object({
+    weekKey: v.string(),
+    winnerPlayerId: v.id('players'),
+    winnerName: v.string(),
+    galleryName: v.string(),
+    voteCount: v.number(),
+    vehicleId: v.string(),
+    finalizedAt: v.string(),
+  })),
   handler: async (ctx) => {
     const results = await ctx.db.query('contestResults').withIndex('by_finalized').order('desc').take(1);
     const result = results[0];
@@ -39,17 +65,31 @@ export const previousWinner = query({
 
 // Bu haftanın yarışma durumu + girişli oyuncunun katılımı/oyu.
 export const current = query({
-  args: {},
-  handler: async (ctx) => {
-    const now = Date.now();
-    const week = getContestWeek(now);
+  args: { weekStart: v.number() },
+  returns: v.object({
+    weekKey: v.string(),
+    startsAt: v.string(),
+    endsAt: v.string(),
+    ended: v.boolean(),
+    rewards: v.array(v.object({ rank: v.number(), amount: v.number(), xp: v.number(), title: v.string() })),
+    myEntryId: v.union(v.id('contestEntries'), v.null()),
+    myVoteEntryId: v.union(v.id('contestEntries'), v.null()),
+    winner: v.optional(v.object({
+      playerId: v.id('players'),
+      playerName: v.string(),
+      galleryName: v.string(),
+      score: v.number(),
+      vehicleId: v.optional(v.string()),
+    })),
+  }),
+  handler: async (ctx, args) => {
+    const week = getContestWeek(args.weekStart);
     const player = await currentPlayer(ctx);
-    const ended = now >= week.endsAt;
-    const [myVote, myEntry, winner] = player ? await Promise.all([
+    const ended = false;
+    const [myVote, myEntry] = player ? await Promise.all([
       ctx.db.query('contestVotes').withIndex('by_week_voter', (q) => q.eq('weekKey', week.weekKey).eq('voterId', player._id)).unique(),
       ctx.db.query('contestEntries').withIndex('by_week_and_playerId', (q) => q.eq('weekKey', week.weekKey).eq('playerId', player._id)).unique(),
-      ctx.db.query('contestEntries').withIndex('by_week_and_rankingKey', (q) => q.eq('weekKey', week.weekKey)).order('desc').first(),
-    ]) : [null, null, await ctx.db.query('contestEntries').withIndex('by_week_and_rankingKey', (q) => q.eq('weekKey', week.weekKey)).order('desc').first()];
+    ]) : [null, null];
     return {
       weekKey: week.weekKey,
       startsAt: iso(week.startsAt),
@@ -58,21 +98,22 @@ export const current = query({
       rewards: GALLERY_CONTEST_REWARDS.map((reward) => ({ ...reward })),
       myEntryId: myEntry?._id ?? null,
       myVoteEntryId: myVote?.entryId ?? null,
-      winner: ended && winner ? { playerId: winner.playerId, playerName: winner.playerName, galleryName: winner.galleryName, score: scoreEntry(winner), vehicleId: winner.showcaseVehicleIds[0] } : undefined,
+      winner: undefined,
     };
   },
 });
 
 export const entriesPaged = query({
-  args: { paginationOpts: paginationOptsValidator },
+  args: { paginationOpts: paginationOptsValidator, weekStart: v.number() },
+  returns: paginationResultValidator(entryClientValidator),
   handler: async (ctx, args) => {
-    const week = getContestWeek(Date.now());
+    const week = getContestWeek(args.weekStart);
     const player = await currentPlayer(ctx);
-    const blockedIds = player ? await blockedPlayerIds(ctx, player._id) : new Set<string>();
     const page = await ctx.db.query('contestEntries')
       .withIndex('by_week_and_rankingKey', (q) => q.eq('weekKey', week.weekKey))
       .order('desc')
       .paginate(args.paginationOpts);
+    const blockedIds = player ? await blockedPlayerIds(ctx, player._id, page.page.map((entry) => entry.playerId)) : new Set<string>();
     return {
       ...page,
       page: page.page.filter((entry) => !blockedIds.has(entry.playerId)).map((entry) => ({
@@ -90,6 +131,7 @@ export const entriesPaged = query({
 
 export const join = mutation({
   args: {},
+  returns: v.null(),
   handler: async (ctx) => {
     const player = await requirePlayer(ctx);
     const week = getContestWeek(Date.now());
@@ -99,7 +141,7 @@ export const join = mutation({
     const existing = await ctx.db.query('contestEntries')
       .withIndex('by_week_and_playerId', (q) => q.eq('weekKey', week.weekKey).eq('playerId', player._id))
       .unique();
-    if (existing) return;
+    if (existing) return null;
     const joinedAt = Date.now();
     await ctx.db.insert('contestEntries', {
       weekKey: week.weekKey,
@@ -109,14 +151,17 @@ export const join = mutation({
       showcaseVehicleIds: player.showcaseVehicleIds.slice(0, 3),
       baseVoteCount: 0,
       score: 0,
+      scoreVersion: SCORE_VERSION,
       rankingKey: rankingKey(0, joinedAt),
       joinedAt,
     });
+    return null;
   },
 });
 
 export const vote = mutation({
   args: { entryId: v.id('contestEntries') },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
     if (player.level < 5) throw new Error('Oy kullanmak için en az Seviye 5 olmalısınız.');
@@ -134,6 +179,7 @@ export const vote = mutation({
     await ctx.db.insert('contestVotes', { weekKey: week.weekKey, entryId: args.entryId, voterId: player._id, createdAt: Date.now() });
     const score = scoreEntry(entry) + 1;
     await ctx.db.patch(entry._id, { score, rankingKey: rankingKey(score, entry.joinedAt) });
+    return null;
   },
 });
 
@@ -147,6 +193,14 @@ export const finalizeDue = internalMutation({
     // tarihsel katılım/vote tabloları yeniden okunmaz.
     const previousWeek = getContestWeek(now - 7 * 24 * 60 * 60 * 1000);
     const weekKey = previousWeek.weekKey;
+    const scoreBackfill = await ctx.db
+      .query('contestScoreBackfillState')
+      .withIndex('by_key', (q) => q.eq('key', SCORE_BACKFILL_KEY))
+      .unique();
+    if (scoreBackfill?.status !== 'completed') {
+      await ctx.scheduler.runAfter(0, internal.garageContest.backfillScores, {});
+      return { weekKey, finalized: false, participantCount: 0 };
+    }
     const existingResult = await ctx.db
       .query('contestResults')
       .withIndex('by_week', (q) => q.eq('weekKey', weekKey))
@@ -174,21 +228,28 @@ export const finalizeDue = internalMutation({
       if (!player) continue;
       const awards = player.garageContestAwards ?? [];
       if (awards.some((award) => award.weekKey === weekKey)) continue;
-      await ctx.db.patch(player._id, {
-        balance: player.balance + reward.amount,
-        garageContestAwards: [
-          { weekKey, rank: reward.rank, title: reward.title, expiresAt: now + 7 * 24 * 60 * 60 * 1000 },
-          ...awards,
-        ],
-      });
-      await ctx.db.insert('notifications', {
+      const xpResult = await applyXpAndPatch(
+        ctx,
+        player,
+        [{ reason: 'achievement', label: `${reward.title}: ${reward.rank}. sıra`, amount: reward.xp }],
+        (xp) => ({
+          balance: player.balance + reward.amount + levelUpBonus(player.level, xp.level),
+          garageContestAwards: [
+            { weekKey, rank: reward.rank, title: reward.title, expiresAt: now + 7 * 24 * 60 * 60 * 1000 },
+            ...awards,
+          ],
+        }),
+      );
+      const bonus = levelUpBonus(player.level, xpResult.level);
+      await insertNotification(ctx, {
         playerId: player._id,
         type: 'gallery_contest_reward',
         title: `${reward.rank}. sıra galeri ödülü`,
-        message: `${placement.galleryName}, haftalık oylamayı ${reward.rank}. sırada tamamladı. ${fmt(reward.amount)} ₺ hesabına eklendi.`,
+        message: `${placement.galleryName}, haftalık oylamayı ${reward.rank}. sırada tamamladı. ${fmt(reward.amount)} ₺ ve ${fmt(reward.xp)} XP hesabına eklendi.`,
         read: false,
         createdAt: now,
       });
+      await notifyLevelUp(ctx, player._id, xpResult.level, bonus, now);
     }
     return { weekKey, finalized: true, participantCount: ranked.length };
   },
@@ -196,15 +257,123 @@ export const finalizeDue = internalMutation({
 
 export const backfillScores = internalMutation({
   args: { cursor: v.optional(v.string()) },
+  returns: v.object({ processed: v.number(), completed: v.boolean() }),
   handler: async (ctx, args) => {
-    const page = await ctx.db.query('contestEntries').paginate({ cursor: args.cursor ?? null, numItems: 50 });
-    for (const entry of page.page) {
-      if (entry.score !== undefined && entry.rankingKey) continue;
-      const votes = await ctx.db.query('contestVotes').withIndex('by_entryId', (q) => q.eq('entryId', entry._id)).take(10_000);
-      const score = entry.baseVoteCount + votes.length;
-      await ctx.db.patch(entry._id, { score, rankingKey: rankingKey(score, entry.joinedAt) });
+    const now = Date.now();
+    let state = await ctx.db
+      .query('contestScoreBackfillState')
+      .withIndex('by_key', (q) => q.eq('key', SCORE_BACKFILL_KEY))
+      .unique();
+    if (state?.status === 'completed') return { processed: 0, completed: true };
+    if (!state) {
+      const id = await ctx.db.insert('contestScoreBackfillState', {
+        key: SCORE_BACKFILL_KEY,
+        status: 'running',
+        cursor: args.cursor,
+        scanCompleted: false,
+        pendingJobs: 0,
+        processedEntries: 0,
+        updatedAt: now,
+      });
+      state = await ctx.db.get(id);
+      if (!state) throw new Error('Yarışma sayaç geçişi başlatılamadı.');
     }
-    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.garageContest.backfillScores, { cursor: page.continueCursor });
-    return { processed: page.page.length, completed: page.isDone };
+    const page = await ctx.db.query('contestEntries').paginate({ cursor: state.cursor ?? null, numItems: 25 });
+    let pendingJobs = state.pendingJobs;
+    for (const entry of page.page) {
+      if (entry.scoreVersion === SCORE_VERSION && entry.score !== undefined && entry.rankingKey) continue;
+      const job = await ctx.db
+        .query('contestScoreBackfillJobs')
+        .withIndex('by_entryId', (q) => q.eq('entryId', entry._id))
+        .unique();
+      if (!job) {
+        await ctx.db.insert('contestScoreBackfillJobs', {
+          entryId: entry._id,
+          status: 'queued',
+          countedVotes: 0,
+          processedVotes: 0,
+          updatedAt: now,
+        });
+        pendingJobs += 1;
+        await ctx.scheduler.runAfter(0, internal.garageContest.processScoreBackfill, { entryId: entry._id });
+      } else if (job.status !== 'completed' && (job.status === 'queued' || now - job.updatedAt >= SCORE_BACKFILL_STALE_MS)) {
+        await ctx.db.patch(job._id, { status: 'running', updatedAt: now });
+        await ctx.scheduler.runAfter(0, internal.garageContest.processScoreBackfill, { entryId: entry._id });
+      }
+    }
+    const completed = page.isDone && pendingJobs === 0;
+    await ctx.db.patch(state._id, {
+      status: completed ? 'completed' : 'running',
+      cursor: page.isDone ? undefined : page.continueCursor,
+      scanCompleted: page.isDone,
+      pendingJobs,
+      processedEntries: state.processedEntries + page.page.length,
+      updatedAt: now,
+      completedAt: completed ? now : undefined,
+    });
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.garageContest.backfillScores, {});
+    return { processed: page.page.length, completed };
+  },
+});
+
+export const processScoreBackfill = internalMutation({
+  args: { entryId: v.id('contestEntries') },
+  returns: v.object({ processed: v.number(), completed: v.boolean() }),
+  handler: async (ctx, args) => {
+    const [entry, job] = await Promise.all([
+      ctx.db.get(args.entryId),
+      ctx.db.query('contestScoreBackfillJobs').withIndex('by_entryId', (q) => q.eq('entryId', args.entryId)).unique(),
+    ]);
+    if (!entry || !job || job.status === 'completed') return { processed: 0, completed: true };
+
+    const page = await ctx.db
+      .query('contestVotes')
+      .withIndex('by_entryId', (q) => q.eq('entryId', entry._id))
+      .paginate({ cursor: job.cursor ?? null, numItems: SCORE_BACKFILL_PAGE_SIZE });
+    const countedVotes = job.countedVotes + page.page.length;
+    const processedVotes = job.processedVotes + page.page.length;
+    const now = Date.now();
+
+    if (page.isDone) {
+      const score = entry.baseVoteCount + countedVotes;
+      await ctx.db.patch(entry._id, {
+        score,
+        scoreVersion: SCORE_VERSION,
+        rankingKey: rankingKey(score, entry.joinedAt),
+      });
+      await ctx.db.patch(job._id, {
+        status: 'completed',
+        cursor: undefined,
+        countedVotes,
+        processedVotes,
+        updatedAt: now,
+        completedAt: now,
+      });
+      const state = await ctx.db
+        .query('contestScoreBackfillState')
+        .withIndex('by_key', (q) => q.eq('key', SCORE_BACKFILL_KEY))
+        .unique();
+      if (state && state.status !== 'completed') {
+        const pendingJobs = Math.max(0, state.pendingJobs - 1);
+        const completed = state.scanCompleted && pendingJobs === 0;
+        await ctx.db.patch(state._id, {
+          pendingJobs,
+          status: completed ? 'completed' : 'running',
+          updatedAt: now,
+          completedAt: completed ? now : state.completedAt,
+        });
+      }
+      return { processed: page.page.length, completed: true };
+    }
+
+    await ctx.db.patch(job._id, {
+      status: 'running',
+      cursor: page.continueCursor,
+      countedVotes,
+      processedVotes,
+      updatedAt: now,
+    });
+    await ctx.scheduler.runAfter(0, internal.garageContest.processScoreBackfill, { entryId: entry._id });
+    return { processed: page.page.length, completed: false };
   },
 });

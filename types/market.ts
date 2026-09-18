@@ -16,6 +16,9 @@ export type SellerVehicleDeclaration = {
 };
 
 export type Listing = {
+  kind?: 'emergency';
+  emergencyStartsAt?: number;
+  emergencyEndsAt?: number;
   id: string;
   vehicleId: string;
   title?: string;
@@ -32,6 +35,8 @@ export type Listing = {
   sellerRating: number;
   postedAt: string;
   photoUrls?: string[];
+  /** Liste sorgularında sunucunun toplu olarak hesapladığı favori durumu. */
+  isFavorite?: boolean;
   publishedAt?: string;
   fuel: string;
   transmission: string;

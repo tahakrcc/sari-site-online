@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { useQuery, useMutation } from 'convex/react';
+import { useMemo } from 'react';
+import { usePaginatedQuery, useMutation } from 'convex/react';
 
 import { api } from '../../../convex/_generated/api';
 
@@ -11,7 +12,9 @@ const ACTIONS: { id: Resolution['action']; label: string }[] = [
 ];
 
 export function Moderation() {
-  const reports = useQuery(api.reports.openReports);
+  const listingPage = usePaginatedQuery(api.reports.openListingReportsPaged, {}, { initialNumItems: 30 });
+  const contentPage = usePaginatedQuery(api.reports.openContentReportsPaged, {}, { initialNumItems: 30 });
+  const reports = useMemo(() => [...listingPage.results, ...contentPage.results].sort((a, b) => b.createdAt - a.createdAt), [listingPage.results, contentPage.results]);
   const markListingReviewed = useMutation(api.reports.markListingReviewed);
   const markContentReviewed = useMutation(api.reports.markContentReviewed);
   const forceRemove = useMutation(api.admin.forceRemoveListing);
@@ -29,7 +32,7 @@ export function Moderation() {
 
   return (
     <>
-      {reports === undefined ? <p className="muted">Yükleniyor…</p> : reports.length === 0 ? <p className="muted">Açık şikâyet yok.</p> : (
+      {listingPage.status === 'LoadingFirstPage' || contentPage.status === 'LoadingFirstPage' ? <p className="muted">Yükleniyor…</p> : reports.length === 0 ? <p className="muted">Açık şikâyet yok.</p> : (
         <div className="list-col">
           {reports.map((r) => {
             const res = get(r.id);
@@ -71,6 +74,7 @@ export function Moderation() {
           })}
         </div>
       )}
+      {listingPage.status === 'CanLoadMore' || contentPage.status === 'CanLoadMore' ? <button className="btn load-more" onClick={() => { if (listingPage.status === 'CanLoadMore') listingPage.loadMore(30); if (contentPage.status === 'CanLoadMore') contentPage.loadMore(30); }}>Daha fazla şikâyet yükle</button> : null}
       {msg ? <p className={msg.includes('✓') ? 'ok' : 'error'}>{msg}</p> : null}
     </>
   );

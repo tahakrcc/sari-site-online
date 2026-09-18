@@ -1,14 +1,15 @@
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
 import { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { colors, spacing } from '@/constants/theme';
 import { districtsFor, formatLocation, provinces } from '@/data/locations';
-import { useLocale } from '@/providers/LocaleProvider';
 
 type Props = {
   value?: string;
@@ -20,8 +21,7 @@ type Props = {
 };
 
 export function LocationPicker({ value, onChange, label = 'KONUM', accessibilityLabel = 'Konum seç', provinceOnly = false, placeholder = 'İl ve ilçe seç' }: Props) {
-  const { locale } = useLocale();
-  const tr = locale === 'tr';
+  const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<'province' | 'district'>('province');
   const [province, setProvince] = useState('');
@@ -32,6 +32,10 @@ export function LocationPicker({ value, onChange, label = 'KONUM', accessibility
     const q = query.trim().toLocaleLowerCase(runtimeLocaleTag());
     return q ? provinces.filter((p) => p.toLocaleLowerCase(runtimeLocaleTag()).includes(q)) : provinces;
   }, [query]);
+  const filteredDistricts = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase(runtimeLocaleTag());
+    return q ? districts.filter((district) => district.toLocaleLowerCase(runtimeLocaleTag()).includes(q)) : districts;
+  }, [districts, query]);
 
   const openPicker = () => { setStep('province'); setProvince(''); setQuery(''); setOpen(true); };
   const pickProvince = (p: string) => {
@@ -56,25 +60,23 @@ export function LocationPicker({ value, onChange, label = 'KONUM', accessibility
         <AppIcon name="right" size={14} color={colors.subtle} />
       </Pressable>
 
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <View style={styles.overlay}>
-          <View style={styles.sheet}>
+      <Modal visible={open} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setOpen(false)}>
+        <KeyboardAvoidingView behavior="padding" automaticOffset style={styles.overlay}>
+          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>
             <View style={styles.header}>
               {step === 'district' ? <Pressable accessibilityRole="button" accessibilityLabel="İl seçimine dön" onPress={() => setStep('province')} style={styles.back}><AppIcon name="back" size={18} color={colors.surface} /></Pressable> : null}
-              <Text style={styles.headerTitle}>{step === 'province' ? (tr ? 'İl Seç' : 'Select Province') : `${province} · ${tr ? 'İlçe Seç' : 'Select District'}`}</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel={tr ? 'Kapat' : 'Close'} onPress={() => setOpen(false)}><Text style={styles.close}>{tr ? 'Kapat' : 'Close'}</Text></Pressable>
+              <Text style={styles.headerTitle}>{step === 'province' ? 'İl Seç' : `${province} · İlçe Seç`}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Kapat" onPress={() => setOpen(false)}><Text style={styles.close}>Kapat</Text></Pressable>
             </View>
-            {step === 'province' ? (
-              <View style={styles.search}><AppIcon name="search" size={15} color={colors.muted} /><TextInput accessibilityLabel={tr ? 'İl ara' : 'Search province'} value={query} onChangeText={setQuery} placeholder={tr ? 'İl ara' : 'Search province'} placeholderTextColor={colors.subtle} style={styles.searchInput} /></View>
-            ) : null}
-            <ScrollView contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled">
+            <View style={styles.search}><AppIcon name="search" size={15} color={colors.muted} /><TextInput accessibilityLabel={step === 'province' ? 'İl ara' : 'İlçe ara'} value={query} onChangeText={setQuery} returnKeyType="done" placeholder={step === 'province' ? 'İl ara' : 'İlçe ara'} placeholderTextColor={colors.subtle} style={styles.searchInput} /></View>
+            <ScrollView contentContainerStyle={styles.list} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'} keyboardShouldPersistTaps="handled">
               {step === 'province'
                 ? filteredProvinces.map((p) => <Pressable accessibilityRole="button" key={p} accessibilityLabel={`${p} ili`} onPress={() => pickProvince(p)} style={styles.row}><Text style={styles.rowText}>{p}</Text><AppIcon name="right" size={13} color={colors.subtle} /></Pressable>)
-                : [<Pressable accessibilityRole="button" key="__all" accessibilityLabel={`${province} ${tr ? 'tümü' : 'all'}`} onPress={() => pickDistrict(undefined)} style={styles.row}><Text style={[styles.rowText, styles.allText]}>{tr ? `Tüm ${province}` : `All ${province}`}</Text></Pressable>,
-                   ...districts.map((d) => <Pressable accessibilityRole="button" key={d} accessibilityLabel={`${d} ilçesi`} onPress={() => pickDistrict(d)} style={styles.row}><Text style={styles.rowText}>{d}</Text></Pressable>)]}
+                : [<Pressable accessibilityRole="button" key="__all" accessibilityLabel={`${province} tümü`} onPress={() => pickDistrict(undefined)} style={styles.row}><Text style={[styles.rowText, styles.allText]}>Tüm {province}</Text></Pressable>,
+                   ...filteredDistricts.map((d) => <Pressable accessibilityRole="button" key={d} accessibilityLabel={`${d} ilçesi`} onPress={() => pickDistrict(d)} style={styles.row}><Text style={styles.rowText}>{d}</Text></Pressable>)]}
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -91,7 +93,7 @@ const styles = StyleSheet.create({
   back: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { flex: 1, color: colors.surface, fontSize: 14, fontWeight: '900' },
   close: { color: '#BDBDBD', fontSize: 11, fontWeight: '700' },
-  search: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, margin: spacing.md, marginBottom: 0, paddingHorizontal: spacing.md, height: 42, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  search: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, margin: spacing.md, marginBottom: 0, paddingHorizontal: spacing.md, minHeight: 44, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   searchInput: { flex: 1, height: '100%', color: colors.text, fontSize: 12 },
   list: { padding: spacing.md },
   row: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.md, borderBottomWidth: 1, borderBottomColor: '#EEEEEE' },

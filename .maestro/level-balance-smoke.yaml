@@ -1,0 +1,25 @@
+appId: com.sariaraba.app
+---
+- launchApp
+- openLink: "sariaraba://profile/level"
+- runFlow:
+    when:
+      visible: "^Aç$"
+    commands:
+      - tapOn: "^Aç$"
+- extendedWaitUntil:
+    visible: "Seviye ve XP"
+    timeout: 30000
+- scrollUntilVisible:
+    element: "Başarılı araç satın alma"
+    direction: UP
+    timeout: 30000
+- assertVisible: "+260–360 XP"
+- scrollUntilVisible:
+    element: "İleri Seviye Hedefleri"
+    direction: DOWN
+    timeout: 30000
+- assertVisible: "Usta Galerici unvanı ve Usta Çerçevesi"
+- assertVisible: "Piyasa İmparatoru unvanı ve Elit Çerçeve"
+- assertVisible: "Efsane Galerici unvanı ve özel rozet"
+- takeScreenshot: "level-balance-smoke"

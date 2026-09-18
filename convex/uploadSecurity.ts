@@ -12,9 +12,11 @@ import { MAX_RAW_MODEL_BYTES } from './lib/vehicleModelPolicy';
 export const UPLOAD_INTENT_TTL_MS = 15 * 60 * 1000;
 export const UNCLAIMED_MEDIA_TTL_MS = 24 * 60 * 60 * 1000;
 export const LISTING_UPLOAD_CONCURRENT_LIMIT = 12;
-export const LISTING_UPLOAD_DAILY_LIMIT = 40;
 export const ADMIN_UPLOAD_CONCURRENT_LIMIT = 20;
-export const ADMIN_UPLOAD_DAILY_LIMIT = 120;
+// Bir yönetim bakım turu en fazla 100 sistem ilanı × 4 fotoğraf üretebilir.
+// Yönetici koduyla korunan admin araçlarının katalog fotoğraflarıyla aynı gün çalışmasına
+// da yer bırak; oyuncu yükleme kotası bundan bağımsız ve 40 olarak kalır.
+export const ADMIN_UPLOAD_DAILY_LIMIT = 1_000;
 const CLEANUP_BATCH = 100;
 
 export const adminUploadPurposeValidator = v.union(
@@ -33,7 +35,7 @@ function cleanTargetKey(value: string): string {
 export async function createAdminUploadIntent(ctx: MutationCtx, purpose: AdminUploadPurpose, targetKeyValue: string) {
   const admin = await requireAdmin(ctx);
   const authSessionId = await getAuthSessionId(ctx);
-  if (!authSessionId) throw new Error('ADMIN_MFA_REQUIRED');
+  if (!authSessionId) throw new Error('ADMIN_ACCESS_CODE_REQUIRED');
   const now = Date.now();
   const recent = await ctx.db
     .query('adminUploadIntents')
@@ -200,7 +202,7 @@ export async function consumeAdminImages(
   storageIds: Id<'_storage'>[],
 ) {
   const sessionId = await getAuthSessionId(ctx);
-  if (!sessionId) throw new Error('ADMIN_MFA_REQUIRED');
+  if (!sessionId) throw new Error('ADMIN_ACCESS_CODE_REQUIRED');
   const unique = new Set(storageIds);
   if (storageIds.length < 1 || storageIds.length > 4 || unique.size !== storageIds.length) throw new Error('1–4 benzersiz fotoğraf gereklidir.');
   const intents = await Promise.all(storageIds.map((storageId) => ctx.db.query('adminUploadIntents').withIndex('by_storageId', (q) => q.eq('storageId', storageId)).unique()));

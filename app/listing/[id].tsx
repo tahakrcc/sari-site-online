@@ -1,9 +1,12 @@
+import { useSafeRouter } from '@/lib/navigation';
+import { EmergencyNotice } from "@/components/ui/EmergencyNotice";
 import { runtimeLocaleTag } from "@/lib/runtimeLocale";
 import { localAsset } from "@/lib/localAsset";
 
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { useGo } from "@/lib/useGo";
 import {
+  ActivityIndicator,
   Linking,
   Pressable,
   ScrollView,
@@ -15,11 +18,12 @@ import {
   NativeScrollEvent,
   LayoutChangeEvent,
   useWindowDimensions,
-  Alert,
 } from "react-native";
+import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 import * as Clipboard from 'expo-clipboard';
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 import { useEffect, useState, useRef } from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppIcon } from "@/components/ui/AppIcon";
 import { MarketHeader } from "@/components/ui/MarketHeader";
@@ -37,9 +41,9 @@ import { formatMileage, formatPrice } from "@/data/mock";
 import {
   useAnyListing,
   useListingMutations,
-  useMyAlerts,
-  useMyFavorites,
-  useMyReports,
+  useMyPriceAlertForListing,
+  useIsFavoriteListing,
+  useMyInspectionForListing,
   usePreviousGarageContestWinner,
   usePublicProfile,
   useRecordListingViewMutation,
@@ -49,7 +53,7 @@ import {
 import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
 import { badgeById } from "@/data/badges";
 import { BadgeChip } from "@/components/ui/BadgeChip";
-import { useListingById } from "@/hooks/useMarketData";
+import { useListingById, useListingByIdRaw } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
 import { VehicleRarity } from "@/types/vehicle";
 import { categoryMeta } from "@/data/categories";
@@ -58,21 +62,31 @@ import { logBackgroundError, notifyActionError } from "@/lib/errors";
 
 export default function ListingDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const router = useSafeRouter();
   const go = useGo();
-  const activeListing = useListingById(id);
+  const activeListingRaw = useListingByIdRaw(id);
+  const activeListing = activeListingRaw ?? undefined;
+  const activeResolved = activeListingRaw !== undefined; // aktif ilan sorgusu kesinleşti mi
   const weeklyWinner = usePreviousGarageContestWinner();
-  const isChampion = Boolean(activeListing && weeklyWinner && activeListing.sellerId === weeklyWinner.winnerPlayerId);
-  const anyListing = useAnyListing(id);
+  const isChampion = Boolean(activeListing && weeklyWinner && (activeListing.listedByGalleryId ?? activeListing.sellerId) === weeklyWinner.winnerPlayerId);
+  // getAny yalnız aktif ilan kesin biçimde YOK olduğunda çalışır; aksi halde
+  // yavaş bağlantıda gereksiz ikinci sorgu ve yanlış "kapalı" durumu oluşmaz.
+  const anyListing = useAnyListing(activeResolved && !activeListing ? id : undefined);
   const listing =
     activeListing ??
     (anyListing as unknown as typeof activeListing) ??
     undefined;
-  const isSold =
-    !activeListing && !!anyListing && anyListing.status === "closed";
+  // Yükleniyor: aktif sorgu beklemede ya da (aktif yok ama) getAny beklemede.
+  const detailLoading = activeListingRaw === undefined
+    || (activeResolved && !activeListing && anyListing === undefined);
+  const closedStatus = !activeListing && anyListing?.status === "closed"
+    ? (anyListing.availabilityStatus === "sold" ? "sold" : "removed")
+    : undefined;
+  const isClosed = Boolean(closedStatus);
   const playerId = usePlayerStore((state) => state.player.id);
   const hasGallery = usePlayerStore((state) => Boolean(state.player.gallery));
-  const myReport = useMyReports().find((report) => report.listingId === id);
+  const myReport = useMyInspectionForListing(id);
   const inspectionDone = Boolean(myReport && !myReport.isExpired);
   const inspectionExpired = Boolean(myReport?.isExpired);
   // Ekspertiz sürüyorsa butonda kalan süreyi akıt (süre arka planda store'da işler).
@@ -84,12 +98,9 @@ export default function ListingDetailScreen() {
     return () => clearInterval(t);
   }, [inspectionActive]);
   const inspRemainingSec = Math.ceil(inspectionRemainingMs(inspectionActive, inspNow) / 1000);
-  const isFavorite = useMyFavorites().some(
-    (favorite) => favorite.listingId === id,
-  );
-  const priceAlert = useMyAlerts().find(
-    (alert) => alert.listingId === id && alert.active,
-  );
+  const isFavorite = useIsFavoriteListing(id);
+  const priceAlertForListing = useMyPriceAlertForListing(id);
+  const priceAlert = priceAlertForListing && priceAlertForListing.active ? priceAlertForListing : undefined;
   const { toggleFavorite } = useWatchlistMutations();
   const sharedReport = useSharedReport(id);
   const { setInspectionShared: setShared } = useListingMutations();
@@ -102,8 +113,9 @@ export default function ListingDetailScreen() {
       ),
   );
   // Satıcı kartında gerçek avatar + çerçeve göstermek için profilini çek (sistem hariç).
+  const sellerProfileId = listing?.listedByGalleryId ?? listing?.sellerId;
   const sellerProfile = usePublicProfile(
-    listing && listing.sellerId && !listing.sellerId.startsWith("system-") ? listing.sellerId : undefined,
+    sellerProfileId && !sellerProfileId.startsWith("system-") ? sellerProfileId : undefined,
   );
   const category = listing
     ? categoryMeta(listing.category)
@@ -112,12 +124,33 @@ export default function ListingDetailScreen() {
     "info" | "description" | "history"
   >("info");
   const [show3D, setShow3D] = useState(false);
+  // Görüntülenme yalnız ilan başına bir kez gönderilir; Convex sorgu referansı
+  // her güncellemede değişse de tekrar tetiklenmez (sunucu ayrıca dedup eder).
+  const viewedListingRef = useRef<string | null>(null);
   useEffect(() => {
-    if (id && activeListing && activeListing.sellerId !== playerId)
-      recordListingView({ listingGameId: id }).catch((error) =>
-        logBackgroundError("listing-view", error),
-      );
+    if (!id || !activeListing || activeListing.sellerId === playerId) return;
+    if (viewedListingRef.current === id) return;
+    viewedListingRef.current = id;
+    recordListingView({ listingGameId: id }).catch((error) =>
+      logBackgroundError("listing-view", error),
+    );
   }, [activeListing, id, playerId, recordListingView]);
+
+  // Yavaş bağlantıda sorgu kesinleşmeden "İlan bulunamadı" gösterme; önce yükleniyor.
+  if (detailLoading) {
+    return (
+      <View style={styles.screen}>
+        <MarketHeader
+          title="İlan Detayı"
+          compact
+          onBack={() => router.back()}
+        />
+        <View style={styles.missing}>
+          <ActivityIndicator color={colors.primary} />
+        </View>
+      </View>
+    );
+  }
 
   if (!listing) {
     return (
@@ -145,19 +178,21 @@ export default function ListingDetailScreen() {
       `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(listing.location)}`,
     );
   const isOwner = listing.sellerId === playerId;
+  const isScrapListing = listing.category === 'scrap' || listing.sellerId === 'system-scrap';
 
   return (
     <View style={styles.screen}>
       <MarketHeader title="İlan Detayı" compact onBack={() => router.back()} />
-      {isSold ? (
+      {isClosed ? (
         <View style={styles.soldBanner}>
-          <Text style={styles.soldBannerText}>SATILDI</Text>
+          <Text style={styles.soldBannerText}>{closedStatus === "sold" ? "SATILDI" : "KALDIRILDI"}</Text>
         </View>
       ) : null}
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: 110 + insets.bottom }]}
         showsVerticalScrollIndicator={false}
       >
+        {listing.kind === "emergency" && !isClosed && <EmergencyNotice endsAt={listing.emergencyEndsAt ?? 0} />}
         <View style={styles.media}>
           {listing.photoUrls && listing.photoUrls.length > 0 ? (
             <ImageSlider urls={listing.photoUrls} />
@@ -244,7 +279,7 @@ export default function ListingDetailScreen() {
           ) : (
             <>
               <QuickAction
-                icon="heart"
+                icon={isFavorite ? "heartFill" : "heart"}
                 label={isFavorite ? "Favoride" : "Favori"}
                 active={isFavorite}
                 activeColor={colors.danger}
@@ -410,7 +445,9 @@ export default function ListingDetailScreen() {
                 <View style={styles.warning}>
                   <AppIcon name="warning" size={20} color={colors.primaryDark} />
                   <Text style={styles.warningText}>
-                    {listing.conditionSource === "system"
+                    {listing.kind === "emergency" ? "Bu bilgiler satıcı beyanıdır; doğruluğu garanti edilmez. Gerçek durum satın alma sonrası açılır. Ekspertiz, pazarlık ve rezervasyon yoktur." : isScrapListing
+                      ? "Hurdalık kondisyonu sistem kaydından alınır ve kesin bilgidir. Bu ilanda ekspertiz, mesaj, teklif ve takas kullanılmaz."
+                      : listing.conditionSource === "system"
                       ? "Bu kondisyon şeması aracın sistem kaydından oluşturulmuştur."
                       : "Bu bilgiler satıcının beyanıdır. Gerçek vasıta durumu bağımsız durum raporu sonrasında görünür."}
                   </Text>
@@ -643,9 +680,9 @@ export default function ListingDetailScreen() {
           <View style={styles.seller}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${listing.seller} satıcı profilini aç`}
+              accessibilityLabel={listing.galleryName ? `${listing.galleryName} galerisini aç` : `${listing.seller} satıcı profilini aç`}
               disabled={listing.sellerType === "system" || !listing.sellerId || listing.sellerId.startsWith("system-")}
-              onPress={() => go(`/player/${listing.sellerId}`)}
+              onPress={() => go(listing.galleryName ? `/gallery/${listing.listedByGalleryId ?? listing.sellerId}` : `/player/${listing.sellerId}`)}
               style={({ pressed }) => [
                 styles.sellerProfile,
                 listing.galleryTier === 3 && { borderColor: '#FFE4B5', borderWidth: 2, backgroundColor: '#FFFAF0' },
@@ -714,16 +751,16 @@ export default function ListingDetailScreen() {
         </Section>
       </ScrollView>
 
-      {isSold ? (
-        <View style={styles.soldBar}>
-          <AppIcon name="verified" size={18} color={colors.surface} />
+      {isClosed ? (
+        <View style={[styles.soldBar, { paddingBottom: Math.max(spacing.xl, insets.bottom + spacing.sm) }]}>
+          <AppIcon name={closedStatus === "sold" ? "verified" : "info"} size={18} color={colors.surface} />
           <Text style={styles.soldBarText}>
-            BU İLAN SATILDI · İşlem tamamlandı
+            {closedStatus === "sold" ? "BU İLAN SATILDI · İşlem tamamlandı" : "BU İLAN KALDIRILDI · Artık satışta değil"}
           </Text>
         </View>
       ) : !isOwner ? (
-        <GuideTarget id="listing.actions" style={styles.bottomBar}>
-          <Pressable
+        <GuideTarget id="listing.actions" style={[styles.bottomBar, { paddingBottom: Math.max(spacing.xl, insets.bottom + spacing.sm) }]}>
+          {listing.kind !== "emergency" && !isScrapListing && <Pressable
             accessibilityLabel="Durum raporu"
             onPress={() => router.push(`/inspection/${listing.id}`)}
             style={styles.secondaryButton}
@@ -736,8 +773,9 @@ export default function ListingDetailScreen() {
                   : "Ekspertiz"}
             </Text>
           </Pressable>
-          <Pressable
-            accessibilityLabel="İlan için mesaj gönder"
+          }
+          {listing.kind !== "emergency" && !isScrapListing && <Pressable
+            accessibilityLabel="İlan için mesaj veya fiyat teklifi gönder"
             onPress={() =>
               listing.sellerId === playerId
                 ? router.push("/messages")
@@ -745,8 +783,9 @@ export default function ListingDetailScreen() {
             }
             style={styles.offerButton}
           >
-            <Text style={styles.offerText}>Mesaj</Text>
+            <Text style={styles.offerText}>Mesaj/Teklif</Text>
           </Pressable>
+          }
           <Pressable
             accessibilityLabel="Satın al"
             disabled={listing.sellerId === playerId}

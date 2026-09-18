@@ -1,7 +1,8 @@
 import { memo, useState } from 'react';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
-import Svg, { Circle, G, Path, Rect, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, G, Path, Text as SvgText } from 'react-native-svg';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { colors, radius, spacing } from '@/constants/theme';
@@ -122,9 +123,6 @@ const CAR_WHEEL_DISKS = [
   { cx: 305, cy: 360, r: 22 }, // Sağ Arka Tekerlek
 ] as const;
 
-// Ön ve Arka Tampon Far Çentikleri (Artık evenodd ile tampon path içine gömüldüğü için boş dizi)
-const BUMPER_LIGHTS: any[] = [];
-
 type VehiclePartShapeProps = {
   part: DiagramPart;
   status: BodyPartStatus;
@@ -196,6 +194,7 @@ export function BodyConditionSelector({
   category,
   selectableStatuses,
 }: Props) {
+  const insets = useSafeAreaInsets();
   const [selectedPartId, setSelectedPartId] = useState<BodyPartId | null>(null);
   const [activePartId, setActivePartId] = useState<CarPartId | null>(null);
   const entries = vehiclePartEntries(category);
@@ -278,21 +277,7 @@ export function BodyConditionSelector({
                 );
               })}
 
-              {/* 3. Ön ve Arka Tampon Far Çentikleri */}
-              {BUMPER_LIGHTS.map((light, i) => (
-                <Rect
-                  key={`light-${i}`}
-                  x={light.x}
-                  y={light.y}
-                  width={light.width}
-                  height={light.height}
-                  rx={light.rx}
-                  fill="#FFFFFF"
-                  pointerEvents="none"
-                />
-              ))}
-
-              {/* 4. Harf Kısaltma Etiketleri (LB, B, D vb.) */}
+              {/* 3. Harf Kısaltma Etiketleri (LB, B, D vb.) */}
               {CAR_DIAGRAM_PARTS.map((part) => {
                 const status = value[part.id] ?? 'original';
                 if (status === 'original') return null;
@@ -385,6 +370,7 @@ export function BodyConditionSelector({
         visible={pickerOpen}
         transparent
         animationType="fade"
+        statusBarTranslucent
         onRequestClose={closePartPicker}
       >
         <View style={styles.pickerOverlay}>
@@ -394,7 +380,7 @@ export function BodyConditionSelector({
             onPress={closePartPicker}
             style={StyleSheet.absoluteFill}
           />
-          <View style={styles.pickerSheet}>
+          <View style={[styles.pickerSheet, { paddingBottom: Math.max(28, insets.bottom) }]}>
             <View style={styles.pickerHandle} />
             <View style={styles.pickerHeader}>
               <View style={styles.pickerTitleGroup}>

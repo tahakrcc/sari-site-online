@@ -1,4 +1,5 @@
 import { query } from './_generated/server';
+import { v } from 'convex/values';
 import { currentPlayer } from './lib/players';
 import { blockedPlayerIds } from './lib/blocks';
 
@@ -7,10 +8,23 @@ const iso = (ms: number) => new Date(ms).toISOString();
 // Global canlı piyasa akışı: son satışlar + yeni oyuncu ilanları.
 export const recent = query({
   args: {},
+  returns: v.array(v.object({
+    id: v.string(),
+    type: v.union(v.literal('sale'), v.literal('listing')),
+    accent: v.string(),
+    text: v.string(),
+    price: v.number(),
+    occurredAt: v.string(),
+    vehicleId: v.string(),
+  })),
   handler: async (ctx) => {
     const viewer = await currentPlayer(ctx);
-    const blockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id) : new Set<string>();
     const txs = await ctx.db.query('transactions').order('desc').take(15);
+    const listings = await ctx.db.query('listings').order('desc').take(20);
+    const blockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id, [
+      ...txs.flatMap((tx) => [tx.buyerId, tx.sellerId, ...(tx.galleryId ? [tx.galleryId] : [])]),
+      ...listings.filter((listing) => listing.sellerType === 'player').map((listing) => listing.sellerId),
+    ]) : new Set<string>();
     const sales = [];
     for (const tx of txs) {
       if (blockedIds.has(tx.buyerId) || blockedIds.has(tx.sellerId) || (tx.galleryId && blockedIds.has(tx.galleryId))) continue;
@@ -31,7 +45,6 @@ export const recent = query({
       });
     }
 
-    const listings = await ctx.db.query('listings').order('desc').take(20);
     const pubs = listings
       .filter((l) => l.sellerType === 'player' && l.status === 'active' && !blockedIds.has(l.sellerId))
       .slice(0, 10)

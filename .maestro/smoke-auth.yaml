@@ -1,9 +1,11 @@
-appId: com.sarisite.online
+appId: com.sariaraba.app
 ---
 - clearState
 - launchApp
-- tapOn: "TÜRKÇE"
-- assertVisible: "Sarı Site Online"
-- assertVisible: "ornek@eposta.com"
+- openLink: "exp+sari-araba://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081"
+- runFlow: dismiss-dev-prompts.yaml
+- extendedWaitUntil:
+    visible: "Tekrar hoş geldin"
+    timeout: 60000
+- assertVisible: "ornek_kullanici"
 - assertVisible: "GİRİŞ YAP"
-

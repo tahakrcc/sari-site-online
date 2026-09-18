@@ -1,6 +1,7 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useSafeRouter } from '@/lib/navigation';
+import { useLocalSearchParams } from "expo-router";
 import { useGo } from "@/lib/useGo";
-import { Platform, Pressable, ScrollView, FlatList, StyleSheet, View } from "react-native";
+import { Platform, Pressable, ScrollView, FlatList, StyleSheet, useWindowDimensions, View } from "react-native";
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 
 import { AppIcon } from "@/components/ui/AppIcon";
@@ -21,27 +22,33 @@ import { useVehicleModelSources, useVehicleModelUrls } from "@/hooks/useVehicleM
 import { WebViewGalleryViewer } from "@/components/3d/WebViewGalleryViewer";
 import { useEffect, useState, Suspense } from "react";
 import { usePowerState } from "expo-battery";
-import { Modal, SafeAreaView } from "react-native";
+import { Modal } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { useIsFocused } from "@/hooks/useIsFocused";
 import { colors, spacing, radius } from "@/constants/theme";
 import { usePublicProfile, usePreviousGarageContestWinner, useToggleFollowMutation } from "@/hooks/api";
-import { useSellerListingsPaged, useSellerBrands, useVehiclesByIds } from "@/hooks/useMarketData";
+import { useSellerActiveListingCount, useSellerListingsPaged, useSellerBrands, useVehiclesByIds } from "@/hooks/useMarketData";
 import { ContentReportButton } from "@/components/ui/ReportDialog";
 import { LocalizedAlert as Alert } from "@/lib/localizedAlert";
 import { confirmFollowToggle } from "@/lib/followConfirm";
 import { MAX_SHOWCASE_VEHICLES } from "@/shared/showcase";
+import { useMinuteNow } from "@/hooks/useClockRefresh";
+import { followerCountForDisplay } from "@/lib/profileStats";
+import { errorMessage } from "@/lib/errors";
 
 // Vitrin araçlarının sergileme açısı (galeri cephesine dönük, hafif çapraz) — ortak sabit.
 const SHOWCASE_HEADING = GALLERY_CAR_HEADING;
 
 export default function GalleryProfileScreen() {
+  const { width: screenWidth } = useWindowDimensions();
   const { id } = useLocalSearchParams<{ id: string }>();
   const champion = usePreviousGarageContestWinner();
   const isWeeklyChampion = Boolean(champion && champion.winnerPlayerId === id);
-  const router = useRouter();
+  const router = useSafeRouter();
   const go = useGo();
   const profile = usePublicProfile(id);
   const toggleFollowPlayer = useToggleFollowMutation();
+  const promotionNow = useMinuteNow();
 
   const showcaseIds = (profile?.showcaseVehicleIds ?? []).slice(0, MAX_SHOWCASE_VEHICLES);
   const vehicles = useVehiclesByIds(showcaseIds);
@@ -57,6 +64,7 @@ export default function GalleryProfileScreen() {
   const uniqueBrands = useSellerBrands(id as string);
 
   const { items: displayListings, loadMore, canLoadMore, status } = useSellerListingsPaged(id, filterBrand, collection, 20);
+  const activeListingCount = useSellerActiveListingCount(id, filterBrand, collection);
 
   const isFocused = useIsFocused();
   const powerState = usePowerState();
@@ -301,7 +309,7 @@ export default function GalleryProfileScreen() {
                       toggleFollowPlayer({ targetPlayerId: id as any }).catch((error) =>
                         Alert.alert(
                           "Takip işlemi başarısız",
-                          error instanceof Error ? error.message : "İşlem tamamlanamadı.",
+                          errorMessage(error),
                         ),
                       ),
                     )
@@ -335,10 +343,10 @@ export default function GalleryProfileScreen() {
           <Stat value={rating.toFixed(1)} label="yıldız" />
           <Stat value={`${(ownerProfile as any).saleCount ?? 0}`} label="toplam satış" />
           <Stat
-            value={`${((ownerProfile as any).followerCount ?? 0) + (!isOwn && isFollowing ? 1 : 0)}`}
+            value={`${followerCountForDisplay((ownerProfile as any).followerCount ?? 0)}`}
             label="takipçi"
           />
-          <Stat value={`${displayListings.length}`} label="aktif ilan" />
+          <Stat value={`${activeListingCount ?? displayListings.length}`} label="aktif ilan" />
         </View>
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Vitrin Araçları</Text>
@@ -374,14 +382,14 @@ export default function GalleryProfileScreen() {
               ),
           )}
           {showcase.length === 0 && (
-            <View style={styles.emptyShowcase}>
+            <View style={[styles.emptyShowcase, { width: Math.max(0, screenWidth - spacing.lg * 2) }]}>
               <Text style={styles.emptyText}>Vitrinde araç bulunmuyor.</Text>
             </View>
           )}
         </ScrollView>
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Galeri Koleksiyonları</Text>
-          <Text style={styles.sectionCount}>{displayListings.length}</Text>
+          <Text style={styles.sectionCount}>{activeListingCount ?? displayListings.length}</Text>
         </View>
         <ScrollView
           horizontal
@@ -479,7 +487,9 @@ export default function GalleryProfileScreen() {
             key={listing.id}
             listing={listing}
             horizontal
+            now={promotionNow}
             onPress={() => go(`/listing/${listing.id}`)}
+            onEdit={isOwn ? () => router.push(`/listing/edit/${listing.id}`) : undefined}
           />
         )}
       />
@@ -725,7 +735,6 @@ const styles = StyleSheet.create({
   vehicleName: { color: colors.ink, fontSize: 10, fontWeight: "800" },
   vehicleMeta: { color: colors.muted, fontSize: 8, marginTop: 3 },
   emptyShowcase: {
-    width: 358,
     height: 94,
     alignItems: "center",
     justifyContent: "center",

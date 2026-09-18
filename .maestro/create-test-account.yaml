@@ -1,0 +1,42 @@
+appId: com.sariaraba.app
+env:
+  E2E_USERNAME: ${E2E_USERNAME}
+  E2E_PASSWORD: ${E2E_PASSWORD}
+---
+- clearState
+- launchApp
+- openLink: "exp+sari-araba://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081"
+- runFlow: dismiss-dev-prompts.yaml
+- extendedWaitUntil:
+    visible: "Tekrar hoş geldin"
+    timeout: 60000
+- tapOn:
+    id: "auth-switch-flow"
+- tapOn:
+    id: "auth-username"
+- inputText: ${E2E_USERNAME}
+- tapOn: "^Şifreyi göster$"
+- tapOn:
+    id: "auth-password"
+- setClipboard: "${E2E_PASSWORD}"
+- pasteText
+- tapOn: "^Tekrar şifresini göster$"
+- tapOn:
+    id: "auth-confirm-password"
+- pasteText
+- hideKeyboard
+- tapOn:
+    id: "auth-submit"
+- extendedWaitUntil:
+    visible: "Profilini Oluştur"
+    timeout: 60000
+- tapOn:
+    id: "onboarding-display-name"
+- inputText: "E2E Test Oyuncusu"
+- tapOn:
+    id: "onboarding-terms"
+- tapOn:
+    id: "onboarding-privacy"
+- tapOn:
+    id: "onboarding-submit"
+- assertVisible: "Ana Sayfa"

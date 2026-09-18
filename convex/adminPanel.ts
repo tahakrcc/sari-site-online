@@ -1,18 +1,47 @@
 import { v } from 'convex/values';
-import { internalMutation, mutation, query, QueryCtx } from './_generated/server';
+import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
+import { internalAction, internalMutation, mutation, query, QueryCtx } from './_generated/server';
+import { invalidateSessions } from '@convex-dev/auth/server';
 import { internal } from './_generated/api';
 import { Doc, Id } from './_generated/dataModel';
-import { requireAdmin, recordAdminAction } from './lib/admin';
+import { requireAdmin, requireOwner, recordAdminAction } from './lib/admin';
 import { incrementMarketCount, setListingStatus } from "./lib/aggregations";
 import { recordWeeklyActivity } from './lib/weeklyLeaderboard';
 import { levelFromXp, levelTitleFor, nextLevelXpFor, unlockedFramesForLevel, xpRequiredForLevel, MAX_PLAYER_LEVEL } from './lib/leveling';
 import { checkAchievements } from './lib/achievements';
 import { unlockedAvatarsForLevel, mergeAvatarUnlocks } from '../lib/avatarProgression';
-import { resolveVehiclePhotos } from './lib/mappers';
 import { applyXpAndPatch } from './lib/playerXp';
+import { rejectActiveOffers } from './lib/listingLifecycle';
+import type { MutationCtx } from './_generated/server';
+import { insertTransactionWithMetrics, metricsDayKey, patchPlayerWithMetrics, recordVehicleOwnerTypeChange, recordVehicleOwnershipChange } from './lib/metrics';
+import { recordOwnershipTransition } from './lib/vehicleOwnershipEvents';
+import { enqueuePlayerModerationJob } from './lib/playerModerationJobs';
+import { enqueueListingReportCleanup } from './lib/listingReportCleanup';
+import { insertNotification } from './lib/commonCounters';
 
 const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
 const SCAN_LIMIT = 500;
+
+const adminOverviewValidator = v.union(v.null(), v.object({
+  players: v.object({ total: v.number(), admins: v.number(), galleries: v.number(), newToday: v.number() }),
+  economy: v.object({
+    moneySupply: v.number(), averageBalance: v.number(),
+    richest: v.array(v.object({ id: v.id('players'), name: v.string(), balance: v.number() })),
+  }),
+  market: v.object({ activeListings: v.number(), systemListings: v.number(), vehicles: v.number(), playerOwnedVehicles: v.number() }),
+  activity: v.object({ transactionsTotal: v.number(), transactions24h: v.number(), volume24h: v.number(), openReports: v.number() }),
+  store: v.object({ purchases24h: v.number(), coins24h: v.number(), refunds24h: v.number(), finalizationFailed: v.number() }),
+  scanLimit: v.number(),
+}));
+const adminPlayerRowValidator = v.object({
+  id: v.id('players'), displayName: v.string(), username: v.string(), city: v.string(), role: v.union(v.literal('owner'), v.literal('admin'), v.literal('player')),
+  balance: v.number(), level: v.number(), levelTitle: v.string(), xp: v.number(), galleryName: v.optional(v.string()),
+  saleCount: v.number(), purchaseCount: v.number(), createdAt: v.number(), bannedUntil: v.optional(v.number()), banReason: v.optional(v.string()), banPermanent: v.optional(v.boolean()),
+});
+const auditRowValidator = v.object({
+  id: v.id('adminActions'), action: v.string(), adminName: v.string(), targetName: v.optional(v.string()),
+  amount: v.optional(v.number()), detail: v.optional(v.string()), note: v.optional(v.string()), createdAt: v.number(),
+});
 
 const playerDetailValidator = v.union(v.null(), v.object({
   account: v.object({
@@ -20,7 +49,7 @@ const playerDetailValidator = v.union(v.null(), v.object({
     role: v.union(v.literal('owner'), v.literal('admin'), v.literal('player')),
     status: v.union(v.literal('active'), v.literal('deletion_pending'), v.literal('deleted')),
     createdAt: v.number(), locale: v.union(v.literal('tr'), v.literal('en')),
-    bannedUntil: v.optional(v.number()), banReason: v.optional(v.string()),
+    bannedUntil: v.optional(v.number()), banReason: v.optional(v.string()), banPermanent: v.optional(v.boolean()),
   }),
   wallet: v.object({ balance: v.number(), available: v.number() }),
   progress: v.object({ level: v.number(), levelTitle: v.string(), xp: v.number(), nextLevelXp: v.number(), achievements: v.number(), maxLevel: v.number() }),
@@ -36,7 +65,13 @@ const playerDetailValidator = v.union(v.null(), v.object({
   listings: v.array(v.object({ id: v.string(), title: v.string(), price: v.number() })),
   recentTransactions: v.array(v.object({
     id: v.id('transactions'), vehicleGameId: v.string(), price: v.number(), role: v.union(v.literal('buyer'), v.literal('seller')),
-    counterparty: v.string(), source: v.union(v.literal('listing'), v.literal('offer'), v.literal('direct'), v.literal('consignment')), completedAt: v.number(),
+    counterparty: v.string(), source: v.union(v.literal('listing'), v.literal('offer'), v.literal('direct'), v.literal('consignment'), v.literal('scrap'), v.literal('trade'), v.literal('admin_grant')), completedAt: v.number(),
+  })),
+  storePurchases: v.array(v.object({
+    id: v.id('storePurchases'), platform: v.union(v.literal('ios'), v.literal('android')), productId: v.string(),
+    coins: v.number(), bonusPromotionCount: v.number(), status: v.union(v.literal('granted'), v.literal('refunded')),
+    environment: v.optional(v.string()), verifiedAt: v.number(), refundedAt: v.optional(v.number()),
+    finalizationStatus: v.optional(v.union(v.literal('not_required'), v.literal('pending'), v.literal('completed'), v.literal('failed'))),
   })),
   adminHistory: v.array(v.object({
     id: v.id('adminActions'), action: v.string(), amount: v.optional(v.number()), detail: v.optional(v.string()), adminName: v.string(),
@@ -61,20 +96,73 @@ const logAction = recordAdminAction;
 
 // Panel ana ekranı: oyunun genel sağlık göstergeleri.
 export const overview = query({
-  args: {},
+  // refreshKey: admin panosunun saat-tazeleme anahtarı (24s pencere reaktifliği). Handler yok sayar.
+  args: { refreshKey: v.optional(v.number()) },
+  returns: adminOverviewValidator,
   handler: async (ctx) => {
     const admin = await currentAdmin(ctx);
     if (!admin) return null;
 
-    const [players, listings, vehicles, transactions, openReports] = await Promise.all([
+    const now = Date.now();
+    const dayAgo = now - 24 * 60 * 60 * 1000;
+    const metrics = await ctx.db.query('systemMetrics').withIndex('by_key', (q) => q.eq('key', 'global')).unique();
+    const metricsReady = Boolean(metrics?.backfilledAt);
+
+    // Hazır yol: hiçbir tam tarama yok. Toplamlar systemMetrics'ten, "bugün"
+    // rakamları dailyMetrics sayaçlarından, en zenginler by_balance indeksinden,
+    // başarısız tamamlamalar sınırlı (100+) indeks okumasından gelir.
+    if (metricsReady) {
+      const todayKey = metricsDayKey(now);
+      const [today, richestRows, failedFinalizations] = await Promise.all([
+        ctx.db.query('dailyMetrics').withIndex('by_dayKey', (q) => q.eq('dayKey', todayKey)).unique(),
+        ctx.db.query('players').withIndex('by_balance').order('desc').take(5),
+        ctx.db.query('storePurchases').withIndex('by_serverFinalizationStatus', (q) => q.eq('serverFinalizationStatus', 'failed')).take(101),
+      ]);
+      const totalPlayers = metrics!.totalPlayers;
+      return {
+        players: {
+          total: totalPlayers,
+          admins: metrics!.totalAdmins,
+          galleries: metrics!.totalGalleries,
+          newToday: today?.newPlayerCount ?? 0,
+        },
+        economy: {
+          moneySupply: metrics!.moneySupply,
+          averageBalance: totalPlayers ? Math.round(metrics!.moneySupply / totalPlayers) : 0,
+          richest: richestRows.map((p) => ({ id: p._id, name: p.displayName, balance: p.balance })),
+        },
+        market: {
+          activeListings: metrics!.activeListings,
+          systemListings: metrics!.systemListings,
+          vehicles: metrics!.totalVehicles,
+          playerOwnedVehicles: metrics!.playerOwnedVehicles,
+        },
+        activity: {
+          transactionsTotal: metrics!.transactionsTotal,
+          transactions24h: today?.transactionCount ?? 0,
+          volume24h: today?.transactionVolume ?? 0,
+          openReports: metrics!.openReports,
+        },
+        store: {
+          purchases24h: today?.storePurchaseCount ?? 0,
+          coins24h: today?.storeCoinsGranted ?? 0,
+          refunds24h: today?.storeRefundCount ?? 0,
+          finalizationFailed: failedFinalizations.length,
+        },
+        scanLimit: SCAN_LIMIT,
+      };
+    }
+
+    // Yedek yol (backfill tamamlanmadan): sınırlı tarama; sayılar "hazırlanıyor"
+    // niteliğinde yaklaşık değerlerdir.
+    const [players, transactions, storePurchases, legacyListings, legacyVehicles, legacyOpenReports] = await Promise.all([
       ctx.db.query('players').take(SCAN_LIMIT),
+      ctx.db.query('transactions').withIndex('by_completedAt').order('desc').take(SCAN_LIMIT),
+      ctx.db.query('storePurchases').withIndex('by_verifiedAt').order('desc').take(SCAN_LIMIT),
       ctx.db.query('listings').withIndex('by_status', (q) => q.eq('status', 'active')).take(SCAN_LIMIT),
       ctx.db.query('vehicles').take(SCAN_LIMIT),
-      ctx.db.query('transactions').take(SCAN_LIMIT),
       ctx.db.query('reports').withIndex('by_status', (q) => q.eq('status', 'open')).take(SCAN_LIMIT),
     ]);
-
-    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
     const recentTx = transactions.filter((t) => t.completedAt >= dayAgo);
     const moneySupply = players.reduce((sum, p) => sum + p.balance, 0);
 
@@ -92,38 +180,44 @@ export const overview = query({
           .map((p) => ({ id: p._id, name: p.displayName, balance: p.balance })),
       },
       market: {
-        activeListings: listings.length,
-        systemListings: listings.filter((l) => l.sellerType === 'system').length,
-        vehicles: vehicles.length,
-        playerOwnedVehicles: vehicles.filter((v0) => v0.ownerType === 'player').length,
+        activeListings: legacyListings.length,
+        systemListings: legacyListings.filter((l) => l.sellerType === 'system').length,
+        vehicles: legacyVehicles.length,
+        playerOwnedVehicles: legacyVehicles.filter((v0) => v0.ownerType === 'player').length,
       },
       activity: {
         transactionsTotal: transactions.length,
         transactions24h: recentTx.length,
         volume24h: recentTx.reduce((sum, t) => sum + t.price, 0),
-        openReports: openReports.length,
+        openReports: legacyOpenReports.length,
+      },
+      store: {
+        purchases24h: storePurchases.filter((purchase) => purchase.verifiedAt >= dayAgo && purchase.status === 'granted').length,
+        coins24h: storePurchases.filter((purchase) => purchase.verifiedAt >= dayAgo && purchase.status === 'granted').reduce((sum, purchase) => sum + purchase.coins, 0),
+        refunds24h: storePurchases.filter((purchase) => (purchase.refundedAt ?? 0) >= dayAgo).length,
+        finalizationFailed: storePurchases.filter((purchase) => purchase.serverFinalizationStatus === 'failed').length,
       },
       scanLimit: SCAN_LIMIT,
     };
   },
 });
 
-// Oyuncu listesi + arama (ad, kullanıcı adı, şehir, galeri adı).
-export const players = query({
-  args: { search: v.optional(v.string()) },
+// Oyuncu listesi ilk 500 hesabı taramak yerine gerçek cursor ile ilerler.
+// Serbest metin, yüklenen sayfanın içinde uygulanır; eşleşme bulunmayan bir
+// sayfada istemci sonraki sayfayı yükleyerek veri kümesinin tamamına ulaşabilir.
+export const playersPaged = query({
+  args: { search: v.optional(v.string()), paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(adminPlayerRowValidator),
   handler: async (ctx, args) => {
     const admin = await currentAdmin(ctx);
-    if (!admin) return null;
+    if (!admin) return { page: [], isDone: true, continueCursor: '' };
     const term = args.search?.trim().toLocaleLowerCase('tr-TR') ?? '';
-    const all = await ctx.db.query('players').take(SCAN_LIMIT);
-    return all
-      .filter((p) =>
-        !term ||
-        `${p.displayName} ${p.username} ${p.city} ${p.gallery?.name ?? ''}`.toLocaleLowerCase('tr-TR').includes(term),
-      )
-      .sort((a, b) => b.balance - a.balance)
-      .slice(0, 200)
-      .map((p) => ({
+    const result = await ctx.db.query('players').order('desc').paginate(args.paginationOpts);
+    return {
+      ...result,
+      page: result.page
+        .filter((player) => !term || `${player.displayName} ${player.username} ${player.city} ${player.gallery?.name ?? ''}`.toLocaleLowerCase('tr-TR').includes(term))
+        .map((p) => ({
         id: p._id,
         displayName: p.displayName,
         username: p.username,
@@ -137,7 +231,11 @@ export const players = query({
         saleCount: p.saleCount,
         purchaseCount: p.purchaseCount,
         createdAt: p.createdAt,
-      }));
+        bannedUntil: p.bannedUntil,
+        banReason: p.banReason,
+        banPermanent: p.banPermanent,
+        })),
+    };
   },
 });
 
@@ -151,28 +249,6 @@ export const playerDetail = query({
     const player = await ctx.db.get(args.playerId);
     if (!player) return null;
 
-    const [owned, listings, asBuyer, asSeller, actions] = await Promise.all([
-      ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', player._id)).order('desc').take(SCAN_LIMIT),
-      ctx.db.query('listings').withIndex('by_seller', (q) => q.eq('sellerId', player._id)).order('desc').take(SCAN_LIMIT),
-      ctx.db.query('transactions').withIndex('by_buyer', (q) => q.eq('buyerId', player._id)).order('desc').take(SCAN_LIMIT),
-      ctx.db.query('transactions').withIndex('by_seller', (q) => q.eq('sellerId', player._id)).order('desc').take(SCAN_LIMIT),
-      ctx.db.query('adminActions').withIndex('by_target', (q) => q.eq('targetPlayerId', player._id)).order('desc').take(25),
-    ]);
-    const ownedPhotos = await resolveVehiclePhotos(ctx, owned);
-
-    const recent = [...asBuyer, ...asSeller]
-      .sort((a, b) => b.completedAt - a.completedAt)
-      .slice(0, 20)
-      .map((t) => ({
-        id: t._id,
-        vehicleGameId: t.vehicleGameId,
-        price: t.price,
-        role: t.buyerId === player._id ? ('buyer' as const) : ('seller' as const),
-        counterparty: t.buyerId === player._id ? t.sellerName : t.buyerName,
-        source: t.source,
-        completedAt: t.completedAt,
-      }));
-
     return {
       account: {
         id: player._id,
@@ -185,6 +261,7 @@ export const playerDetail = query({
         locale: player.locale ?? 'tr',
         bannedUntil: player.bannedUntil,
         banReason: player.banReason,
+        banPermanent: player.banPermanent,
       },
       wallet: {
         balance: player.balance,
@@ -209,42 +286,25 @@ export const playerDetail = query({
         reviewCount: player.reputationReviewCount,
       },
       gallery: player.gallery ? { name: player.gallery.name, slug: player.gallery.slug } : null,
-      inventory: owned.map((vehicle) => ({
-        id: vehicle.gameId,
-        brand: vehicle.brand,
-        model: vehicle.model,
-        trim: vehicle.trim,
-        year: vehicle.year,
-        color: vehicle.color,
-        rarity: vehicle.rarity,
-        marketValue: vehicle.marketValue,
-        category: vehicle.category,
-        categoryLabel: vehicle.categoryLabel,
-        photoUrls: ownedPhotos.get(vehicle.model3d ?? '') ?? [],
-      })),
-      listings: listings.filter((l) => l.status === 'active').map((l) => ({ id: l.gameId, title: `${l.brand} ${l.model}`, price: l.price })),
-      recentTransactions: recent,
-      adminHistory: actions.map((a) => ({
-        id: a._id,
-        action: a.action,
-        amount: a.amount,
-        detail: a.detail,
-        adminName: a.adminName,
-        note: a.note,
-        createdAt: a.createdAt,
-      })),
+      // Büyük alt koleksiyonlar adminOperations içindeki sayfalı sorgulardan gelir.
+      inventory: [],
+      listings: [],
+      recentTransactions: [],
+      storePurchases: [],
+      adminHistory: [],
     };
   },
 });
 
 // Denetim günlüğü (en yeni önce).
-export const auditLog = query({
-  args: {},
-  handler: async (ctx) => {
+export const auditLogPaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(auditRowValidator),
+  handler: async (ctx, args) => {
     const admin = await currentAdmin(ctx);
-    if (!admin) return null;
-    const actions = await ctx.db.query('adminActions').withIndex('by_created').order('desc').take(200);
-    return actions.map((a) => ({
+    if (!admin) return { page: [], isDone: true, continueCursor: '' };
+    const result = await ctx.db.query('adminActions').withIndex('by_created').order('desc').paginate(args.paginationOpts);
+    return { ...result, page: result.page.map((a) => ({
       id: a._id,
       action: a.action,
       adminName: a.adminName,
@@ -253,7 +313,7 @@ export const auditLog = query({
       detail: a.detail,
       note: a.note,
       createdAt: a.createdAt,
-    }));
+    })) };
   },
 });
 
@@ -262,6 +322,7 @@ export const auditLog = query({
 // Oyuncuya nakit ekler veya keser (negatif değer kesinti). Bakiye eksiye düşmez.
 export const grantCash = mutation({
   args: { playerId: v.id('players'), amount: v.number(), note: v.optional(v.string()) },
+  returns: v.object({ applied: v.number(), balance: v.number() }),
   handler: async (ctx, args) => {
     const admin = await requireAdmin(ctx);
     if (!Number.isFinite(args.amount) || args.amount === 0) throw new Error('Geçerli bir tutar girin.');
@@ -271,9 +332,9 @@ export const grantCash = mutation({
 
     const nextBalance = Math.max(0, target.balance + args.amount);
     const applied = nextBalance - target.balance;
-    await ctx.db.patch(target._id, { balance: nextBalance });
+    await patchPlayerWithMetrics(ctx, target, { balance: nextBalance });
     await logAction(ctx, admin, { action: 'grant_cash', target, amount: applied, note: args.note });
-    await ctx.db.insert('notifications', {
+    await insertNotification(ctx, {
       playerId: target._id,
       type: 'system',
       title: applied >= 0 ? 'Hesabına bakiye tanımlandı' : 'Hesabından bakiye düşüldü',
@@ -288,6 +349,7 @@ export const grantCash = mutation({
 // XP hediye eder (seviye/çerçeve/avatar otomatik güncellenir).
 export const grantXp = mutation({
   args: { playerId: v.id('players'), amount: v.number(), note: v.optional(v.string()) },
+  returns: v.object({ level: v.number(), xp: v.number() }),
   handler: async (ctx, args) => {
     const admin = await requireAdmin(ctx);
     if (!Number.isFinite(args.amount) || args.amount <= 0) throw new Error('XP tutarı sıfırdan büyük olmalıdır.');
@@ -297,7 +359,7 @@ export const grantXp = mutation({
 
     const xpRes = await applyXpAndPatch(ctx, target, [{ reason: 'achievement', label: 'Yönetici XP hediyesi', amount: args.amount }]);
     await logAction(ctx, admin, { action: 'grant_xp', target, amount: args.amount, note: args.note });
-    await ctx.db.insert('notifications', {
+    await insertNotification(ctx, {
       playerId: target._id,
       type: 'system',
       title: 'XP hediyesi',
@@ -310,9 +372,52 @@ export const grantXp = mutation({
   },
 });
 
+// Kalıcı silme yalnızca hesap sahibince başlatılır. İşlem mevcut, güvenli ve
+// parça parça çalışan anonimleştirme hattını kullanır.
+export const deletePlayer = mutation({
+  args: { playerId: v.id('players'), reason: v.string() },
+  returns: v.object({ queued: v.boolean() }),
+  handler: async (ctx, args) => {
+    const owner = await requireOwner(ctx);
+    const reason = args.reason.trim().slice(0, 200);
+    if (reason.length < 3) throw new Error('Silme nedeni en az 3 karakter olmalıdır.');
+    const target = await ctx.db.get(args.playerId);
+    if (!target) throw new Error('Oyuncu bulunamadı.');
+    if (target._id === owner._id || target.role === 'owner') throw new Error('Owner hesabı panelden silinemez.');
+    if (target.role !== 'player') throw new Error('Önce admin yetkisini kaldırın.');
+    const existing = await ctx.db.query('accountDeletionJobs').withIndex('by_user', (q) => q.eq('userId', target.userId)).order('desc').first();
+    if (existing && existing.status !== 'completed') throw new Error('Bu hesap için silme işlemi zaten sürüyor.');
+
+    const now = Date.now();
+    const tombstoneId = `deleted:${crypto.randomUUID()}`;
+    await logAction(ctx, owner, { action: 'delete_player', target, detail: 'Kalıcı hesap silme sıraya alındı', note: reason });
+    await ctx.db.patch(target._id, {
+      deletionRequestedAt: now,
+      deletionDeadlineAt: now,
+      accountStatus: 'deletion_pending',
+      accountLifecycleToken: undefined,
+      moderationOperationToken: crypto.randomUUID(),
+      pushTokens: undefined,
+    });
+    await ctx.db.insert('accountLifecycleEvents', { playerId: target._id, action: 'deletion_requested', occurredAt: now, deadlineAt: now });
+    const jobId = await ctx.db.insert('accountDeletionJobs', {
+      userId: target.userId,
+      playerId: target._id,
+      status: 'queued',
+      createdAt: now,
+      updatedAt: now,
+      tombstoneId,
+    });
+    await ctx.db.insert('accountDeletionTombstones', { tombstoneId, deletedAt: now, transactionsPreserved: false, messagesAnonymized: false, vehiclesArchived: false });
+    await ctx.scheduler.runAfter(0, internal.players.processAccountDeletion, { jobId });
+    return { queued: true };
+  },
+});
+
 // Oyuncuyu doğrudan bir seviyeye taşır (XP o seviyenin eşiğine ayarlanır).
 export const setLevel = mutation({
   args: { playerId: v.id('players'), level: v.number(), note: v.optional(v.string()) },
+  returns: v.object({ level: v.number() }),
   handler: async (ctx, args) => {
     const admin = await requireAdmin(ctx);
     const level = Math.floor(args.level);
@@ -323,7 +428,7 @@ export const setLevel = mutation({
     if (!target) throw new Error('Oyuncu bulunamadı.');
 
     const xp = xpRequiredForLevel(level);
-    const frames = unlockedFramesForLevel(level);
+    const frames = unlockedFramesForLevel(level, target.role);
     await ctx.db.patch(target._id, {
       xp,
       level: levelFromXp(xp),
@@ -333,7 +438,7 @@ export const setLevel = mutation({
       unlockedAvatarStyles: mergeAvatarUnlocks(target.unlockedAvatarStyles ?? ['driver'], unlockedAvatarsForLevel(level)),
     });
     await logAction(ctx, admin, { action: 'set_level', target, amount: level, note: args.note });
-    await ctx.db.insert('notifications', {
+    await insertNotification(ctx, {
       playerId: target._id,
       type: 'level_up',
       title: `Seviyen ${level} olarak ayarlandı`,
@@ -349,6 +454,10 @@ export const setLevel = mutation({
 // Hediye edilebilecek araçlar: sistem havuzunda olanlar (arama destekli).
 export const grantableVehicles = query({
   args: { search: v.optional(v.string()) },
+  returns: v.union(v.null(), v.array(v.object({
+    id: v.string(), brand: v.string(), model: v.string(), trim: v.string(), year: v.number(),
+    color: v.string(), rarity: v.string(), marketValue: v.number(), category: v.optional(v.string()),
+  }))),
   handler: async (ctx, args) => {
     const admin = await currentAdmin(ctx);
     if (!admin) return null;
@@ -379,6 +488,7 @@ export const broadcast = mutation({
     cash: v.optional(v.number()),
     xp: v.optional(v.number()),
   },
+  returns: v.object({ reached: v.number(), queued: v.boolean(), cash: v.number(), xp: v.number() }),
   handler: async (ctx, args) => {
     const admin = await requireAdmin(ctx);
     const title = args.title.trim().slice(0, 80);
@@ -427,10 +537,10 @@ export const broadcastBatch = internalMutation({
         if (xp > 0) {
           await applyXpAndPatch(ctx, target, [{ reason: 'achievement', label: 'Etkinlik ödülü', amount: xp }], { balance: target.balance + cash });
         } else {
-          await ctx.db.patch(target._id, { balance: target.balance + cash });
+          await patchPlayerWithMetrics(ctx, target, { balance: target.balance + cash });
         }
       }
-      await ctx.db.insert('notifications', {
+      await insertNotification(ctx, {
         playerId: target._id,
         type: 'system',
         title: args.title,
@@ -458,6 +568,11 @@ export const adminListings = query({
     brand: v.optional(v.string()),
     sort: v.optional(v.union(v.literal('newest'), v.literal('oldest')))
   },
+  returns: v.union(v.null(), v.array(v.object({
+    id: v.id('listings'), gameId: v.string(), vehicleGameId: v.string(), title: v.string(),
+    brand: v.string(), model: v.string(), price: v.number(), sellerName: v.string(),
+    sellerType: v.union(v.literal('player'), v.literal('system')), publishedAt: v.number(),
+  }))),
   handler: async (ctx, args) => {
     const admin = await currentAdmin(ctx);
     if (!admin) return null;
@@ -504,17 +619,20 @@ export const adminListings = query({
 // İlanı zorla sistemden kaldırır.
 export const removeListing = mutation({
   args: { listingGameId: v.string(), note: v.optional(v.string()) },
+  returns: v.object({ success: v.boolean() }),
   handler: async (ctx, args) => {
     const admin = await requireAdmin(ctx);
     const listing = await ctx.db.query('listings').withIndex('by_gameId', q => q.eq('gameId', args.listingGameId)).unique();
     if (!listing) throw new Error('İlan bulunamadı.');
 
     await setListingStatus(ctx, listing._id, 'closed');
+    await rejectActiveOffers(ctx, listing.gameId);
+    await enqueueListingReportCleanup(ctx, listing.gameId);
 
     if (listing.sellerType === 'player') {
       const sellerDoc = await ctx.db.get(listing.sellerId as Id<"players">);
       if (sellerDoc) {
-         await ctx.db.insert('notifications', {
+         await insertNotification(ctx, {
             playerId: sellerDoc._id,
             type: 'system',
             title: 'İlanınız kaldırıldı',
@@ -533,6 +651,7 @@ export const removeListing = mutation({
 // Cold-Start: Sistem sonsuz bakiyesiyle ilanı satın alıp piyasaya nakit enjekte eder ve aracı system-market'e atar.
 export const systemBuyListing = mutation({
   args: { listingGameId: v.string(), note: v.optional(v.string()) },
+  returns: v.object({ success: v.boolean() }),
   handler: async (ctx, args) => {
     const admin = await requireAdmin(ctx);
     const listing = await ctx.db.query('listings').withIndex('by_gameId', q => q.eq('gameId', args.listingGameId)).unique();
@@ -561,23 +680,33 @@ export const systemBuyListing = mutation({
       trades: 1,
     }, now);
 
-    const history = vehicle.ownershipHistory.map((record, index) =>
-      index === vehicle.ownershipHistory.length - 1 ? { ...record, releasedAt: now } : record,
-    );
+    const ownershipHistory = await recordOwnershipTransition(ctx, {
+      vehicle,
+      eventKey: `${vehicle.gameId}:admin:${crypto.randomUUID()}`,
+      ownerType: 'system',
+      ownerId: 'system-market',
+      ownerName: 'Sistem',
+      acquiredAt: now,
+      acquiredPrice: listing.price,
+      source: 'admin',
+    });
+    await recordVehicleOwnershipChange(ctx, vehicle, {
+      ownerType: 'system', ownerId: 'system-market', deletionArchiveState: undefined,
+    });
     await ctx.db.patch(vehicle._id, {
       ownerType: 'system',
       ownerId: 'system-market',
       ownerName: 'Sistem',
+      ownershipSummaryVersion: 1,
+      ownershipEventsVersion: 1,
       lastSalePrice: listing.price,
-      ownershipHistory: [
-        ...history,
-        { id: `sys-${crypto.randomUUID()}`, ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem', acquiredAt: now, acquiredPrice: listing.price },
-      ],
+      ownershipHistory,
     });
+    await recordVehicleOwnerTypeChange(ctx, vehicle.ownerType, 'system');
 
     await setListingStatus(ctx, listing._id, 'closed');
 
-    await ctx.db.insert('transactions', {
+    await insertTransactionWithMetrics(ctx, {
       listingGameId: listing.gameId,
       vehicleGameId: vehicle.gameId,
       buyerType: 'system',
@@ -588,10 +717,13 @@ export const systemBuyListing = mutation({
       sellerName: seller.displayName,
       price: listing.price,
       source: 'listing',
+      vehicleTitle: `${vehicle.brand} ${vehicle.model} ${vehicle.trim}`,
+      vehicleBrand: vehicle.brand,
+      listingPublishedAt: listing.publishedAt,
       completedAt: now,
     });
 
-    await ctx.db.insert('notifications', {
+    await insertNotification(ctx, {
       playerId: seller._id,
       type: 'sale',
       title: 'Aracınız satıldı!',
@@ -605,6 +737,47 @@ export const systemBuyListing = mutation({
   }
 });
 
+async function clearBanAndQueueRestore(ctx: MutationCtx, target: Doc<'players'>) {
+  const operationToken = crypto.randomUUID();
+  await ctx.db.patch(target._id, {
+    bannedUntil: undefined,
+    banReason: undefined,
+    banPermanent: undefined,
+    moderationOperationToken: operationToken,
+  });
+  return await enqueuePlayerModerationJob(ctx, {
+    playerId: target._id,
+    kind: 'restore',
+    operationToken,
+  });
+}
+
+export const invalidateSuspendedPlayerSessions = internalAction({
+  args: { userId: v.id('users') },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await invalidateSessions(ctx, { userId: args.userId });
+    return null;
+  },
+});
+
+export const releaseExpiredBanForSignIn = internalMutation({
+  args: { userId: v.id('users') },
+  returns: v.object({ blocked: v.boolean(), permanent: v.boolean(), bannedUntil: v.optional(v.number()), reason: v.optional(v.string()) }),
+  handler: async (ctx, args) => {
+    const target = await ctx.db.query('players').withIndex('by_user', (q) => q.eq('userId', args.userId)).unique();
+    if (!target) return { blocked: false, permanent: false };
+    const now = Date.now();
+    if (target.banPermanent || (target.bannedUntil ?? 0) > now) {
+      return { blocked: true, permanent: Boolean(target.banPermanent), bannedUntil: target.bannedUntil, reason: target.banReason };
+    }
+    if (target.bannedUntil || target.banReason) {
+      await clearBanAndQueueRestore(ctx, target);
+    }
+    return { blocked: false, permanent: false };
+  },
+});
+
 // Oyuncuyu oyundan uzaklaştırma (Ban)
 export const banPlayer = mutation({
   args: {
@@ -612,50 +785,70 @@ export const banPlayer = mutation({
     durationHours: v.number(),
     reason: v.string(),
   },
+  returns: v.object({ success: v.boolean(), queued: v.boolean(), jobId: v.id('playerModerationJobs') }),
   handler: async (ctx, args) => {
     const admin = await requireAdmin(ctx);
     const target = await ctx.db.get(args.playerId);
     if (!target) throw new Error('Oyuncu bulunamadı.');
-
-    // Admin banlanamaz
     if (target.role !== 'player') throw new Error('Yöneticiler banlanamaz.');
-
+    const reason = args.reason.trim().slice(0, 200);
+    if (reason.length < 3) throw new Error('Uzaklaştırma nedeni en az 3 karakter olmalıdır.');
+    if (!Number.isFinite(args.durationHours) || args.durationHours < 0 || args.durationHours > 8_760) throw new Error('Uzaklaştırma süresi geçersiz.');
     const now = Date.now();
-    // durationHours = 0 ise sınırsız ban (örn. 100 yıl)
-    const bannedUntil = args.durationHours === 0
-      ? now + 100 * 365 * 24 * 60 * 60 * 1000
-      : now + args.durationHours * 60 * 60 * 1000;
+    const permanent = args.durationHours === 0;
+    const bannedUntil = permanent ? undefined : now + Math.floor(args.durationHours * 60 * 60 * 1000);
+    const operationToken = crypto.randomUUID();
 
     await ctx.db.patch(target._id, {
       bannedUntil,
-      banReason: args.reason,
+      banReason: reason,
+      banPermanent: permanent || undefined,
+      moderationOperationToken: operationToken,
     });
-
-    // Oyuncunun tüm aktif ilanlarını kapat
-    const activeListings = await ctx.db
-      .query('listings')
-      .withIndex('by_seller', (q) => q.eq('sellerId', target._id))
-      .filter((q) => q.eq(q.field('status'), 'active'))
-      .collect();
-
-    for (const listing of activeListings) {
-      await setListingStatus(ctx, listing._id, 'closed');
-    }
+    const jobId = await enqueuePlayerModerationJob(ctx, {
+      playerId: target._id,
+      kind: 'ban',
+      operationToken,
+      bannedAt: now,
+      bannedUntil,
+    });
 
     await logAction(ctx, admin, {
       action: 'ban_player',
       target: target,
       detail: target.displayName,
-      note: `Süre: ${args.durationHours === 0 ? 'Sınırsız' : args.durationHours + ' saat'}, Neden: ${args.reason}`
+      note: `Süre: ${permanent ? 'Süresiz' : args.durationHours + ' saat'}, Neden: ${reason}`
     });
+    await ctx.scheduler.runAfter(0, internal.adminPanel.invalidateSuspendedPlayerSessions, { userId: target.userId });
 
-    return { success: true, closedListings: activeListings.length };
+    return { success: true, queued: true, jobId };
   }
+});
+
+// Ban kaldırma (unban): bannedUntil/banReason temizlenir.
+export const unbanPlayer = mutation({
+  args: { playerId: v.id('players') },
+  returns: v.object({ success: v.boolean(), queued: v.boolean(), jobId: v.id('playerModerationJobs') }),
+  handler: async (ctx, args) => {
+    const admin = await requireAdmin(ctx);
+    const target = await ctx.db.get(args.playerId);
+    if (!target) throw new Error('Oyuncu bulunamadı.');
+    if (!target.banPermanent && (!target.bannedUntil || target.bannedUntil <= Date.now()) && !target.banReason) throw new Error('Bu oyuncu şu an banlı değil.');
+    const jobId = await clearBanAndQueueRestore(ctx, target);
+    await logAction(ctx, admin, {
+      action: 'unban_player',
+      target,
+      detail: target.displayName,
+      note: 'Ban kaldırıldı',
+    });
+    return { success: true, queued: true, jobId };
+  },
 });
 
 // Sistem İstatistikleri (Makro Ekonomi)
 export const getSystemStats = query({
   args: {},
+  returns: v.object({ totalScrapIncome: v.number(), totalScrapExpenses: v.number(), totalListingFees: v.number() }),
   handler: async (ctx) => {
     await requireAdmin(ctx);
     const stats = await ctx.db
@@ -663,7 +856,11 @@ export const getSystemStats = query({
       .withIndex('by_type', (q) => q.eq('type', 'singleton'))
       .unique();
 
-    if (stats) return stats;
+    if (stats) return {
+      totalScrapIncome: stats.totalScrapIncome,
+      totalScrapExpenses: stats.totalScrapExpenses,
+      totalListingFees: stats.totalListingFees,
+    };
 
     return {
       totalScrapIncome: 0,

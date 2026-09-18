@@ -1,6 +1,6 @@
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx } from '../_generated/server';
-import { weeklyLeaderboardPoints } from '../../shared/weeklyLeaderboard';
+import { weeklyLeaderboardPoints, type WeeklyLeague } from '../../shared/weeklyLeaderboard';
 import { isSystemUsername } from './systemAccounts';
 
 const HOUR = 60 * 60 * 1_000;
@@ -25,14 +25,34 @@ export type WeeklyActivity = {
   profit?: number;
   volume?: number;
   sales?: number;
+  buys?: number;
   xp?: number;
   missionCompletions?: number;
   trades?: number;
 };
 
+export async function assignWeeklyLeaderboardGroup(
+  ctx: MutationCtx,
+  weekKey: number,
+  league: WeeklyLeague,
+  now = Date.now(),
+) {
+  const latestGroup = (await ctx.db.query('weeklyLeaderboardGroups')
+    .withIndex('by_weekKey_and_league_and_group', (q) => q.eq('weekKey', weekKey).eq('league', league))
+    .order('desc')
+    .take(1))[0];
+  const group = latestGroup && latestGroup.memberCount < 30 ? latestGroup.group : (latestGroup?.group ?? 0) + 1;
+  if (latestGroup && latestGroup.group === group) {
+    await ctx.db.patch(latestGroup._id, { memberCount: latestGroup.memberCount + 1 });
+  } else {
+    await ctx.db.insert('weeklyLeaderboardGroups', { weekKey, league, group, memberCount: 1, createdAt: now });
+  }
+  return group;
+}
+
 export async function recordWeeklyActivity(
   ctx: MutationCtx,
-  player: Pick<Doc<'players'>, '_id' | 'role' | 'username'>,
+  player: Pick<Doc<'players'>, '_id' | 'role' | 'username' | 'leaderboardLeague'>,
   activity: WeeklyActivity,
   now = Date.now(),
 ) {
@@ -40,10 +60,11 @@ export async function recordWeeklyActivity(
   const profit = activity.profit ?? 0;
   const volume = Math.max(0, activity.volume ?? 0);
   const sales = Math.max(0, Math.trunc(activity.sales ?? 0));
+  const buys = Math.max(0, Math.trunc(activity.buys ?? 0));
   const xp = Math.max(0, Math.trunc(activity.xp ?? 0));
   const missionCompletions = Math.max(0, Math.trunc(activity.missionCompletions ?? 0));
   const trades = Math.max(0, Math.trunc(activity.trades ?? 0));
-  if (profit === 0 && volume === 0 && sales === 0 && xp === 0 && missionCompletions === 0 && trades === 0) return;
+  if (profit === 0 && volume === 0 && sales === 0 && buys === 0 && xp === 0 && missionCompletions === 0 && trades === 0) return;
 
   const { weekKey } = istanbulWeekWindow(now);
   const current = await ctx.db
@@ -51,10 +72,13 @@ export async function recordWeeklyActivity(
     .withIndex('by_weekKey_and_playerId', (q) => q.eq('weekKey', weekKey).eq('playerId', player._id))
     .unique();
   if (current) {
+    const league: WeeklyLeague = current.league ?? player.leaderboardLeague ?? 'bronze';
+    const group = current.group ?? await assignWeeklyLeaderboardGroup(ctx, weekKey, league, now);
     const next = {
       profit: current.profit + profit,
       volume: current.volume + volume,
       sales: current.sales + sales,
+      buys: (current.buys ?? 0) + buys,
       xp: current.xp + xp,
       missionCompletions: current.missionCompletions + missionCompletions,
       trades: current.trades + trades,
@@ -65,23 +89,30 @@ export async function recordWeeklyActivity(
         profit: next.profit,
         volume: next.volume,
         sales: next.sales,
-        xp: next.xp,
+        buys: next.buys,
       }),
+      league,
+      group,
       updatedAt: now,
     });
     return;
   }
+  const league: WeeklyLeague = player.leaderboardLeague ?? 'bronze';
+  const group = await assignWeeklyLeaderboardGroup(ctx, weekKey, league, now);
   await ctx.db.insert('weeklyLeaderboardStats', {
     weekKey,
     playerId: player._id as Id<'players'>,
-    points: weeklyLeaderboardPoints({ profit, volume, sales, xp }),
+    points: weeklyLeaderboardPoints({ profit, volume, sales, buys }),
     profit,
     volume,
     sales,
+    buys,
     xp,
     missionCompletions,
     trades,
     tieBreaker: -now,
+    league,
+    group,
     updatedAt: now,
   });
 }

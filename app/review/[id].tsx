@@ -1,6 +1,8 @@
+import { useSafeRouter } from '@/lib/navigation';
+import { errorMessage } from '@/lib/errors';
 import { runtimeLocaleTag } from "@/lib/runtimeLocale";
 
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
@@ -11,7 +13,7 @@ import { MarketHeader } from "@/components/ui/MarketHeader";
 import { colors, spacing } from "@/constants/theme";
 import { formatPrice } from "@/data/mock";
 import { reviewTags } from "@/data/reputation";
-import { useMyTransaction, useReviewMutations } from "@/hooks/api";
+import { useMyReviewForTransaction, useMyTransaction, useReviewMutations } from "@/hooks/api";
 import { useVehicleById } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
 import { ReviewTagId, TradeRating } from "@/types/reputation";
@@ -19,10 +21,11 @@ import {
   GuideScrollView,
   GuideTarget,
 } from "@/components/tutorial/GuideTargets";
+import { canBuyerReviewSeller } from "@/shared/reviewEligibility";
 
 export default function ReviewTransactionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
+  const router = useSafeRouter();
   const player = usePlayerStore((state) => state.player);
   const raw = useMyTransaction(id);
   const transaction = raw
@@ -44,6 +47,7 @@ export default function ReviewTransactionScreen() {
       }
     : undefined;
   const { submitReview } = useReviewMutations();
+  const transactionReviewed = useMyReviewForTransaction(id);
   const vehicle = useVehicleById(transaction?.vehicleId);
   const [rating, setRating] = useState<TradeRating>(5);
   const [tagIds, setTagIds] = useState<ReviewTagId[]>([]);
@@ -57,7 +61,10 @@ export default function ReviewTransactionScreen() {
         ? transaction.buyer
         : undefined;
 
-  if (!transaction || !vehicle || !otherParty)
+  const eligible = raw ? canBuyerReviewSeller(raw, player.id) : false;
+  const alreadyReviewed = transactionReviewed === true;
+
+  if (!transaction || !vehicle || !otherParty || !eligible)
     return (
       <View style={styles.screen}>
         <MarketHeader
@@ -85,32 +92,30 @@ export default function ReviewTransactionScreen() {
       });
       setSubmitted(true);
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Değerlendirme kaydedilemedi.",
-      );
+      setError(errorMessage(reason, "Değerlendirme kaydedilemedi. Lütfen tekrar dene."));
     } finally {
       setBusy(false);
     }
   };
 
-  if (submitted)
+  if (submitted || alreadyReviewed)
     return (
       <View style={styles.screen}>
         <MarketHeader
           title="Değerlendirme Tamamlandı"
           compact
-          onBack={() => router.back()}
+          onBack={() => router.dismissTo("/reviews")}
         />
         <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.success}>
             <AppIcon name="verified" size={34} color={colors.success} />
-            <Text style={styles.successTitle}>Değerlendirmen kaydedildi</Text>
-            <Text style={styles.successStars}>
+            <Text style={styles.successTitle}>
+              {submitted ? "Değerlendirmen kaydedildi" : "Bu işlemi değerlendirdin"}
+            </Text>
+            {submitted ? <Text style={styles.successStars}>
               {"★".repeat(rating)}
               {"☆".repeat(5 - rating)}
-            </Text>
+            </Text> : null}
             <Text style={styles.successText}>
               {otherParty.displayName} için verdiğin puan yalnızca itibar
               ortalamasını etkiler; seviyeyi etkilemez.
@@ -119,7 +124,7 @@ export default function ReviewTransactionScreen() {
           <ActionButton
             label="Değerlendirmelerime Dön"
             tone="secondary"
-            onPress={() => router.replace("/reviews")}
+            onPress={() => router.dismissTo("/reviews")}
             style={styles.returnButton}
           />
         </ScrollView>
@@ -193,8 +198,7 @@ export default function ReviewTransactionScreen() {
         <Text style={styles.sectionTitle}>
           İşlem etiketleri <Text style={styles.optional}>(isteğe bağlı)</Text>
         </Text>
-        <GuideTarget id="review.tags">
-          <View style={styles.tags}>
+        <View style={styles.tags}>
             {reviewTags.map((tag) => {
               const selected = tagIds.includes(tag.id);
               return (
@@ -225,8 +229,7 @@ export default function ReviewTransactionScreen() {
                 </Pressable>
               );
             })}
-          </View>
-        </GuideTarget>
+        </View>
         <View style={styles.notice}>
           <AppIcon name="shield" size={18} color={colors.brandBlue} />
           <Text style={styles.noticeText}>
@@ -239,16 +242,14 @@ export default function ReviewTransactionScreen() {
             <Text style={styles.errorText}>{error}</Text>
           </View>
         ) : null}
-        <GuideTarget id="review.submit">
-          <ActionButton
+        <ActionButton
             accessibilityLabel="Değerlendirmeyi gönder"
             label={`${rating} Yıldız · Değerlendirmeyi Gönder`}
             icon="verified"
             busy={busy}
             onPress={submit}
             style={styles.submitButton}
-          />
-        </GuideTarget>
+        />
       </GuideScrollView>
     </View>
   );

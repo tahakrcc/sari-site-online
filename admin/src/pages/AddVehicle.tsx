@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import { useMutation, useQuery } from 'convex/react';
+import { useMutation, usePaginatedQuery } from 'convex/react';
 import { Link } from 'react-router-dom';
 
 import { api } from '../../../convex/_generated/api';
+import { listingPhotoOrder } from '../../../shared/listingPhotoOrder';
 import { BodyDiagram, emptyBodyMap, randomBodyMap, toPaintedReplaced, type BodyMap } from '../components/BodyDiagram';
 
 // Adım 2: Katalogdan bir marka/model seç → araca özel bilgileri gir (hasar/boya random) →
@@ -25,11 +26,17 @@ type Condition = {
 const freshCondition = (): Condition => ({ enginePercent: 90, transmissionPercent: 90, bodyPercent: 90, overallPercent: 90, damageRecord: 0, airbagStatus: 'original', mileageVerified: true });
 
 export function CreateListing() {
-  const catalog = useQuery(api.catalog.list);
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const catalogPage = usePaginatedQuery(
+    api.catalog.listPaged,
+    { search: catalogSearch.trim() || undefined },
+    { initialNumItems: 80 },
+  );
+  const catalog = catalogPage.results;
   const createVehicle = useMutation(api.admin.createSystemVehicle);
 
   const [modelId, setModelId] = useState('');
-  const selected = catalog?.find((c) => c.id === modelId);
+  const selected = catalog.find((c) => c.id === modelId);
 
   const [d, setD] = useState({
     trim: 'Standart', year: 2022, mileage: 30000, color: 'graphite', colorName: 'Grafit Gri',
@@ -51,7 +58,7 @@ export function CreateListing() {
   // Katalog modeli seçilince varsayılanları doldur.
   const chooseModel = (id: string) => {
     setModelId(id);
-    const m = catalog?.find((c) => c.id === id);
+    const m = catalog.find((c) => c.id === id);
     if (m) set({ fuel: m.defaultFuel, transmission: m.defaultTransmission, bodyType: m.bodyType, marketValue: m.baseMarketValue, salePrice: Math.round(m.baseMarketValue * 0.97) });
   };
 
@@ -64,6 +71,7 @@ export function CreateListing() {
     if (!selected) return;
     setErr(''); setMsg(''); setBusy(true);
     const n = Math.max(1, Math.min(100, Number(count) || 1));
+    const photoStart = selected.photos.length > 1 ? Math.floor(Math.random() * selected.photos.length) : 0;
     let made = 0;
     try {
       for (let i = 0; i < n; i++) {
@@ -76,7 +84,9 @@ export function CreateListing() {
         await createVehicle({
           draft: {
             brand: selected.brand, model: selected.model, model3d: selected.model3d, trim: d.trim,
-            mediaStorageIds: selected.photos.length ? selected.photos.map((p) => p.id) : undefined,
+            mediaStorageIds: selected.photos.length
+              ? listingPhotoOrder(selected.photos.map((photo) => photo.id), photoStart + i)
+              : undefined,
             year: Number(d.year), mileage: mileageI, color: d.color, colorName: d.colorName,
             fuel: d.fuel, transmission: d.transmission, bodyType: d.bodyType, motorPower: Number(d.motorPower),
             engineVolume: Number(d.engineVolume), traction: d.traction, marketValue: Number(d.marketValue),
@@ -97,7 +107,8 @@ export function CreateListing() {
     <>
         <section className="card form">
           <h2>1) Marka / Model seç</h2>
-          {catalog === undefined ? <p className="muted">Yükleniyor…</p> : catalog.length === 0 ? (
+          <div className="field"><label>Katalogda ara</label><input value={catalogSearch} onChange={(event) => setCatalogSearch(event.target.value)} placeholder="Marka veya model" /></div>
+          {catalogPage.status === 'LoadingFirstPage' ? <p className="muted">Yükleniyor…</p> : catalog.length === 0 ? (
             <p className="muted">Henüz katalog modeli yok. Önce <Link to="/models/new">Marka/Model & 3D Ekle</Link>.</p>
           ) : (
             <div className="field"><label>Katalog modeli</label>
@@ -107,6 +118,7 @@ export function CreateListing() {
               </select>
             </div>
           )}
+          {catalogPage.status === 'CanLoadMore' ? <button type="button" className="btn load-more" onClick={() => catalogPage.loadMore(80)}>Daha fazla model yükle</button> : null}
           {selected && (
             selected.photos.length ? (
               <>

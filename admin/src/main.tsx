@@ -10,7 +10,7 @@ import './styles.css';
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ConvexAuthProvider client={convex}>
-      <BrowserRouter basename="/admin">
+      <BrowserRouter basename="/yonetim-bc6bd7e354f884c29b8514f9e8383fc6fd93">
         <App />
       </BrowserRouter>
     </ConvexAuthProvider>

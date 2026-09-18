@@ -1,41 +1,52 @@
+import { useSafeRouter } from '@/lib/navigation';
 import { runtimeLocaleTag } from "@/lib/runtimeLocale";
 import { haptics } from '@/lib/haptics';
 import { sfx } from '@/lib/sound';
 
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useLocalSearchParams } from "expo-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, StyleSheet, View } from "react-native";
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 import { LocalizedTextInput as TextInput } from "@/components/ui/LocalizedTextInput";
 
 import { AppIcon } from "@/components/ui/AppIcon";
 import { ActionButton } from "@/components/ui/ActionButton";
 import { MarketHeader } from "@/components/ui/MarketHeader";
+import { KeyboardSafeForm } from '@/components/ui/keyboard-safe-layout';
 import { colors, spacing } from "@/constants/theme";
 import { formatPrice } from "@/data/mock";
 import { useOfferMutations, useOffersForListing } from "@/hooks/api";
 import { useListingById, useVehicleById } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
 import { VehicleOffer } from "@/types/offer";
+import { useMinuteNow } from '@/hooks/useClockRefresh';
+import { OFFER_RULES, fundsReadyNextAllowedAt, offerPaymentAmount, offerRemainingLabel } from '@/shared/offerConfig';
+import { errorMessage } from '@/lib/errors';
+
+function errorText(reason: unknown, fallback: string) {
+  return errorMessage(reason, fallback);
+}
 
 export default function OfferScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
+  const router = useSafeRouter();
   const listing = useListingById(id);
   const player = usePlayerStore((state) => state.player);
   const relatedOffers = useOffersForListing(id);
-  const { submitOffer, respondToOffer } = useOfferMutations();
+  const { submitOffer, respondToOffer, withdrawOffer, notifyFundsReady, completeAfterFunds } = useOfferMutations();
+  const now = useMinuteNow();
   const vehicle = useVehicleById(
     listing?.vehicleId ?? relatedOffers[0]?.vehicleId,
   );
   const isSeller =
     listing?.sellerId === player.id ||
     relatedOffers.some((offer) => offer.sellerId === player.id);
-  const ownOffer = relatedOffers.find((offer) => offer.buyerId === player.id);
+  const ownOffer = relatedOffers
+    .filter((offer) => offer.buyerId === player.id)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   const askingPrice = listing?.price ?? relatedOffers[0]?.askingPrice ?? 0;
-  const [amount, setAmount] = useState(
-    Math.round((askingPrice * 0.94) / 1000) * 1000,
-  );
+  const [amount, setAmount] = useState("");
+  const initializedListingId = useRef<string | null>(null);
   const [counterInputs, setCounterInputs] = useState<Record<string, string>>(
     {},
   );
@@ -48,6 +59,12 @@ export default function OfferScreen() {
         .sort((a, b) => b.amount - a.amount),
     [player.id, relatedOffers],
   );
+
+  useEffect(() => {
+    if (!id || askingPrice <= 0 || initializedListingId.current === id) return;
+    initializedListingId.current = id;
+    setAmount(String(Math.round((askingPrice * 0.94) / 1000) * 1000));
+  }, [askingPrice, id]);
 
   if (!vehicle || (!listing && relatedOffers.length === 0)) {
     return (
@@ -65,13 +82,16 @@ export default function OfferScreen() {
   const sendOffer = async () => {
     if (busyOfferId) return;
     setError("");
+    const parsedAmount = Number(amount);
+    if (!amount.trim() || !Number.isSafeInteger(parsedAmount) || parsedAmount <= 0) {
+      setError("Geçerli bir teklif tutarı gir.");
+      return;
+    }
     setBusyOfferId("new");
     try {
-      await submitOffer({ listingGameId: id, amount });
+      await submitOffer({ listingGameId: id, amount: parsedAmount });
     } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : "Teklif gönderilemedi.",
-      );
+      setError(errorText(reason, "Teklif gönderilemedi."));
     } finally {
       setBusyOfferId(null);
     }
@@ -83,25 +103,67 @@ export default function OfferScreen() {
   ) => {
     if (busyOfferId) return;
     setError("");
+    const counterText = counterInputs[offer.id]?.trim();
+    if (action === "counter" && !counterText) {
+      setError("Karşı teklif göndermek için önce yeni tutarı yazmalısın.");
+      return;
+    }
     setBusyOfferId(offer.id);
-    const suggested =
-      Math.round((offer.amount + offer.askingPrice) / 2 / 1000) * 1000;
-    const counter = Number(counterInputs[offer.id] ?? suggested);
+    const counter = Number(counterText);
     try {
-      await respondToOffer({
+      const result = await respondToOffer({
         offerId: offer.id as any,
         action,
         counterAmount: action === "counter" ? counter : undefined,
       });
-      if (action === "accept" || action === "accept_counter") { haptics.success(); sfx.success(); }
-      else haptics.tap();
+      if (result?.outcome === 'awaiting_funds') {
+        haptics.error();
+        setError('Teklif kabul edildi ancak alıcının bakiyesi yetersiz olduğu için işlem gerçekleşmedi. Alıcıya bildirim gönderildi.');
+      } else if (result?.outcome === 'expired') {
+        haptics.error();
+        setError('Teklifin 24 saatlik süresi doldu.');
+      } else if (action === "accept" || action === "accept_counter") {
+        haptics.success();
+        sfx.success();
+      } else haptics.tap();
     } catch (reason) {
       haptics.error();
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Teklif işlemi tamamlanamadı.",
-      );
+      setError(errorText(reason, "Teklif işlemi tamamlanamadı."));
+    } finally {
+      setBusyOfferId(null);
+    }
+  };
+
+  const runOfferAction = async (
+    offer: VehicleOffer,
+    kind: 'withdraw' | 'notify_ready' | 'complete_after_funds',
+  ) => {
+    if (busyOfferId) return;
+    setBusyOfferId(offer.id);
+    setError('');
+    try {
+      if (kind === 'withdraw') {
+        await withdrawOffer({ offerId: offer.id as any });
+        haptics.tap();
+      } else if (kind === 'notify_ready') {
+        await notifyFundsReady({ offerId: offer.id as any });
+        haptics.success();
+        setError('Satıcıya bakiyenin hazır olduğu bildirildi.');
+      } else {
+        const result = await completeAfterFunds({ offerId: offer.id as any });
+        if (result?.outcome === 'completed') {
+          haptics.success();
+          sfx.success();
+        } else {
+          haptics.error();
+          setError(result?.outcome === 'awaiting_funds'
+            ? 'Alıcının bakiyesi yeniden yetersiz kaldı. Alıcıya bildirim gönderildi.'
+            : 'Teklif artık tamamlanamıyor.');
+        }
+      }
+    } catch (reason) {
+      haptics.error();
+      setError(errorText(reason, 'Teklif işlemi tamamlanamadı.'));
     } finally {
       setBusyOfferId(null);
     }
@@ -114,8 +176,10 @@ export default function OfferScreen() {
         compact
         onBack={() => router.back()}
       />
-      <ScrollView
+      <KeyboardSafeForm
+        contentPadding={false}
         contentContainerStyle={styles.content}
+        showKeyboardToolbar
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.vehicleCard}>
@@ -156,6 +220,8 @@ export default function OfferScreen() {
                   }))
                 }
                 onRespond={(action) => respond(offer, action)}
+                onCompleteAfterFunds={() => runOfferAction(offer, 'complete_after_funds')}
+                now={now}
               />
             ))}
           </>
@@ -165,6 +231,9 @@ export default function OfferScreen() {
             disabled={busyOfferId !== null}
             onAcceptCounter={() => respond(ownOffer, "accept_counter")}
             onReject={() => respond(ownOffer, "reject")}
+            onWithdraw={() => runOfferAction(ownOffer, 'withdraw')}
+            onNotifyFundsReady={() => runOfferAction(ownOffer, 'notify_ready')}
+            now={now}
           />
         ) : (
           <>
@@ -172,15 +241,15 @@ export default function OfferScreen() {
               <Text style={styles.label}>TEKLİFİN</Text>
               <TextInput
                 accessibilityLabel="Teklif tutarı"
-                value={amount ? String(amount) : ""}
-                onChangeText={(value) =>
-                  setAmount(Number(value.replace(/[^0-9]/g, "")))
-                }
+                value={amount}
+                onChangeText={(value) => setAmount(value.replace(/[^0-9]/g, ""))}
                 keyboardType="number-pad"
+                returnKeyType="done"
+                onSubmitEditing={sendOffer}
                 style={styles.input}
               />
               <Text style={styles.offerPreview}>
-                {formatPrice(amount || 0)}
+                {amount ? formatPrice(Number(amount)) : "Tutar gir"}
               </Text>
               <View style={styles.quickAmounts}>
                 {[0.9, 0.95, 0.98].map((ratio) => {
@@ -188,7 +257,7 @@ export default function OfferScreen() {
                   return (
                     <Pressable
                       key={ratio}
-                      onPress={() => setAmount(value)}
+                      onPress={() => setAmount(String(value))}
                       style={styles.quickChip}
                     >
                       <Text style={styles.quickText}>
@@ -223,7 +292,7 @@ export default function OfferScreen() {
             <Text style={styles.errorText}>{error}</Text>
           </View>
         ) : null}
-      </ScrollView>
+      </KeyboardSafeForm>
     </View>
   );
 }
@@ -234,16 +303,26 @@ function SellerOfferCard({
   counterValue,
   onCounterChange,
   onRespond,
+  onCompleteAfterFunds,
+  now,
 }: {
   offer: VehicleOffer;
   disabled: boolean;
   counterValue?: string;
   onCounterChange: (value: string) => void;
   onRespond: (action: "accept" | "reject" | "counter") => void;
+  onCompleteAfterFunds: () => void;
+  now: number;
 }) {
   const suggested =
     Math.round((offer.amount + offer.askingPrice) / 2 / 1000) * 1000;
-  const actionable = offer.status === "pending";
+  const enteredCounter = Number(counterValue);
+  const counterReady = counterValue !== undefined
+    && counterValue.trim() !== ""
+    && Number.isSafeInteger(enteredCounter)
+    && enteredCounter > offer.amount
+    && enteredCounter <= offer.askingPrice;
+  const actionable = offer.status === "pending" && !offer.paymentState;
   return (
     <View
       style={[
@@ -263,7 +342,10 @@ function SellerOfferCard({
             {formatOfferDate(offer.updatedAt)}
           </Text>
         </View>
-        <StatusBadge status={offer.status} />
+        <View style={styles.statusColumn}>
+          <StatusBadge offer={offer} />
+          <Text style={styles.remaining}>{offerRemainingLabel(offer.expiresAt, now)}</Text>
+        </View>
       </View>
       <View style={styles.amountRow}>
         <Text style={styles.amountLabel}>GELEN TEKLİF</Text>
@@ -277,15 +359,34 @@ function SellerOfferCard({
           </Text>
         </View>
       ) : null}
+      {offer.paymentState ? (
+        <View style={[styles.paymentNotice, offer.paymentState === 'buyer_ready' && styles.paymentReady]}>
+          <AppIcon name={offer.paymentState === 'buyer_ready' ? 'verified' : 'warning'} size={17} color={offer.paymentState === 'buyer_ready' ? colors.success : colors.danger} />
+          <View style={styles.paymentCopy}>
+            <Text style={styles.paymentTitle}>{offer.paymentState === 'buyer_ready' ? 'ALICI BAKİYESİNİ HAZIRLADI' : 'ALICININ BAKİYESİ YETERSİZ'}</Text>
+            <Text style={styles.paymentText}>{offer.paymentState === 'buyer_ready' ? `${formatPrice(offerPaymentAmount(offer))} tutarındaki satış yeniden tamamlanabilir.` : 'Satış gerçekleşmedi. Alıcı bakiyesini tamamlayınca sana bildirim gönderebilir.'}</Text>
+          </View>
+        </View>
+      ) : null}
+      {offer.paymentState === 'buyer_ready' ? (
+        <Pressable disabled={disabled} accessibilityLabel={`${offer.buyerName} ile satışı tamamla`} onPress={onCompleteAfterFunds} style={[styles.completeButton, disabled && styles.buttonDisabled]}>
+          <Text style={styles.completeButtonText}>SATIŞI TAMAMLA</Text>
+        </Pressable>
+      ) : null}
       {actionable && (
         <>
           <Text style={styles.counterLabel}>KARŞI TEKLİF</Text>
+          <Text style={styles.counterHelp}>Buraya yazdığın tutar alıcıya yeni satış fiyatı olarak gider. Alıcı kabul ederse araç bu tutardan satılır.</Text>
           <TextInput
             editable={!disabled}
             accessibilityLabel={`${offer.buyerName} karşı teklif`}
-            value={counterValue ?? String(suggested)}
+            value={counterValue ?? ""}
             onChangeText={onCounterChange}
+            placeholder={`Örn. ${suggested.toLocaleString("tr-TR")} ₺`}
+            placeholderTextColor={colors.subtle}
             keyboardType="number-pad"
+            returnKeyType="done"
+            onSubmitEditing={() => counterReady && onRespond("counter")}
             style={styles.counterInput}
           />
           <View style={[styles.actions, disabled && styles.actionsDisabled]}>
@@ -298,12 +399,12 @@ function SellerOfferCard({
               <Text style={styles.rejectText}>Reddet</Text>
             </Pressable>
             <Pressable
-              disabled={disabled}
+              disabled={disabled || !counterReady}
               accessibilityLabel={`${offer.buyerName} karşı teklif gönder`}
               onPress={() => onRespond("counter")}
-              style={styles.counterButton}
+              style={[styles.counterButton, !counterReady && styles.buttonDisabled]}
             >
-              <Text style={styles.counterText}>Karşı Teklif</Text>
+              <Text style={styles.counterText}>Bu Tutarı Öner</Text>
             </Pressable>
             <Pressable
               disabled={disabled}
@@ -325,29 +426,56 @@ function BuyerOfferCard({
   disabled,
   onAcceptCounter,
   onReject,
+  onWithdraw,
+  onNotifyFundsReady,
+  now,
 }: {
   offer: VehicleOffer;
   disabled: boolean;
   onAcceptCounter: () => void;
   onReject: () => void;
+  onWithdraw: () => void;
+  onNotifyFundsReady: () => void;
+  now: number;
 }) {
+  const notificationCount = offer.fundsReadyNotificationCount ?? 0;
+  const nextAllowedAt = fundsReadyNextAllowedAt(offer.lastFundsReadyNotifiedAt);
+  const cooldownMinutes = Math.max(0, Math.ceil((nextAllowedAt - now) / 60_000));
+  const notificationLimitReached = notificationCount >= OFFER_RULES.fundsReadyNotificationLimit;
+  const notificationReady = !notificationLimitReached && cooldownMinutes === 0;
   return (
     <View style={styles.offerCard}>
       <View style={styles.offerTop}>
         <Text style={styles.offerName}>Teklif süreci</Text>
-        <StatusBadge status={offer.status} />
+        <View style={styles.statusColumn}>
+          <StatusBadge offer={offer} />
+          <Text style={styles.remaining}>{offerRemainingLabel(offer.expiresAt, now)}</Text>
+        </View>
       </View>
       <View style={styles.amountRow}>
         <Text style={styles.amountLabel}>TEKLİFİN</Text>
         <Text style={styles.amountValue}>{formatPrice(offer.amount)}</Text>
       </View>
       {offer.counterAmount ? (
-        <View style={styles.counterHero}>
+        <><View style={styles.counterHero}>
           <Text style={styles.counterHeroLabel}>SATICININ KARŞI TEKLİFİ</Text>
-          <Text style={styles.counterHeroValue}>
-            {formatPrice(offer.counterAmount)}
-          </Text>
+          <Text style={styles.counterHeroValue}>{formatPrice(offer.counterAmount)}</Text>
+        </View><View style={styles.counterExplanation}><AppIcon name="info" size={15} color={colors.brandBlue} /><Text style={styles.counterExplanationText}>Satıcı, senin {formatPrice(offer.amount)} teklifin yerine bu tutarı istedi. Kabul edersen araç {formatPrice(offer.counterAmount)} üzerinden satın alınır; reddedersen teklif kapanır.</Text></View></>
+      ) : null}
+      {offer.paymentState ? (
+        <View style={[styles.paymentNotice, offer.paymentState === 'buyer_ready' && styles.paymentReady]}>
+          <AppIcon name={offer.paymentState === 'buyer_ready' ? 'verified' : 'warning'} size={17} color={offer.paymentState === 'buyer_ready' ? colors.success : colors.danger} />
+          <View style={styles.paymentCopy}>
+            <Text style={styles.paymentTitle}>{offer.paymentState === 'buyer_ready' ? 'SATICIYA BİLDİRİLDİ' : 'BAKİYE BEKLENİYOR'}</Text>
+            <Text style={styles.paymentText}>{offer.paymentState === 'buyer_ready' ? 'Satıcıya bakiyenin hazır olduğu bildirildi. Satıcı satış işlemini yeniden başlatabilir.' : `Teklif kabul edildi ancak ${formatPrice(offerPaymentAmount(offer))} için bakiyen yetersiz kaldı. Bakiyeni tamamladıktan sonra satıcıya bildir.`}</Text>
+            <Text style={styles.notificationQuota}>Bildirim hakkı: {notificationCount}/{OFFER_RULES.fundsReadyNotificationLimit}</Text>
+          </View>
         </View>
+      ) : null}
+      {offer.paymentState ? (
+        <Pressable disabled={disabled || !notificationReady} accessibilityLabel="Bakiyem hazır, satıcıya bildir" onPress={onNotifyFundsReady} style={[styles.readyButton, (disabled || !notificationReady) && styles.buttonDisabled]}>
+          <Text style={styles.readyButtonText}>{notificationLimitReached ? 'BİLDİRİM HAKKIN DOLDU' : cooldownMinutes > 0 ? `TEKRAR BİLDİR: ${cooldownMinutes} DK` : 'BAKİYEM HAZIR — SATICIYA BİLDİR'}</Text>
+        </Pressable>
       ) : null}
       <View style={styles.timeline}>
         {offer.events.map((event) => (
@@ -366,7 +494,7 @@ function BuyerOfferCard({
           </View>
         ))}
       </View>
-      {offer.status === "countered" && (
+      {offer.status === "countered" && !offer.paymentState && (
         <View style={[styles.actions, disabled && styles.actionsDisabled]}>
           <Pressable
             disabled={disabled}
@@ -386,17 +514,28 @@ function BuyerOfferCard({
           </Pressable>
         </View>
       )}
+      {offer.status === 'pending' && !offer.paymentState ? (
+        <Pressable disabled={disabled} accessibilityLabel="Teklifi geri çek" onPress={onWithdraw} style={[styles.withdrawButton, disabled && styles.buttonDisabled]}>
+          <Text style={styles.withdrawButtonText}>TEKLİFİ GERİ ÇEK</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
-function StatusBadge({ status }: { status: VehicleOffer["status"] }) {
-  const meta = {
-    pending: ["BEKLİYOR", "#8A6B00"],
-    countered: ["KARŞI TEKLİF", colors.brandBlue],
-    accepted: ["KABUL EDİLDİ", colors.success],
-    rejected: ["REDDEDİLDİ", colors.danger],
-  }[status];
+function StatusBadge({ offer }: { offer: VehicleOffer }) {
+  const meta: [string, string] = offer.paymentState === 'awaiting_buyer_funds'
+    ? ['BAKİYE BEKLENİYOR', colors.danger]
+    : offer.paymentState === 'buyer_ready'
+      ? ['ALICI HAZIR', colors.success]
+      : ({
+        pending: ["BEKLİYOR", "#8A6B00"],
+        countered: ["KARŞI TEKLİF", colors.brandBlue],
+        accepted: ["KABUL EDİLDİ", colors.success],
+        rejected: ["REDDEDİLDİ", colors.danger],
+        cancelled: ["GERİ ÇEKİLDİ", colors.muted],
+        expired: ["SÜRESİ DOLDU", colors.muted],
+      } satisfies Record<VehicleOffer['status'], [string, string]>)[offer.status];
   return (
     <View style={styles.status}>
       <Text style={[styles.statusText, { color: meta[1] }]}>{meta[0]}</Text>
@@ -413,6 +552,10 @@ const eventLabel = (
     counter: `${actor} karşı teklif verdi`,
     accepted: `${actor} kabul etti`,
     rejected: `${actor} reddetti`,
+    funds_required: `${actor} kabul etti; bakiye yetersiz kaldı`,
+    buyer_ready: `${actor} bakiyesinin hazır olduğunu bildirdi`,
+    cancelled: `${actor} teklifi geri çekti`,
+    expired: 'Teklifin 24 saatlik süresi doldu',
   })[type];
 const formatOfferDate = (value: string) =>
   new Intl.DateTimeFormat(runtimeLocaleTag(), {
@@ -563,6 +706,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     marginTop: spacing.md,
   },
+  counterHelp: { color: colors.muted, fontSize: 9, lineHeight: 14, marginTop: 5 },
   counterInput: {
     height: 42,
     marginTop: 5,
@@ -575,6 +719,21 @@ const styles = StyleSheet.create({
   },
   actions: { flexDirection: "row", gap: 6, marginTop: spacing.md },
   actionsDisabled: { opacity: 0.5 },
+  buttonDisabled: { opacity: 0.4 },
+  statusColumn: { alignItems: 'flex-end', gap: 4 },
+  remaining: { color: colors.muted, fontSize: 8, fontWeight: '600' },
+  paymentNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, marginTop: spacing.md, padding: spacing.md, borderWidth: 1, borderColor: '#E8BABA', backgroundColor: '#FFF5F5' },
+  paymentReady: { borderColor: '#B8DCCC', backgroundColor: colors.successSoft },
+  paymentCopy: { flex: 1 },
+  paymentTitle: { color: colors.ink, fontSize: 9, fontWeight: '900' },
+  paymentText: { color: colors.muted, fontSize: 9, lineHeight: 14, marginTop: 4 },
+  notificationQuota: { color: colors.info, fontSize: 8, fontWeight: '700', marginTop: 5 },
+  readyButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: spacing.sm, backgroundColor: colors.brandBlue },
+  readyButtonText: { color: colors.surface, fontSize: 10, fontWeight: '900', textAlign: 'center' },
+  completeButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: spacing.sm, backgroundColor: colors.success },
+  completeButtonText: { color: colors.surface, fontSize: 10, fontWeight: '900' },
+  withdrawButton: { minHeight: 40, alignItems: 'center', justifyContent: 'center', marginTop: spacing.md, borderWidth: 1, borderColor: colors.danger },
+  withdrawButtonText: { color: colors.danger, fontSize: 9, fontWeight: '800' },
   rejectButton: {
     flex: 0.8,
     height: 40,
@@ -614,6 +773,8 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: "700",
   },
+  counterExplanation: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm, marginTop: spacing.sm, padding: spacing.md, borderWidth: 1, borderColor: "#CADCE5", backgroundColor: "#F4F8FA" },
+  counterExplanationText: { flex: 1, color: colors.info, fontSize: 9, lineHeight: 14 },
   counterHero: {
     marginTop: spacing.md,
     padding: spacing.lg,

@@ -1,12 +1,25 @@
-import { usePaginatedQuery, useMutation } from 'convex/react';
+import { usePaginatedQuery, useMutation, useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 
 export function useMyFavorites() {
   return usePaginatedQuery(api.watchlist.myFavoritesPaged, {}, { initialNumItems: 100 }).results;
 }
 
+export function useIsFavoriteListing(listingGameId?: string, knownState?: boolean) {
+  const queriedState = useQuery(
+    api.watchlist.isFavorite,
+    listingGameId && knownState === undefined ? { listingGameId } : 'skip',
+  );
+  return knownState ?? queriedState ?? false;
+}
+
 export function useMyAlerts() {
   return usePaginatedQuery(api.watchlist.myAlertsPaged, {}, { initialNumItems: 100 }).results;
+}
+
+// Tek ilanın fiyat alarmı — tüm alarm listesini indirmeden hedefli okur.
+export function useMyPriceAlertForListing(listingGameId?: string) {
+  return useQuery(api.watchlist.myPriceAlertForListing, listingGameId ? { listingGameId } : 'skip');
 }
 
 export function useWatchlistState() {

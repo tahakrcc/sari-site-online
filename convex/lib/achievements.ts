@@ -3,6 +3,7 @@ import { Id } from '../_generated/dataModel';
 import { xpRewards, levelUpBonus } from './leveling';
 import { recordWeeklyActivity } from './weeklyLeaderboard';
 import { applyXpAndPatch } from './playerXp';
+import { insertNotification } from './commonCounters';
 
 const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
 
@@ -21,7 +22,7 @@ type PlayerStats = {
 };
 
 // Sunucuda otomatik açılan başarımlar. Her biri açılınca XP + nakit ödül verir.
-export const ACHIEVEMENTS: { id: string; title: string; description: string; reward: number; when: (p: PlayerStats) => boolean }[] = [
+export const ACHIEVEMENTS: { id: string; title: string; description: string; reward: number; xp?: number; when: (p: PlayerStats) => boolean }[] = [
   { id: 'first-purchase', title: 'İlk Anahtar', description: 'İlk aracını satın aldın.', reward: 100_000, when: (p) => p.purchaseCount >= 1 },
   { id: 'first-sale', title: 'İlk Satış', description: 'İlk aracını sattın.', reward: 150_000, when: (p) => p.saleCount >= 1 },
   { id: 'ten-sales', title: 'Piyasa Isındı', description: '10 başarılı satış yaptın.', reward: 400_000, when: (p) => p.successfulSaleCount >= 10 },
@@ -31,9 +32,10 @@ export const ACHIEVEMENTS: { id: string; title: string; description: string; rew
   { id: 'profit-master', title: 'Kâr Ustası', description: '5 milyon ₺ toplam kâra ulaştın.', reward: 1_000_000, when: (p) => p.totalProfit >= 5_000_000 },
   // Al-sat dışındaki ilerleme yolları da ödüllendirilir (galeri, seviye, itibar, vitrin).
   { id: 'gallery-founder', title: 'Galeri Sahibi', description: 'Kendi galerini kurdun.', reward: 250_000, when: (p) => p.hasGallery },
-  { id: 'level-10', title: 'Galerici', description: 'Seviye 10’a ulaştın.', reward: 300_000, when: (p) => p.level >= 10 },
-  { id: 'level-25', title: 'Uzman Tüccar', description: 'Seviye 25’e ulaştın.', reward: 750_000, when: (p) => p.level >= 25 },
-  { id: 'level-50', title: 'Piyasa Ustası', description: 'Seviye 50’ye ulaştın.', reward: 2_000_000, when: (p) => p.level >= 50 },
+  { id: 'level-10', title: 'Galerici', description: 'Seviye 10’a ulaştın.', reward: 150_000, when: (p) => p.level >= 10 },
+  { id: 'level-25', title: 'Uzman Tüccar', description: 'Seviye 25’e ulaştın.', reward: 300_000, when: (p) => p.level >= 25 },
+  { id: 'level-50', title: 'Piyasa Ustası', description: 'Seviye 50’ye ulaştın.', reward: 750_000, when: (p) => p.level >= 50 },
+  { id: 'level-100', title: 'Efsane Galerici', description: 'Seviye 100’e ulaştın.', reward: 0, xp: 0, when: (p) => p.level >= 100 },
   { id: 'well-known', title: 'Tanınan Satıcı', description: '10 takipçiye ulaştın.', reward: 200_000, when: (p) => p.followerCount >= 10 },
   { id: 'showroom-star', title: 'Vitrin Yıldızı', description: 'Vitrinini 3 araçla doldurdun.', reward: 150_000, when: (p) => p.showcaseCount >= 3 },
 ];
@@ -63,7 +65,7 @@ export async function checkAchievements(ctx: MutationCtx, playerId: Id<'players'
   const now = Date.now();
   const added = unlocked.map((a) => ({ id: a.id, title: a.title, description: a.description, unlockedAt }));
   const cash = unlocked.reduce((sum, a) => sum + a.reward, 0);
-  const xpAwards = unlocked.map((a) => ({ reason: 'achievement', label: `Başarım: ${a.title}`, amount: xpRewards.achievement }));
+  const xpAwards = unlocked.map((a) => ({ reason: 'achievement', label: `Başarım: ${a.title}`, amount: a.xp ?? xpRewards.achievement }));
   const xpRes = await applyXpAndPatch(ctx, player, xpAwards, (xp) => ({
     achievements: [...player.achievements, ...added],
     balance: player.balance + cash + levelUpBonus(player.level, xp.level),
@@ -72,17 +74,17 @@ export async function checkAchievements(ctx: MutationCtx, playerId: Id<'players'
   await recordWeeklyActivity(ctx, player, { xp: xpRes.xp - player.xp }, now);
 
   for (const a of unlocked) {
-    await ctx.db.insert('notifications', {
+    await insertNotification(ctx, {
       playerId,
       type: 'achievement',
       title: `Başarım açıldı: ${a.title}`,
-      message: `${a.description} +${fmt(a.reward)} ₺ ve +${xpRewards.achievement} XP kazandın.`,
+      message: [a.description, a.reward > 0 ? `+${fmt(a.reward)} ₺` : '', (a.xp ?? xpRewards.achievement) > 0 ? `+${a.xp ?? xpRewards.achievement} XP kazandın.` : 'Özel rozetin açıldı.'].filter(Boolean).join(' '),
       read: false,
       createdAt: now,
     });
   }
   if (bonus > 0) {
-    await ctx.db.insert('notifications', {
+    await insertNotification(ctx, {
       playerId,
       type: 'level_up',
       title: `Seviye atladın! Seviye ${xpRes.level}`,

@@ -2,7 +2,6 @@ import { v } from 'convex/values';
 
 import { mutation, query } from './_generated/server';
 import { vehicleMatchesRequest } from './buyRequests';
-import { triggerPriceAlerts } from './watchlist';
 import { checkRateLimit } from './lib/rateLimit';
 import { currentPlayer, requirePlayer } from './lib/players';
 import {
@@ -16,7 +15,6 @@ import {
 import { notifyGalleryFollowers } from './lib/galleryFollowers';
 
 const DAY = 24 * 60 * 60 * 1000;
-const fmt = (value: number) => new Intl.NumberFormat('tr-TR').format(value);
 const DASHBOARD_LIMITS = {
   activeListings: 120,
   ownedVehicles: 200,
@@ -29,8 +27,39 @@ const DASHBOARD_LIMITS = {
   marketVehicles: 250,
 } as const;
 
+const galleryOverviewValidator = v.union(v.null(), v.object({
+  gallery: v.object({
+    name: v.string(), announcement: v.optional(v.string()), tier: v.number(), verified: v.boolean(), trustScore: v.number(),
+    specialties: v.array(v.object({ brand: v.string(), sales: v.number(), unlocked: v.boolean() })),
+    milestones: v.array(v.object({ target: v.number(), unlocked: v.boolean() })),
+  }),
+  capacity: v.object({
+    inventory: v.object({ used: v.number(), limit: v.number() }),
+    consignment: v.object({ used: v.number(), limit: v.number() }),
+    showcase: v.object({ used: v.number(), limit: v.number() }),
+    maxCommissionRate: v.number(),
+  }),
+  metrics: v.object({
+    activeListings: v.number(), pendingDeals: v.number(), activeBuyRequests: v.number(), followerCount: v.number(),
+    averageSaleDays: v.number(), averageResponseHours: v.number(), conversionRate: v.number(), inspectionShareRate: v.number(),
+    sevenDayRevenue: v.number(), thirtyDayRevenue: v.number(), recentCommission: v.number(), totalViews: v.number(), totalFavorites: v.number(),
+  }),
+  listings: v.array(v.object({
+    id: v.string(), brand: v.string(), model: v.string(), title: v.string(), price: v.number(), consignment: v.boolean(),
+    inspectionShared: v.boolean(), publishedAt: v.number(), views: v.number(), favorites: v.number(),
+  })),
+  matches: v.array(v.object({
+    requestId: v.id('buyRequests'), label: v.string(), maxPrice: v.number(), candidateCount: v.number(),
+    candidates: v.array(v.object({ vehicleGameId: v.string(), title: v.string(), marketValue: v.number(), ownerName: v.string() })),
+  })),
+  recentSales: v.array(v.object({ id: v.id('transactions'), title: v.string(), price: v.number(), commission: v.number(), completedAt: v.number() })),
+}));
+
 export const overview = query({
-  args: {},
+  // refreshKey: istemci UTC gün-tazeleme anahtarı (7/30 gün pencereleri gün sınırında
+  // kayar; dakika-churn gereksiz). Opaque token; handler yok sayar.
+  args: { refreshKey: v.optional(v.string()) },
+  returns: galleryOverviewValidator,
   handler: async (ctx) => {
     const gallery = await currentPlayer(ctx);
     if (!gallery?.gallery) return null;
@@ -62,22 +91,18 @@ export const overview = query({
       cancelledDeals,
     });
 
-    const saleDetails = await Promise.all(transactions.slice(0, DASHBOARD_LIMITS.saleDetails).map(async (transaction) => {
-      const [vehicle, listing] = await Promise.all([
-        ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', transaction.vehicleGameId)).unique(),
-        ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', transaction.listingGameId)).unique(),
-      ]);
-      return { transaction, vehicle, listing };
-    }));
+    // Satış başlığı/markası ve ilan yayın zamanı işlem belgesinde denormalize
+    // tutulur; artık satış başına araç+ilan belgesi tekrar okunmaz.
+    const saleDetails = transactions.slice(0, DASHBOARD_LIMITS.saleDetails);
     const saleDurations = saleDetails
-      .filter((item) => item.listing)
-      .map((item) => Math.max(0, item.transaction.completedAt - item.listing!.publishedAt));
+      .filter((transaction) => transaction.listingPublishedAt !== undefined)
+      .map((transaction) => Math.max(0, transaction.completedAt - transaction.listingPublishedAt!));
     const averageSaleDays = saleDurations.length
       ? saleDurations.reduce((sum, duration) => sum + duration, 0) / saleDurations.length / DAY
       : 0;
     const brandCounts = new Map<string, number>();
-    for (const item of saleDetails) {
-      if (item.vehicle) brandCounts.set(item.vehicle.brand, (brandCounts.get(item.vehicle.brand) ?? 0) + 1);
+    for (const transaction of saleDetails) {
+      if (transaction.vehicleBrand) brandCounts.set(transaction.vehicleBrand, (brandCounts.get(transaction.vehicleBrand) ?? 0) + 1);
     }
     const specialties = [...brandCounts.entries()]
       .sort((a, b) => b[1] - a[1])
@@ -98,12 +123,11 @@ export const overview = query({
     const conversionRate = decidedOffers.length
       ? offers.filter((offer) => offer.status === 'accepted').length / decidedOffers.length
       : 0;
+    // Favoriler artık listingStats.favoriteCount sayacından okunur; ilan başına
+    // yüzlerce favori belgesi taranmaz.
     const engagement = await Promise.all(activeListings.map(async (listing) => {
-      const [stats, favorites] = await Promise.all([
-        ctx.db.query('listingStats').withIndex('by_listing', (q) => q.eq('listingGameId', listing.gameId)).unique(),
-        ctx.db.query('favorites').withIndex('by_listing', (q) => q.eq('listingGameId', listing.gameId)).take(DASHBOARD_LIMITS.favoritesPerListing),
-      ]);
-      return [listing.gameId, { views: stats?.viewCount ?? 0, favorites: favorites.length }] as const;
+      const stats = await ctx.db.query('listingStats').withIndex('by_listing', (q) => q.eq('listingGameId', listing.gameId)).unique();
+      return [listing.gameId, { views: stats?.viewCount ?? 0, favorites: stats?.favoriteCount ?? 0 }] as const;
     }));
     const engagementByListing = new Map(engagement);
 
@@ -183,9 +207,9 @@ export const overview = query({
         favorites: engagementByListing.get(listing.gameId)?.favorites ?? 0,
       })),
       matches,
-      recentSales: saleDetails.slice(0, 5).map(({ transaction, vehicle }) => ({
+      recentSales: saleDetails.slice(0, 5).map((transaction) => ({
         id: transaction._id,
-        title: vehicle ? `${vehicle.brand} ${vehicle.model}` : transaction.vehicleGameId,
+        title: transaction.vehicleTitle ?? transaction.vehicleGameId,
         price: transaction.price,
         commission: transaction.commission ?? 0,
         completedAt: transaction.completedAt,
@@ -196,71 +220,23 @@ export const overview = query({
 
 export const recordListingView = mutation({
   args: { listingGameId: v.string() },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const viewer = await requirePlayer(ctx);
     const listing = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', args.listingGameId)).unique();
-    if (!listing || listing.status !== 'active' || listing.sellerId === viewer._id) return;
+    if (!listing || listing.status !== 'active' || listing.sellerId === viewer._id) return null;
     const now = Date.now();
     const stats = await ctx.db.query('listingStats').withIndex('by_listing', (q) => q.eq('listingGameId', listing.gameId)).unique();
-    if (stats?.recentViewerIds?.includes(viewer._id)) return;
+    if (stats?.recentViewerIds?.includes(viewer._id)) return null;
     if (stats) await ctx.db.patch(stats._id, { viewCount: stats.viewCount + 1, recentViewerIds: [...(stats.recentViewerIds ?? []), viewer._id].slice(-500), lastViewedAt: now });
     else await ctx.db.insert('listingStats', { listingGameId: listing.gameId, viewCount: 1, recentViewerIds: [viewer._id], lastViewedAt: now });
-  },
-});
-
-export const bulkManageListings = mutation({
-  args: {
-    listingGameIds: v.array(v.string()),
-    priceChangePercent: v.optional(v.number()),
-    inspectionShared: v.optional(v.boolean()),
-  },
-  handler: async (ctx, args) => {
-    const gallery = await requirePlayer(ctx);
-    if (!gallery.gallery) throw new Error('Bu işlem yalnızca galerilere açıktır.');
-    const ids = [...new Set(args.listingGameIds)].slice(0, 20);
-    if (!ids.length) throw new Error('En az bir ilan seçmelisiniz.');
-    const percent = args.priceChangePercent;
-    if (percent !== undefined && (!Number.isFinite(percent) || percent < -20 || percent > 20 || percent === 0)) {
-      throw new Error('Toplu fiyat değişimi -%20 ile +%20 arasında olmalıdır.');
-    }
-    if (percent === undefined && args.inspectionShared === undefined) throw new Error('Uygulanacak bir değişiklik seçmelisiniz.');
-    const now = Date.now();
-    let updated = 0;
-    for (const gameId of ids) {
-      const listing = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', gameId)).unique();
-      if (!listing || listing.status !== 'active' || listing.sellerId !== gallery._id) continue;
-      const nextPrice = percent === undefined ? listing.price : Math.max(1, Math.round(listing.price * (1 + percent / 100)));
-      await ctx.db.patch(listing._id, {
-        price: nextPrice,
-        inspectionShared: args.inspectionShared ?? listing.inspectionShared,
-      });
-      if (nextPrice < listing.price) await triggerPriceAlerts(ctx, listing.gameId, listing.vehicleGameId, `${listing.brand} ${listing.model}`, nextPrice);
-      if (listing.consignedById && nextPrice !== listing.price) {
-        await ctx.db.insert('notifications', {
-          playerId: listing.consignedById,
-          listingGameId: listing.gameId,
-          vehicleGameId: listing.vehicleGameId,
-          type: 'gallery_update',
-          title: 'Konsinye ilan fiyatı güncellendi',
-          message: `${listing.brand} ${listing.model} ilanı ${fmt(nextPrice)} ₺ olarak güncellendi.`,
-          read: false,
-          createdAt: now,
-        });
-      }
-      updated += 1;
-    }
-    if (updated > 0 && percent !== undefined && percent < 0) {
-      await notifyGalleryFollowers(ctx, gallery._id, {
-        title: `${gallery.gallery.name} fiyatlarını güncelledi`,
-        message: `${updated} galeri ilanında %${Math.abs(percent)} fiyat indirimi yapıldı.`,
-      });
-    }
-    return { updated };
+    return null;
   },
 });
 
 export const publishAnnouncement = mutation({
   args: { message: v.string() },
+  returns: v.object({ notified: v.number() }),
   handler: async (ctx, args) => {
     const gallery = await requirePlayer(ctx);
     if (!gallery.gallery) throw new Error('Duyuru yalnızca galerilere açıktır.');

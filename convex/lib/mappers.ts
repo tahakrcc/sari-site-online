@@ -16,15 +16,39 @@ export function galleryInfoFromSeller(seller: Doc<'players'> | null | undefined)
   return { name: seller.gallery.name, plateText: seller.gallery.plateText, tier };
 }
 
-// Araçların model3d'sine göre katalog stok fotoğraflarını (storage URL) toplu çözer.
-// Aynı model3d için katalog yalnızca bir kez okunur (liste sorgularında N+1 önlenir).
-// Dönen Map model3d -> fotoğraf URL dizisi. Katalogda fotoğraf yoksa boş dizi.
+// Bir ilan sayfasındaki aynı model için katalog belgesini ve storage URL'lerini
+// yalnızca bir kez çözer. İlanın kendi fotoğrafı varsa katalog hiç okunmaz.
+export async function resolveListingCatalogPhotos(
+  ctx: any,
+  listings: Doc<'listings'>[],
+  photoLimit = Number.POSITIVE_INFINITY,
+): Promise<Map<string, string[]>> {
+  const slugs = [...new Set(listings
+    .filter((listing) => !listing.mediaStorageIds?.length)
+    .map((listing) => listing.model3d)
+    .filter(Boolean) as string[])];
+  const entries = await Promise.all(slugs.map(async (slug) => {
+    const catalog = await ctx.db
+      .query('vehicleCatalog')
+      .withIndex('by_model3d', (q: any) => q.eq('model3d', slug))
+      .first();
+    const urls = catalog?.photos
+      ? (await Promise.all(catalog.photos.slice(0, photoLimit).map((id: any) => ctx.storage.getUrl(id)))).filter(Boolean) as string[]
+      : [];
+    return [slug, urls] as const;
+  }));
+  return new Map(entries);
+}
+
+// Araç fotoğraflarını tek bir öncelik sırasıyla çözer:
+// 1) mevcut sahibin stüdyo fotoğrafı, 2) satın alındığı ilanın kalıcı kapağı,
+// 3) modelin katalog fotoğrafları. Dönen Map araç gameId'si ile anahtarlanır.
 export async function resolveVehiclePhotos(
   ctx: any,
   vehicles: Doc<'vehicles'>[],
 ): Promise<Map<string, string[]>> {
   const slugs = [...new Set(vehicles.map((v) => v.model3d).filter(Boolean) as string[])];
-  const entries = await Promise.all(
+  const catalogEntries = await Promise.all(
     slugs.map(async (slug) => {
       const catalog = await ctx.db
         .query('vehicleCatalog')
@@ -38,12 +62,36 @@ export async function resolveVehiclePhotos(
       return [slug, urls] as const;
     }),
   );
+  const catalogBySlug = new Map<string, string[]>(
+    catalogEntries.map(([slug, urls]) => [slug, [...urls]]),
+  );
+  const entries: [string, string[]][] = await Promise.all(vehicles.map(async (vehicle) => {
+    const specificIds = [vehicle.showcasePhotoStorageId, vehicle.acquisitionPhotoStorageId].filter(Boolean);
+    const specificUrls = (await Promise.all(specificIds.map((id) => ctx.storage.getUrl(id)))).filter(Boolean) as string[];
+    const catalogUrls = vehicle.model3d ? catalogBySlug.get(vehicle.model3d) ?? [] : [];
+    // Eski araçlarda satın alma kapağı henüz kaydedilmemiş olabilir. Gerçek bir
+    // fotoğraf da katalog görseli de yoksa son ilan kapağını geriye dönük kullan.
+    let legacyListingUrl: string | null = null;
+    if (specificUrls.length === 0 && catalogUrls.length === 0 && vehicle.ownerType === 'player') {
+      const previousListings = await ctx.db
+        .query('listings')
+        .withIndex('by_vehicle_status', (q: any) => q.eq('vehicleGameId', vehicle.gameId))
+        .order('desc')
+        .take(5);
+      const previousPhotoId = previousListings.find((listing: Doc<'listings'>) => listing.mediaStorageIds?.[0])
+        ?.mediaStorageIds?.[0];
+      if (previousPhotoId) legacyListingUrl = await ctx.storage.getUrl(previousPhotoId);
+    }
+    return [
+      vehicle.gameId,
+      [...new Set([...specificUrls, ...(legacyListingUrl ? [legacyListingUrl] : []), ...catalogUrls])],
+    ] as [string, string[]];
+  }));
   return new Map(entries);
 }
 
 // vehicles doc -> istemcinin beklediği Vehicle şekli.
-// photoUrls: aracın model3d'sine karşılık gelen katalog stok fotoğrafları
-// (resolveVehiclePhotos ile çözülür). Yoksa boş dizi — istemci nötr yer tutucu gösterir.
+// photoUrls resolveVehiclePhotos ile kapak + katalog önceliğinde çözülür.
 export function toClientVehicle(v: Doc<'vehicles'>, photoUrls: string[] = []) {
   return {
     photoUrls,
@@ -95,18 +143,25 @@ export async function toClientListing(
   l: Doc<'listings'>,
   sellerGallery?: SellerGalleryInfo | null,
   includeGeneratedCondition = false,
+  catalogPhotoUrls?: string[],
+  photoLimit = Number.POSITIVE_INFINITY,
+  isFavorite?: boolean,
 ) {
   let photoUrls = l.mediaStorageIds
-    ? ((await Promise.all(l.mediaStorageIds.map((id) => ctx.storage.getUrl(id)))).filter(Boolean) as string[])
+    ? ((await Promise.all(l.mediaStorageIds.slice(0, photoLimit).map((id) => ctx.storage.getUrl(id)))).filter(Boolean) as string[])
     : [];
 
   if (photoUrls.length === 0 && l.model3d) {
-    const catalog = await ctx.db
-      .query('vehicleCatalog')
-      .withIndex('by_model3d', (q: any) => q.eq('model3d', l.model3d))
-      .first();
-    if (catalog?.photos && catalog.photos.length > 0) {
-      photoUrls = (await Promise.all(catalog.photos.map((id: any) => ctx.storage.getUrl(id)))).filter(Boolean) as string[];
+    if (catalogPhotoUrls !== undefined) {
+      photoUrls = catalogPhotoUrls.slice(0, photoLimit);
+    } else {
+      const catalog = await ctx.db
+        .query('vehicleCatalog')
+        .withIndex('by_model3d', (q: any) => q.eq('model3d', l.model3d))
+        .first();
+      if (catalog?.photos && catalog.photos.length > 0) {
+        photoUrls = (await Promise.all(catalog.photos.slice(0, photoLimit).map((id: any) => ctx.storage.getUrl(id)))).filter(Boolean) as string[];
+      }
     }
   }
 
@@ -126,7 +181,7 @@ export async function toClientListing(
     l.gameId.startsWith('system-') ||
     l.gameId.startsWith('sys-');
   let sellerDeclaration = l.sellerDeclaration;
-  if (!sellerDeclaration && includeGeneratedCondition && generatedListing) {
+  if (!sellerDeclaration && l.kind !== 'emergency' && includeGeneratedCondition && generatedListing) {
     const storedCondition = await ctx.db
       .query('vehicleConditions')
       .withIndex('by_vehicle', (q: any) => q.eq('vehicleGameId', l.vehicleGameId))
@@ -152,6 +207,9 @@ export async function toClientListing(
   }
 
   return {
+    kind: l.kind,
+    emergencyStartsAt: l.emergencyStartsAt,
+    emergencyEndsAt: l.emergencyEndsAt,
     id: l.gameId,
     vehicleId: l.vehicleGameId,
     title: l.title,
@@ -162,7 +220,8 @@ export async function toClientListing(
     mileage: l.mileage,
     price: l.price,
     location: l.location,
-    seller: l.sellerName,
+    // Galeri markalı ilanda alıcıya kişisel kullanıcı adı değil galeri adı gösterilir.
+    seller: galleryName ?? l.sellerName,
     sellerId: l.sellerId,
     sellerType: l.sellerType,
     sellerRating: l.sellerRating,
@@ -186,8 +245,9 @@ export async function toClientListing(
     mediaCount: l.mediaCount,
     specifications: l.specifications,
     sellerDeclaration,
-    conditionSource: generatedListing && sellerDeclaration ? ('system' as const) : sellerDeclaration ? ('seller' as const) : undefined,
+    conditionSource: l.kind !== 'emergency' && generatedListing && sellerDeclaration ? ('system' as const) : sellerDeclaration ? ('seller' as const) : undefined,
     photoUrls,
+    isFavorite,
     galleryName,
     galleryPlateText,
     galleryTier,

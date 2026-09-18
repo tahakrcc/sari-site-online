@@ -1,7 +1,8 @@
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
-import { useRouter } from 'expo-router';
-import { FlatList, Pressable, StyleSheet, View, Alert } from 'react-native';
+import { useSafeRouter } from '@/lib/navigation';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
@@ -16,38 +17,13 @@ import { api } from '@/convex/_generated/api';
 import { useState } from 'react';
 import { BodyConditionSelector } from '@/components/vehicle/BodyConditionSelector';
 import { BodyConditionMap, BodyPartId } from '@/types/market';
+import { errorMessage } from '@/lib/errors';
 
 export default function EventsScreen() {
-  const router = useRouter();
-  const { items: events, canLoadMore, loadMore } = useMyVehicleEvents();
-  const scrapVehicle = useMutation(api.vehicles.scrapVehicle);
+  const router = useSafeRouter();
+  const { items: events, canLoadMore, isLoadingFirst, isLoadingMore, loadMore } = useMyVehicleEvents();
   const hideVehicleEvent = useMutation(api.vehicles.hideVehicleEvent);
   const [busyId, setBusyId] = useState<string | null>(null);
-
-  const handleScrap = (vehicleGameId: string) => {
-    Alert.alert(
-      'Hurdacıya Sat',
-      'Aracınızı hurdacıya satmak üzeresiniz. Bu işlem geri alınamaz. Onaylıyor musunuz?',
-      [
-        { text: 'Vazgeç', style: 'cancel' },
-        { 
-          text: 'Sat', 
-          style: 'destructive',
-          onPress: async () => {
-            setBusyId(vehicleGameId);
-            try {
-              await scrapVehicle({ vehicleGameId });
-              Alert.alert('Başarılı', 'Aracınız hurdacıya devredildi.');
-            } catch (e: any) {
-              Alert.alert('Hata', e.message);
-            } finally {
-              setBusyId(null);
-            }
-          }
-        }
-      ]
-    );
-  };
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -66,7 +42,7 @@ export default function EventsScreen() {
               await hideVehicleEvent({ eventId });
               if (expandedId === eventId) setExpandedId(null);
             } catch (error) {
-              Alert.alert('Hata', error instanceof Error ? error.message : 'Kayıt kaldırılamadı.');
+              Alert.alert('Kayıt kaldırılamadı', errorMessage(error, 'Kayıt kaldırılamadı. Lütfen tekrar dene.'));
             } finally {
               setBusyId(null);
             }
@@ -81,12 +57,27 @@ export default function EventsScreen() {
       <MarketHeader title="Araç Olayları ve Kazalar" compact onBack={() => router.back()} />
       <FlatList
         data={events}
-        onEndReached={() => { if (canLoadMore) loadMore(); }}
-        onEndReachedThreshold={0.5}
         keyExtractor={(item) => item._id}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
-        ListEmptyComponent={<ScreenState kind="empty" icon="car" title="Kaza Kaydı Yok" description="Sahibi olduğunuz araçlara ait bir kaza veya tramer kaydı bulunmuyor." />}
+        ListEmptyComponent={isLoadingFirst
+          ? <ScreenState kind="loading" title="Araç geçmişin yükleniyor" description="Olay ve kaza kayıtların hazırlanıyor." />
+          : <ScreenState kind="empty" icon="car" title="Kaza Kaydı Yok" description="Sahibi olduğunuz araçlara ait bir kaza veya tramer kaydı bulunmuyor." />}
+        ListFooterComponent={events.length === 0 ? null : isLoadingMore
+          ? <ScreenState kind="loading" compact title="Eski olaylar yükleniyor" />
+          : canLoadMore
+            ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Daha eski araç olaylarını yükle"
+                onPress={loadMore}
+                style={styles.loadMore}
+              >
+                <AppIcon name="down" size={15} color={colors.brandBlue} />
+                <Text style={styles.loadMoreText}>Daha Eski Olayları Yükle</Text>
+              </Pressable>
+            )
+            : <Text style={styles.endText}>Tüm olaylar gösteriliyor.</Text>}
         renderItem={({ item }) => {
           const date = new Intl.DateTimeFormat(runtimeLocaleTag(), {
             dateStyle: 'medium',
@@ -133,13 +124,15 @@ export default function EventsScreen() {
                   
                   {isCrash && item.isDamaged && (
                     <View style={styles.actions}>
-                      <Pressable 
-                        style={[styles.btn, styles.btnRepair]} 
-                        onPress={() => router.push(`/vehicle/repair/${item.vehicle.gameId}`)}
-                      >
-                        <AppIcon name="settings" size={14} color={colors.brandBlue} />
-                        <Text style={styles.btnRepairText}>{`Tamir Et (${formatPrice(item.repairCost)})`}</Text>
-                      </Pressable>
+                      {!item.partsOnly ? (
+                        <Pressable
+                          style={[styles.btn, styles.btnRepair]}
+                          onPress={() => router.push(`/vehicle/repair/${item.vehicle.gameId}`)}
+                        >
+                          <AppIcon name="settings" size={14} color={colors.brandBlue} />
+                          <Text style={styles.btnRepairText}>{`Tamir Et (${formatPrice(item.repairCost)})`}</Text>
+                        </Pressable>
+                      ) : null}
                       {item.canScrap ? (
                         <Pressable 
                           style={[styles.btn, styles.btnScrap, busyId === item.vehicle.gameId && styles.btnDisabled]} 
@@ -147,7 +140,7 @@ export default function EventsScreen() {
                           onPress={() => router.push(`/vehicle/scrap/${item.vehicle.gameId}`)}
                         >
                           <AppIcon name="close" size={14} color={colors.danger} />
-                          <Text style={styles.btnScrapText}>Hurdaya Git</Text>
+                          <Text style={styles.btnScrapText}>{item.partsOnly ? 'Parçalık Satış' : 'Hurdaya Git'}</Text>
                         </Pressable>
                       ) : null}
                     </View>
@@ -201,4 +194,7 @@ const styles = StyleSheet.create({
   btnDisabled: { opacity: 0.5 },
   hideButton: { minHeight: 44, marginHorizontal: -spacing.lg, paddingHorizontal: spacing.lg, borderTopWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
   hideButtonText: { color: colors.subtle, fontSize: 12, fontWeight: '800' },
+  loadMore: { minHeight: 48, borderWidth: 1, borderColor: colors.brandBlue, borderRadius: radius.md, backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
+  loadMoreText: { color: colors.brandBlue, fontSize: 11, fontWeight: '900' },
+  endText: { color: colors.subtle, fontSize: 10, fontWeight: '700', textAlign: 'center', paddingVertical: spacing.sm },
 });

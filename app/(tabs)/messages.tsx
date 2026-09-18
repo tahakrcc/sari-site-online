@@ -1,8 +1,9 @@
+import { useSafeRouter } from '@/lib/navigation';
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
-import { useRouter } from 'expo-router';
-import { useState } from 'react';
-import { FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
@@ -15,20 +16,28 @@ import { formatPrice } from '@/data/mock';
 import { useVehiclesByIdsBatch } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { VehicleOffer } from '@/types/offer';
+import { TradeOffer } from '@/types/trade';
 import { MessageThread } from '@/types/messaging';
-import { useMessagingMutations, useMyOffersState, useMyThreadsState, useSupportThreads } from '@/hooks/api';
+import { useMessagingMutations, useMyOffersState, useMyThreadsState, useMyTradeOffersState, useSupportThreads } from '@/hooks/api';
 import { GuideTarget } from '@/components/tutorial/GuideTargets';
+import { countAwaitingOffers, countAwaitingTrades, countUnreadThreads } from '@/lib/message-center';
+import { useMinuteNow } from '@/hooks/useClockRefresh';
+import { offerRemainingLabel } from '@/shared/offerConfig';
+import { errorMessage } from '@/lib/errors';
 
-type CenterRow = { kind: 'offer'; item: VehicleOffer } | { kind: 'thread'; item: MessageThread } | { kind: 'support'; item: any };
+type CenterRow = { kind: 'offer'; item: VehicleOffer } | { kind: 'trade'; item: TradeOffer } | { kind: 'thread'; item: MessageThread } | { kind: 'support'; item: any };
 
 export default function MessagesScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const player = usePlayerStore((state) => state.player);
+  const now = useMinuteNow();
   const offersState = useMyOffersState();
+  const tradesState = useMyTradeOffersState();
   const threadsState = useMyThreadsState();
   const supportThreadsState = useSupportThreads(player?.role !== 'player');
 
   const offers = offersState.items;
+  const trades = tradesState.items;
   const threads = threadsState.items as unknown as MessageThread[];
   const supportThreads = supportThreadsState.items;
   const { deleteThread } = useMessagingMutations();
@@ -42,7 +51,7 @@ export default function MessagesScreen() {
       await deleteThread({ threadId: threadId as any });
       setDeleteTarget(null);
     } catch (error) {
-      setDeleteError(error instanceof Error ? error.message : 'Sohbet silinemedi.');
+      setDeleteError(errorMessage(error, 'Sohbet silinemedi. Lütfen tekrar dene.'));
     } finally {
       setDeleteBusy(false);
     }
@@ -52,38 +61,77 @@ export default function MessagesScreen() {
     setDeleteTarget({ threadId, otherName });
   };
   const vehicles = useVehiclesByIdsBatch(offers.map((offer) => offer.vehicleId).filter((id): id is string => Boolean(id)));
-  const [section, setSection] = useState<'messages' | 'offers' | 'support'>('messages');
+  const [section, setSection] = useState<'messages' | 'offers' | 'trades' | 'support'>('messages');
+  // Bildirimden ?tab=support ile gelindiğinde doğrudan Destek sekmesini aç.
+  const params = useLocalSearchParams<{ tab?: string }>();
+  useEffect(() => {
+    if (params.tab === 'support' || params.tab === 'offers' || params.tab === 'trades' || params.tab === 'messages') setSection(params.tab);
+  }, [params.tab]);
   const visibleOffers = [...offers].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const visibleTrades = [...trades].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const visibleThreads = [...threads].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const visibleSupport = [...supportThreads].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const unreadMessageCount = countUnreadThreads(threads);
+  const awaitingOfferCount = countAwaitingOffers(offers, player.id);
+  const awaitingTradeCount = countAwaitingTrades(trades, player.id);
+  const unreadSupportCount = supportThreads.filter((thread) => thread.unreadCount > 0).length;
 
   const rows: CenterRow[] = section === 'offers'
     ? visibleOffers.map((item) => ({ kind: 'offer' as const, item }))
+    : section === 'trades'
+      ? visibleTrades.map((item) => ({ kind: 'trade' as const, item }))
     : section === 'support'
       ? visibleSupport.map((item) => ({ kind: 'support' as const, item: item as any }))
       : visibleThreads.map((item) => ({ kind: 'thread' as const, item }));
 
-  const sectionLoading = section === 'offers' ? offersState.isLoading : section === 'support' ? supportThreadsState.isLoading : threadsState.isLoading;
+  const sectionLoading = section === 'offers' ? offersState.isLoading : section === 'trades' ? tradesState.isLoading : section === 'support' ? supportThreadsState.isLoading : threadsState.isLoading;
+  const sectionLoadingMore = section === 'offers' ? offersState.isLoadingMore : section === 'trades' ? tradesState.isLoadingMore : section === 'messages' ? threadsState.isLoadingMore : supportThreadsState.isLoadingMore;
+  const sectionCanLoadMore = section === 'offers' ? offersState.canLoadMore : section === 'trades' ? tradesState.canLoadMore : section === 'messages' ? threadsState.canLoadMore : supportThreadsState.canLoadMore;
+  const loadMoreSection = () => {
+    if (section === 'offers' && offersState.canLoadMore && !offersState.isLoadingMore) offersState.loadMore();
+    if (section === 'trades' && tradesState.canLoadMore && !tradesState.isLoadingMore) tradesState.loadMore();
+    if (section === 'messages' && threadsState.canLoadMore && !threadsState.isLoadingMore) threadsState.loadMore();
+    if (section === 'support' && supportThreadsState.canLoadMore && !supportThreadsState.isLoadingMore) supportThreadsState.loadMore();
+  };
 
   return <View style={styles.screen}>
     <MarketHeader title="İşlem Merkezi" compact />
     <GuideTarget id="messages.sections" style={styles.segments}>
-      <Pressable accessibilityLabel="Mesajlar bölümü" onPress={() => setSection('messages')} style={[styles.segment, section === 'messages' && styles.segmentActive]}><Text style={[styles.segmentText, section === 'messages' && styles.segmentTextActive]}>Mesajlar</Text></Pressable>
-      <Pressable accessibilityLabel="Teklifler bölümü" onPress={() => setSection('offers')} style={[styles.segment, section === 'offers' && styles.segmentActive]}><Text style={[styles.segmentText, section === 'offers' && styles.segmentTextActive]}>Teklifler</Text></Pressable>
-      <Pressable accessibilityLabel="Destek bölümü" onPress={() => setSection('support')} style={[styles.segment, section === 'support' && styles.segmentActive]}><Text style={[styles.segmentText, section === 'support' && styles.segmentTextActive]}>Destek</Text></Pressable>
+      <MessageSectionButton label="Mesajlar" count={unreadMessageCount} active={section === 'messages'} onPress={() => setSection('messages')} />
+      <MessageSectionButton label="Teklifler" count={awaitingOfferCount} active={section === 'offers'} onPress={() => setSection('offers')} />
+      <MessageSectionButton label="Takaslar" count={awaitingTradeCount} active={section === 'trades'} onPress={() => setSection('trades')} />
+      <MessageSectionButton label="Destek" count={unreadSupportCount} active={section === 'support'} onPress={() => setSection('support')} />
     </GuideTarget>
-    <View style={styles.notice}><AppIcon name="lock" size={17} color={colors.info} /><Text style={styles.noticeText}>{section === 'messages' ? 'Serbest yazı kapalıdır. Konuşmalarda yalnızca sistemin onayladığı hazır cümleler kullanılır.' : section === 'offers' ? 'Teklifler kayıt altındadır. Kabul edilen fiyat doğrudan güvenli satış işlemini başlatır.' : 'Destek sistemi üzerinden serbest metin yazabilirsiniz. Yönetici mesajlarınızı buradan yanıtlar.'}</Text></View>
-    {section === 'offers' && <View style={styles.summary}><View style={styles.summaryItem}><Text style={styles.summaryValue}>{visibleOffers.filter((offer) => ['pending', 'countered'].includes(offer.status)).length}</Text><Text style={styles.summaryLabel}>Aktif teklif</Text></View><View style={styles.summaryItem}><Text style={styles.summaryValue}>{visibleOffers.filter((offer) => offer.status === 'accepted').length}</Text><Text style={styles.summaryLabel}>Anlaşma</Text></View></View>}
+    <View style={styles.notice}><AppIcon name="lock" size={17} color={colors.info} /><Text style={styles.noticeText}>{section === 'messages' ? 'Serbest yazı kapalıdır. Konuşmalarda yalnızca sistemin onayladığı hazır cümleler kullanılır.' : section === 'offers' ? 'Aldığın ve gönderdiğin teklifler birlikte görünür. Satıcı karşı teklif verirse yeni tutarı kabul veya reddetmen gerekir.' : section === 'trades' ? 'Aldığın ve gönderdiğin takaslar birlikte görünür. Karşı teklif, sadece teklif verenin ödeyeceği nakit farkını değiştirir.' : 'Destek sistemi üzerinden serbest metin yazabilirsiniz. Yönetici mesajlarınızı buradan yanıtlar.'}</Text></View>
+    {(section === 'offers' || section === 'trades') && <View style={styles.summary}>
+      <View style={styles.summaryItem}><Text style={styles.summaryValue}>{section === 'offers' ? visibleOffers.filter((offer) => offer.sellerId === player.id).length : visibleTrades.filter((trade) => trade.recipientId === player.id).length}</Text><Text style={styles.summaryLabel}>Gelen</Text></View>
+      <View style={styles.summaryItem}><Text style={styles.summaryValue}>{section === 'offers' ? visibleOffers.filter((offer) => offer.buyerId === player.id).length : visibleTrades.filter((trade) => trade.proposerId === player.id).length}</Text><Text style={styles.summaryLabel}>Gönderdiğim</Text></View>
+      <View style={styles.summaryItem}><Text style={styles.summaryValue}>{section === 'offers' ? visibleOffers.filter((offer) => ['pending', 'countered'].includes(offer.status)).length : visibleTrades.filter((trade) => ['pending', 'countered'].includes(trade.status)).length}</Text><Text style={styles.summaryLabel}>Aktif</Text></View>
+    </View>}
     <FlatList<CenterRow>
       data={rows}
       keyExtractor={(row) => `${row.kind}-${row.item.id}`}
       contentContainerStyle={styles.list}
       showsVerticalScrollIndicator={false}
-      ListEmptyComponent={sectionLoading ? <ScreenState kind="loading" compact title="İşlemler yükleniyor" description="Mesaj ve tekliflerin hazırlanıyor." /> : <ScreenState kind="empty" compact icon={section === 'messages' ? 'message' : 'document'} title={section === 'messages' ? 'Henüz mesaj yok' : section === 'offers' ? 'Henüz teklif yok' : 'Destek talebi yok'} description={section === 'messages' ? 'Bir ilan sahibine hazır mesaj gönderdiğinde konuşman burada görünür.' : section === 'offers' ? 'Gönderdiğin ve aldığın teklifler burada görünür.' : 'Herhangi bir destek talebi bulunmuyor.'} />}
+      onEndReached={loadMoreSection}
+      onEndReachedThreshold={0.4}
+      ListFooterComponent={sectionLoadingMore ? <View style={styles.historyLoader}><ActivityIndicator color={colors.brandBlue} /></View> : sectionCanLoadMore ? <Pressable accessibilityLabel="Daha eski işlemleri yükle" onPress={loadMoreSection} style={styles.historyMore}><Text style={styles.historyMoreText}>DAHA ESKİLERİ YÜKLE</Text></Pressable> : null}
+      ListEmptyComponent={sectionLoading ? <ScreenState kind="loading" compact title="İşlemler yükleniyor" description="Mesaj ve tekliflerin hazırlanıyor." /> : <ScreenState kind="empty" compact icon={section === 'messages' ? 'message' : 'document'} title={section === 'messages' ? 'Henüz mesaj yok' : section === 'offers' ? 'Henüz teklif yok' : section === 'trades' ? 'Henüz takas yok' : 'Destek talebi yok'} description={section === 'messages' ? 'Bir ilan sahibine hazır mesaj gönderdiğinde konuşman burada görünür.' : section === 'offers' ? 'Gönderdiğin ve aldığın teklifler burada görünür.' : section === 'trades' ? 'Gönderdiğin ve aldığın takas teklifleri burada görünür.' : 'Herhangi bir destek talebi bulunmuyor.'} />}
       renderItem={({ item: row }) => {
+      if (row.kind === 'trade') {
+        const trade = row.item;
+        const incoming = trade.recipientId === player.id;
+        const cashAmount = trade.counterCashAmount ?? trade.cashAmount;
+        const status = { pending: 'Yanıt bekliyor', countered: 'Karşı teklif', accepted: 'Tamamlandı', rejected: 'Reddedildi', cancelled: 'İptal edildi', expired: 'Süresi doldu' }[trade.status];
+        return <Pressable accessibilityLabel={`${incoming ? 'Gelen' : 'Giden'} takas teklifi`} onPress={() => router.push({ pathname: '/trade/[id]', params: { id: trade.listingGameId } } as any)} style={styles.offer}>
+          <View style={styles.avatar}><AppIcon name="refresh" size={23} color={colors.primaryDark} /></View>
+          <View style={styles.copy}><View style={styles.topRow}><Text style={styles.name}>{incoming ? trade.proposerName : trade.recipientName}</Text><Text style={styles.direction}>{incoming ? 'GELEN TAKAS' : 'GİDEN TAKAS'}</Text></View><Text style={styles.vehicle}>{trade.offeredVehicleTitle}{trade.offeredVehicleScrapHistory ? ' · Hurdalık geçmişli' : ''}</Text><View style={styles.bottomRow}><Text style={styles.amount}>{cashAmount ? `+ ${formatPrice(cashAmount)}` : 'Nakit farksız'}</Text><Text style={styles.status}>{status}</Text></View></View>
+          {((incoming && trade.status === 'pending') || (!incoming && trade.status === 'countered')) ? <View style={styles.unread}><Text style={styles.unreadText}>1</Text></View> : null}
+        </Pressable>;
+      }
       if (row.kind === 'support') {
         const thread = row.item as any;
-        const subject = 'Destek / Şikayet Talebi';
+        const subject = thread.status === 'closed' ? 'Destek Talebi · KAPATILDI' : 'Destek / Şikayet Talebi';
         const otherName = player.role !== 'player' ? thread.playerName : 'Yönetici';
         const lastMessage = thread.lastMessage;
         const unread = thread.unreadCount;
@@ -101,7 +149,7 @@ export default function MessagesScreen() {
         const vehicle = vehicles.find((item) => item.id === offer.vehicleId);
         const subject = vehicle ? `${vehicle.brand} ${vehicle.model} ${vehicle.trim}` : 'Vasıta ilanı';
         const displayAmount = offer.counterAmount ?? offer.amount;
-        return <Pressable accessibilityLabel={`${incoming ? 'Gelen' : 'Giden'} teklif ${offer.id}`} onPress={() => router.push({ pathname: '/conversation/[id]', params: { id: incoming ? offer.buyerId : offer.sellerId, listingId: offer.listingId } })} style={styles.offer}>
+        return <Pressable accessibilityLabel={`${incoming ? 'Gelen' : 'Gönderdiğim'} teklif ${offer.id}`} onPress={() => router.push({ pathname: '/offer/[id]', params: { id: offer.listingId } } as any)} style={styles.offer}>
           {offer.otherAvatar ? (
             <PlayerAvatar style={offer.otherAvatar as any} frame={offer.otherFrame as any} size={44} />
           ) : (
@@ -109,19 +157,19 @@ export default function MessagesScreen() {
           )}
           <View style={styles.copy}>
             <View style={styles.topRow}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Text style={styles.name}>{incoming ? offer.buyerName : offer.sellerName}</Text>
+                <View style={styles.nameRow}>
+                  <Text style={styles.name} numberOfLines={1}>{incoming ? offer.buyerName : offer.sellerName}</Text>
                   {offer.otherBadge && <BadgeChip badgeId={offer.otherBadge} size={14} />}
                 </View>
-              <Text style={styles.direction}>{incoming ? 'GELEN' : 'GİDEN'}</Text>
+              <Text style={styles.direction}>{incoming ? 'GELEN' : 'GÖNDERDİĞİM'}</Text>
             </View>
             <Text style={styles.vehicle}>{subject}</Text>
             <View style={styles.bottomRow}>
               <Text style={styles.amount}>{formatPrice(displayAmount)}</Text>
-              <StatusText status={offer.status} />
+              <View style={styles.offerState}><StatusText offer={offer} /><Text style={styles.offerRemaining}>{offerRemainingLabel(offer.expiresAt, now)}</Text></View>
             </View>
           </View>
-          {((incoming && offer.status === 'pending') || (!incoming && offer.status === 'countered')) && <View style={styles.unread}><Text style={styles.unreadText}>1</Text></View>}
+          {((incoming && offer.status === 'pending' && (!offer.paymentState || offer.paymentState === 'buyer_ready')) || (!incoming && (offer.status === 'countered' || offer.paymentState === 'awaiting_buyer_funds'))) && <View style={styles.unread}><Text style={styles.unreadText}>1</Text></View>}
         </Pressable>;
       }
         const thread = row.item;
@@ -130,7 +178,7 @@ export default function MessagesScreen() {
         const otherName = thread.otherName || 'Kullanıcı';
         const unread = thread.unreadCount ?? thread.messages.filter((message) => message.senderId !== player.id && !message.readByIds.includes(player.id)).length;
         return <View style={styles.offer}>
-          <Pressable accessibilityLabel={`${otherName} ${subject} konuşması`} onPress={() => router.push({ pathname: '/conversation/[id]', params: { id: thread.otherId } })} onLongPress={() => confirmDelete(thread.id, otherName)} style={styles.threadMain}>
+          <Pressable accessibilityLabel={`${otherName} ${subject} konuşması`} onPress={() => router.push({ pathname: '/conversation/[id]', params: { id: thread.otherId, listingId: thread.activeListingGameId ?? thread.messages.at(-1)?.listingGameId } })} onLongPress={() => confirmDelete(thread.id, otherName)} style={styles.threadMain}>
             {thread.otherAvatar ? (
               <PlayerAvatar style={thread.otherAvatar as any} frame={thread.otherFrame as any} size={44} />
             ) : (
@@ -138,8 +186,8 @@ export default function MessagesScreen() {
             )}
             <View style={styles.copy}>
               <View style={styles.topRow}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Text style={styles.name}>{otherName}</Text>
+                <View style={styles.nameRow}>
+                  <Text style={styles.name} numberOfLines={1}>{otherName}</Text>
                   {thread.otherBadge && <BadgeChip badgeId={thread.otherBadge} size={14} />}
                 </View>
                 <Text style={styles.direction}>{formatThreadTime(thread.updatedAt)}</Text>
@@ -198,16 +246,33 @@ export default function MessagesScreen() {
   </View>;
 }
 
+function MessageSectionButton({ label, count, active, onPress }: { label: string; count: number; active: boolean; onPress: () => void }) {
+  const accessibilityLabel = count > 0 ? `${label} bölümü, ${count} işlem bekliyor` : `${label} bölümü`;
+  return <Pressable accessibilityLabel={accessibilityLabel} onPress={onPress} style={[styles.segment, active && styles.segmentActive]}>
+    <View style={styles.segmentContent}>
+      <Text style={[styles.segmentText, active && styles.segmentTextActive]}>{label}</Text>
+      {count > 0 ? <View style={styles.segmentBadge}><Text style={styles.segmentBadgeText}>{count > 99 ? '99+' : count}</Text></View> : null}
+    </View>
+  </Pressable>;
+}
+
 const formatThreadTime = (value: string) => new Intl.DateTimeFormat(runtimeLocaleTag(), { hour: '2-digit', minute: '2-digit' }).format(new Date(value));
 
-function StatusText({ status }: { status: VehicleOffer['status'] }) {
-  const meta = { pending: ['Yanıt bekliyor', '#8A6B00'], countered: ['Karşı teklif', colors.brandBlue], accepted: ['Kabul edildi', colors.success], rejected: ['Reddedildi', colors.danger] }[status];
+function StatusText({ offer }: { offer: VehicleOffer }) {
+  const meta: [string, string] = offer.paymentState === 'awaiting_buyer_funds'
+    ? ['Bakiye bekleniyor', colors.danger]
+    : offer.paymentState === 'buyer_ready'
+      ? ['Alıcı hazır', colors.success]
+      : ({ pending: ['Yanıt bekliyor', '#8A6B00'], countered: ['Karşı teklif', colors.brandBlue], accepted: ['Kabul edildi', colors.success], rejected: ['Reddedildi', colors.danger], cancelled: ['Geri çekildi', colors.muted], expired: ['Süresi doldu', colors.muted] } satisfies Record<VehicleOffer['status'], [string, string]>)[offer.status];
   return <Text style={[styles.status, { color: meta[1] }]}>{meta[0]}</Text>;
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  segments: { height: 44, flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface }, segment: { flex: 1, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent' }, segmentActive: { borderBottomColor: colors.brandBlue }, segmentText: { color: colors.muted, fontSize: 12, fontWeight: '600' }, segmentTextActive: { color: colors.brandBlue, fontWeight: '700' },
+  historyLoader: { paddingVertical: spacing.lg, alignItems: 'center' },
+  historyMore: { marginVertical: spacing.md, paddingVertical: spacing.md, alignItems: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  historyMoreText: { color: colors.brandBlue, fontSize: 12, fontWeight: '900', letterSpacing: 0.7 },
+  segments: { height: 44, flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface }, segment: { flex: 1, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent' }, segmentActive: { borderBottomColor: colors.brandBlue }, segmentContent: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }, segmentText: { color: colors.muted, fontSize: 12, fontWeight: '600' }, segmentTextActive: { color: colors.brandBlue, fontWeight: '700' }, segmentBadge: { minWidth: 17, height: 17, paddingHorizontal: 4, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.danger }, segmentBadgeText: { color: colors.surface, fontSize: 8, lineHeight: 10, fontWeight: '900', fontVariant: ['tabular-nums'] },
   notice: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, margin: spacing.lg, marginBottom: spacing.sm, padding: spacing.md, borderWidth: 1, borderColor: '#D1E0E9', backgroundColor: '#F3F8FA' }, noticeText: { flex: 1, color: colors.info, fontSize: 11, lineHeight: 17, fontWeight: '600' },
   summary: { flexDirection: 'row', marginHorizontal: spacing.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, summaryValue: { color: colors.ink, fontSize: 15, fontWeight: '700', textAlign: 'center' }, summaryLabel: { color: colors.muted, fontSize: 11, marginTop: 2, textAlign: 'center' },
   summaryItem: { flex: 1, paddingVertical: spacing.sm, borderRightWidth: 1, borderRightColor: colors.border },
@@ -217,7 +282,7 @@ const styles = StyleSheet.create({
   avatarWrap: { position: 'relative', width: 44, height: 44 },
   badgeWrap: { position: 'absolute', right: -6, bottom: -4 },
   avatar: { width: 44, height: 44, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F2F7F9', alignItems: 'center', justifyContent: 'center' }, avatarText: { color: colors.brandBlue, fontSize: 12, fontWeight: '700' },
-  copy: { flex: 1, marginLeft: spacing.md }, topRow: { flexDirection: 'row', justifyContent: 'space-between' }, name: { color: colors.text, fontSize: 14, fontWeight: '700' }, direction: { color: colors.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.3 }, vehicle: { color: colors.info, fontSize: 11, fontWeight: '600', marginTop: 4 }, bottomRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 5 }, amount: { color: colors.ink, fontSize: 12, fontWeight: '700' }, status: { fontSize: 11, fontWeight: '700' },
+  copy: { flex: 1, minWidth: 0, marginLeft: spacing.md }, topRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm }, nameRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 }, name: { flexShrink: 1, color: colors.text, fontSize: 14, fontWeight: '700' }, direction: { flexShrink: 0, color: colors.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.3 }, vehicle: { color: colors.info, fontSize: 11, fontWeight: '600', marginTop: 4 }, bottomRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm, marginTop: 5 }, amount: { flexShrink: 1, color: colors.ink, fontSize: 12, fontWeight: '700' }, status: { flexShrink: 0, fontSize: 11, fontWeight: '700', textAlign: 'right' }, offerState: { alignItems: 'flex-end' }, offerRemaining: { color: colors.subtle, fontSize: 8, marginTop: 2 },
   lastMessage: { color: colors.muted, fontSize: 11, marginTop: 5 },
   unread: { width: 20, height: 20, marginLeft: spacing.sm, borderRadius: 10, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' }, unreadText: { color: colors.ink, fontSize: 8, fontWeight: '800' },
   deleteBtn: { minWidth: 44, minHeight: 44, marginLeft: spacing.sm, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#E8BABA', backgroundColor: '#FFF5F5' }, deleteText: { color: colors.danger, fontSize: 11, fontWeight: '900' },

@@ -1,13 +1,15 @@
+import { useSafeRouter } from '@/lib/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   View,
   useWindowDimensions,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useMutation } from 'convex/react';
 import Animated, {
   Easing,
@@ -19,19 +21,24 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/convex/_generated/api';
 import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
+import { WebViewVehicleViewer } from '@/components/3d/WebViewVehicleViewer';
 import { BodyConditionSelector, bodyStatusMeta } from '@/components/vehicle/BodyConditionSelector';
 import { AppIcon } from '@/components/ui/AppIcon';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, controlSize, radius, spacing, typography } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
+import { vehicleModelSlug } from '@/data/catalog';
 import { useMyVehicleDeclarationDefaults, useVehicleById } from '@/hooks/useMarketData';
+import { useModelUrl } from '@/hooks/useVehicleModel';
 import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 import { usePlayerStore } from '@/store/player';
 import { BodyConditionMap, BodyPartId, BodyPartStatus } from '@/types/market';
+import { errorMessage } from '@/lib/errors';
 
 type RepairStage = 'ready' | 'processing' | 'repairing' | 'complete' | 'failed';
 type RepairOutcome = { part: string; status: 'local_paint' | 'painted' | 'replaced' };
@@ -62,10 +69,13 @@ const partLabels: Record<string, string> = {
 
 export default function VehicleRepairScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
+  const router = useSafeRouter();
+  const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const reduceMotion = useReducedMotion();
   const vehicle = useVehicleById(id);
+  const model3dSlug = vehicle?.model3d ?? vehicleModelSlug(vehicle?.brand, vehicle?.model);
+  const nativeModelUrl = useModelUrl(Platform.OS === 'web' ? undefined : model3dSlug);
   const player = usePlayerStore((state) => state.player);
   const isOwner = Boolean(vehicle && vehicle.currentOwner.type === 'player' && vehicle.currentOwner.id === player.id);
   const declaration = useMyVehicleDeclarationDefaults(isOwner && vehicle ? vehicle.id : undefined);
@@ -178,8 +188,23 @@ export default function VehicleRepairScreen() {
       }
     } catch (error) {
       setStage('ready');
-      Alert.alert('Tamir Başlatılamadı', error instanceof Error ? error.message : 'Beklenmeyen bir hata oluştu.');
+      Alert.alert('Tamir Başlatılamadı', errorMessage(error, 'Tamir şu anda başlatılamadı. Lütfen tekrar dene.'));
     }
+  };
+
+  const confirmRepair = () => {
+    if (!declaration || !vehicle || stage !== 'ready') return;
+    const riskText = declaration.damageClass === 'total_loss'
+      ? ` Pert araçta başarı ihtimali %${declaration.repairSuccessChance}; başarısız olursa teşhis ve işçilik bedeli tahsil edilir.`
+      : '';
+    Alert.alert(
+      'Tamiri başlat',
+      `${vehicle.brand} ${vehicle.model} için ${formatPrice(declaration.repairCost)} tamir ücreti uygulanacak.${riskText}`,
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        { text: 'Tamiri Onayla', onPress: () => void startRepair() },
+      ],
+    );
   };
 
   if (!vehicle || !isOwner) {
@@ -216,19 +241,27 @@ export default function VehicleRepairScreen() {
         compact
         onBack={() => stage === 'processing' ? undefined : router.back()}
       />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={[styles.content, { paddingBottom: 172 + insets.bottom }]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={[styles.hero, { height: heroHeight }]}>
-          <VehicleCanvas
-            brand={vehicle.brand}
-            model={vehicle.model}
-            model3dSlug={vehicle.model3d}
-            category={vehicle.category}
-            studioScene="repair"
-            cameraPosition={[-6.5, 3.3, 8.5]}
-            autoRotate={stage !== 'processing'}
-            controls={stage === 'ready' || stage === 'complete'}
-            quality="medium"
-          />
+          {Platform.OS === 'web' ? (
+            <VehicleCanvas
+              brand={vehicle.brand}
+              model={vehicle.model}
+              model3dSlug={vehicle.model3d}
+              category={vehicle.category}
+              studioScene="repair"
+              cameraPosition={[-6.5, 3.3, 8.5]}
+              autoRotate={stage !== 'processing'}
+              controls={stage === 'ready' || stage === 'complete'}
+              quality="medium"
+            />
+          ) : (
+            <WebViewVehicleViewer glbUrl={nativeModelUrl} backgroundColor="#11161B" />
+          )}
           <View style={styles.heroTop} pointerEvents="none">
             <View style={styles.serviceBadge}>
               <AppIcon name="settings" size={15} color={colors.primary} />
@@ -322,58 +355,87 @@ export default function VehicleRepairScreen() {
 
         {stage === 'ready' ? (
           <View style={styles.checkoutCard}>
-            <View style={styles.checkoutRow}>
-              <View>
-                <Text style={styles.checkoutLabel}>TOPLAM TAMİR ÜCRETİ</Text>
-                <Text style={styles.checkoutPrice}>{formatPrice(declaration.repairCost)}</Text>
-              </View>
-              <View style={styles.balanceBox}>
-                <Text style={styles.balanceLabel}>BAKİYE</Text>
-                <Text style={styles.balanceValue}>{formatPrice(player.balance)}</Text>
-              </View>
-            </View>
-            <Text style={styles.checkoutNote}>Sonuçlar parçaların gerçek hasar puanına göre otomatik olarak lokal boyalı, boyalı veya değişen şeklinde kaydedilir.</Text>
-            {declaration.damageClass === 'total_loss' ? (
+            <Text style={styles.checkoutLabel}>{declaration.repairAttemptFailed ? 'SERVİS SONUCU' : 'TAMİR KOŞULLARI'}</Text>
+            <Text style={styles.checkoutNote}>{declaration.repairAttemptFailed
+              ? 'Servis bu aracın güvenli şekilde onarılamayacağını belirledi. Araç artık yeniden tamir edilemez veya ilana çıkarılamaz; yalnızca parça bedeliyle hurdalığa satılabilir.'
+              : 'Sonuçlar parçaların gerçek hasar puanına göre otomatik olarak lokal boyalı, boyalı veya değişen şeklinde kaydedilir.'}</Text>
+            {declaration.damageClass === 'total_loss' && !declaration.repairAttemptFailed ? (
               <View style={styles.chanceBox}>
                 <AppIcon name="warning" size={16} color={colors.primary} />
                 <Text style={styles.chanceText}>Pert araç tamir başarı ihtimali: %{declaration.repairSuccessChance}. Başarısız olursa ücretin %10’u teşhis ve işçilik olarak alınır.</Text>
               </View>
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Araç tamirini başlat"
-              disabled={noDamage || declaration.repairAttemptFailed}
-              onPress={startRepair}
-              style={({ pressed }) => [styles.primaryButton, (noDamage || declaration.repairAttemptFailed) && styles.disabled, pressed && !noDamage && !declaration.repairAttemptFailed && styles.pressed]}
-            >
-              <AppIcon name={noDamage ? 'verified' : 'settings'} size={20} color="#11161B" />
-              <Text style={styles.primaryButtonText}>{noDamage ? 'Araçta Aktif Hasar Yok' : declaration.repairAttemptFailed ? 'Tamir Denemesi Başarısız' : 'Tamiri Başlat'}</Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        {stage === 'complete' ? (
-          <View style={styles.completeActions}>
-            <Pressable accessibilityRole="button" onPress={() => router.replace(`/vehicle/${vehicle.id}`)} style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
-              <AppIcon name="car" size={20} color="#11161B" />
-              <Text style={styles.primaryButtonText}>Aracı Gör</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" onPress={() => router.replace('/inventory')} style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
-              <Text style={styles.secondaryButtonText}>Garaja Dön</Text>
-            </Pressable>
-          </View>
-        ) : null}
-        {stage === 'failed' ? (
-          <View style={styles.completeActions}>
-            <Pressable accessibilityRole="button" onPress={() => router.replace(`/vehicle/scrap/${vehicle.id}`)} style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
-              <Text style={styles.primaryButtonText}>Hurdacıya Git</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" onPress={() => router.replace('/inventory')} style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
-              <Text style={styles.secondaryButtonText}>Garaja Dön</Text>
-            </Pressable>
           </View>
         ) : null}
       </ScrollView>
+
+      <View style={[styles.actionDock, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
+        {stage === 'ready' ? (
+          <>
+            <View style={styles.dockSummary}>
+              <View>
+                <Text style={styles.dockLabel}>{declaration.repairAttemptFailed ? 'ARAÇ DURUMU' : 'TOPLAM TAMİR ÜCRETİ'}</Text>
+                <Text selectable style={styles.dockPrice}>{declaration.repairAttemptFailed ? 'TAMİR EDİLEMEZ' : formatPrice(declaration.repairCost)}</Text>
+              </View>
+              {!declaration.repairAttemptFailed ? (
+                <View style={styles.dockBalance}>
+                  <Text style={styles.dockLabel}>BAKİYE</Text>
+                  <Text style={styles.dockBalanceValue}>{formatPrice(player.balance)}</Text>
+                </View>
+              ) : null}
+            </View>
+            {declaration.repairAttemptFailed ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Aracı parçalık olarak hurdacıya sat"
+                onPress={() => router.push(`/vehicle/scrap/${vehicle.id}`)}
+                style={({ pressed }) => [styles.dockPrimaryButton, pressed && styles.pressed]}
+              >
+                <AppIcon name="warning" size={20} color="#11161B" />
+                <Text style={styles.primaryButtonText}>PARÇALIK OLARAK SAT</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Araç tamirini başlat"
+                disabled={noDamage}
+                onPress={confirmRepair}
+                style={({ pressed }) => [styles.dockPrimaryButton, noDamage && styles.disabled, pressed && !noDamage && styles.pressed]}
+              >
+                <AppIcon name={noDamage ? 'verified' : 'settings'} size={20} color="#11161B" />
+                <Text style={styles.primaryButtonText}>{noDamage ? 'AKTİF HASAR YOK' : 'TAMİRİ BAŞLAT'}</Text>
+              </Pressable>
+            )}
+          </>
+        ) : stage === 'complete' ? (
+          <View style={styles.dockActions}>
+            <Pressable accessibilityRole="button" onPress={() => router.replace('/inventory')} style={({ pressed }) => [styles.dockSecondaryButton, pressed && styles.pressed]}>
+              <Text style={styles.secondaryButtonText}>GARAJA DÖN</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" onPress={() => router.replace(`/vehicle/${vehicle.id}`)} style={({ pressed }) => [styles.dockPrimaryButton, styles.flexButton, pressed && styles.pressed]}>
+              <AppIcon name="car" size={20} color="#11161B" />
+              <Text style={styles.primaryButtonText}>ARACI GÖR</Text>
+            </Pressable>
+          </View>
+        ) : stage === 'failed' ? (
+          <View style={styles.dockActions}>
+            <Pressable accessibilityRole="button" onPress={() => router.replace('/inventory')} style={({ pressed }) => [styles.dockSecondaryButton, pressed && styles.pressed]}>
+              <Text style={styles.secondaryButtonText}>GARAJA DÖN</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" onPress={() => router.replace(`/vehicle/scrap/${vehicle.id}`)} style={({ pressed }) => [styles.dockPrimaryButton, styles.flexButton, pressed && styles.pressed]}>
+              <Text style={styles.primaryButtonText}>HURDACIYA GİT</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.processingDock}>
+            <ActivityIndicator color={colors.primary} />
+            <View style={styles.processingCopy}>
+              <Text style={styles.processingTitle}>{stage === 'processing' ? 'Tamir hazırlanıyor' : 'Araç tamir ediliyor'}</Text>
+              <Text style={styles.processingText}>Bu işlem tamamlandığında sonuç otomatik gösterilecek.</Text>
+            </View>
+          </View>
+        )}
+      </View>
     </View>
   );
 }
@@ -418,13 +480,8 @@ const styles = StyleSheet.create({
   statusPillText: { color: colors.danger, fontSize: 8, fontWeight: '900', letterSpacing: 0.8 },
   statusPillTextComplete: { color: colors.success },
   checkoutCard: { margin: spacing.lg, marginBottom: 0, padding: spacing.lg, borderRadius: radius.lg, borderWidth: 1, borderColor: '#353D44', backgroundColor: '#171D22' },
-  checkoutRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   checkoutLabel: { color: '#AEB8BF', fontSize: 9, fontWeight: '800', letterSpacing: 0.8 },
-  checkoutPrice: { marginTop: 4, color: colors.surface, fontSize: 24, fontWeight: '900' },
-  balanceBox: { alignItems: 'flex-end' },
-  balanceLabel: { color: '#AEB8BF', fontSize: 9, fontWeight: '800', letterSpacing: 0.8 },
-  balanceValue: { marginTop: 4, color: colors.primary, fontSize: typography.body, fontWeight: '900' },
-  checkoutNote: { marginVertical: spacing.lg, color: '#BCC5CB', fontSize: typography.caption, lineHeight: 17 },
+  checkoutNote: { marginTop: spacing.md, color: '#BCC5CB', fontSize: typography.caption, lineHeight: 17 },
   chanceBox: { marginBottom: spacing.lg, padding: spacing.md, flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: '#6B5A16', backgroundColor: '#2A2410' },
   chanceText: { flex: 1, color: '#F5DEA0', fontSize: typography.caption, lineHeight: 17 },
   primaryButton: { minHeight: controlSize.button, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, borderRadius: radius.md, backgroundColor: colors.primary },
@@ -445,7 +502,20 @@ const styles = StyleSheet.create({
   resultDot: { width: 9, height: 9, borderRadius: 5 },
   resultValue: { marginTop: 5, color: colors.surface, fontSize: typography.title, fontWeight: '900' },
   resultLabel: { marginTop: 2, color: '#AFC3BB', fontSize: 9, textAlign: 'center' },
-  completeActions: { margin: spacing.lg, marginBottom: 0, gap: spacing.sm },
+  actionDock: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: spacing.md, paddingHorizontal: spacing.lg, borderTopWidth: 1, borderTopColor: '#353D44', backgroundColor: '#171D22' },
+  dockSummary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.md },
+  dockLabel: { color: '#AEB8BF', fontSize: 9, fontWeight: '900', letterSpacing: 0.9 },
+  dockPrice: { marginTop: 3, color: colors.surface, fontSize: typography.title, fontWeight: '900' },
+  dockBalance: { alignItems: 'flex-end' },
+  dockBalanceValue: { marginTop: 3, color: colors.primary, fontSize: typography.bodyStrong, fontWeight: '900' },
+  dockPrimaryButton: { minHeight: controlSize.button, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, borderRadius: radius.md, backgroundColor: colors.primary },
+  dockSecondaryButton: { minHeight: controlSize.button, flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, borderWidth: 1, borderColor: '#586168', backgroundColor: '#171D22' },
+  dockActions: { flexDirection: 'row', gap: spacing.sm },
+  flexButton: { flex: 1 },
+  processingDock: { minHeight: controlSize.button, flexDirection: 'row', alignItems: 'center' },
+  processingCopy: { flex: 1, marginLeft: spacing.md },
+  processingTitle: { color: colors.surface, fontSize: typography.bodyStrong, fontWeight: '900' },
+  processingText: { marginTop: 3, color: '#AEB8BF', fontSize: typography.caption },
   centerState: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.xxl, backgroundColor: '#0D1115' },
   stateTitle: { color: colors.surface, fontSize: typography.title, fontWeight: '900' },
   stateText: { color: '#AEB8BF', fontSize: typography.body, lineHeight: 21, textAlign: 'center' },

@@ -1,6 +1,6 @@
-import { useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { MarketHeader } from '@/components/ui/MarketHeader';
@@ -11,17 +11,20 @@ import { colors, radius, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { useLeaderboard } from '@/hooks/api';
 import { BadgeChip } from '@/components/ui/BadgeChip';
+import { LeagueEmblem } from '@/components/ui/LeagueEmblem';
 import {
-  WEEKLY_LEADERBOARD_REWARDS,
+  WEEKLY_LEAGUES,
+  WEEKLY_LEAGUE_ORDER,
   weeklyRewardRangeLabel,
 } from '@/shared/weeklyLeaderboard';
 
 const SCORE_RULES = [
   { label: 'SATIŞ', value: '+100', detail: 'satış başına' },
+  { label: 'ALIŞ', value: '+40', detail: 'alış başına' },
   { label: 'KÂR', value: '+5', detail: '100.000 ₺ başına' },
   { label: 'HACİM', value: '+5', detail: '1.000.000 ₺ başına' },
-  { label: 'XP', value: '+1', detail: '10 XP başına' },
 ];
+
 
 const number = (value: number) => new Intl.NumberFormat('tr-TR').format(value);
 
@@ -34,10 +37,11 @@ function remainingLabel(endsAt: number, now: number) {
 }
 
 export default function LeaderboardScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   // `now` yalnızca geri sayım etiketini yerel olarak tazeler; sunucuya argüman
   // olarak gönderilmez (gönderilirse her dakika tüm istemcilerde cache-miss olur).
   const [now, setNow] = useState(() => Date.now());
+  const [leaguesOpen, setLeaguesOpen] = useState(false);
   const data = useLeaderboard();
 
   useEffect(() => {
@@ -51,16 +55,26 @@ export default function LeaderboardScreen() {
       {data === undefined ? (
         <View style={styles.center}><ScreenState kind="loading" title="Sıralama yükleniyor" description="Bu haftanın oyuncuları getiriliyor." /></View>
       ) : (
+        <>
         <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
           <View style={styles.hero}>
             <View style={styles.heroTop}>
               <View style={styles.heroIcon}><AppIcon name="trophy" size={20} color={colors.primary} /></View>
               <View style={styles.heroCopy}>
-                <Text style={styles.heroEyebrow}>HAFTA PAZARTESİ 00.00'DA YENİLENİR</Text>
+                <Text style={styles.heroEyebrow}>{data.leagueLabel.toLocaleUpperCase('tr-TR')} LİGİ · GRUP {data.group ?? '—'}</Text>
                 <Text style={styles.heroTitle}>{remainingLabel(data.endsAt, now)} kaldı</Text>
               </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Tüm ligleri gör"
+                onPress={() => setLeaguesOpen(true)}
+                style={styles.leaguesButton}
+              >
+                <LeagueEmblem league={data.league} size={24} />
+                <Text style={styles.leaguesButtonText}>Tüm Ligler</Text>
+              </Pressable>
             </View>
-            <Text style={styles.heroHint}>Satış, pozitif kâr, işlem hacmi ve kazandığın XP tek puanda birleşir. En az 1 toplam puanı olan herkes genel sıralama ödülü alır.</Text>
+            <Text style={styles.heroHint}>Her grup en fazla 30 oyuncudan oluşur ve pazartesi 00.00'da kapanır. İlk 5 üst lige çıkar, son 5 alt lige iner. 10 kişiden küçük grupta yalnızca lider yükselir.</Text>
             <View style={styles.meGrid}>
               <View style={styles.meStat}><Text style={styles.meValue}>{data.myRankLabel ?? '—'}</Text><Text style={styles.meLabel}>SIRAN</Text></View>
               <View style={styles.meStat}><Text style={styles.meValue}>{data.myStats?.points ?? 0}</Text><Text style={styles.meLabel}>PUANIN</Text></View>
@@ -69,10 +83,19 @@ export default function LeaderboardScreen() {
             {data.myStats ? (
               <View style={styles.myBreakdown}>
                 <Text style={styles.myBreakdownText}>{data.myStats.sales} satış</Text>
+                <Text style={styles.myBreakdownText}>{data.myStats.buys} alış</Text>
                 <Text style={styles.myBreakdownText}>{formatPrice(data.myStats.profit)} kâr</Text>
                 <Text style={styles.myBreakdownText}>{formatPrice(data.myStats.volume)} hacim</Text>
-                <Text style={styles.myBreakdownText}>{number(data.myStats.xp)} XP</Text>
               </View>
+            ) : null}
+            {data.movement && data.nextLeagueLabel ? (
+              <Text style={styles.movement}>
+                {data.movement === 'promote'
+                  ? `Bu sırayla ${data.nextLeagueLabel} ligine yükselirsin.`
+                  : data.movement === 'demote'
+                    ? `Bu sırayla ${data.nextLeagueLabel} ligine düşersin.`
+                    : `${data.leagueLabel} liginde kalırsın.`}
+              </Text>
             ) : null}
             {data.nextRewardTier ? <Text style={styles.nextTier}>İlk {data.nextRewardTier.targetRank} kademesine yaklaşık {data.nextRewardTier.pointsNeeded} puan kaldı · ödül {formatPrice(data.nextRewardTier.cash)}</Text> : null}
           </View>
@@ -93,8 +116,8 @@ export default function LeaderboardScreen() {
           ) : null}
 
           <View style={styles.scoreCard}>
-            <Text style={styles.sectionEyebrow}>TEK GENEL SIRALAMA</Text>
-            <Text style={styles.scoreTitle}>Toplam puan nasıl oluşur?</Text>
+            <Text style={styles.sectionEyebrow}>LİG PUANI</Text>
+            <Text style={styles.scoreTitle}>Grup sırası nasıl oluşur?</Text>
             <View style={styles.scoreRules}>
               {SCORE_RULES.map((rule) => (
                 <View key={rule.label} style={styles.scoreRule}>
@@ -125,7 +148,7 @@ export default function LeaderboardScreen() {
                       <BadgeChip badgeId={entry.equippedBadgeId} size={9} />
                     </View>
                     <Text style={styles.meta} numberOfLines={1}>Sv {entry.level} · {entry.galleryName ?? entry.city}</Text>
-                    <Text style={styles.entryBreakdown} numberOfLines={1}>{entry.sales} satış · {formatPrice(entry.profit)} kâr · {formatPrice(entry.volume)} hacim · {number(entry.xp)} XP</Text>
+                    <Text style={styles.entryBreakdown} numberOfLines={1}>{entry.sales} satış · {entry.buys} alış · {formatPrice(entry.profit)} kâr · {formatPrice(entry.volume)} hacim</Text>
                   </View>
                   <View style={styles.pointsBox}><Text style={styles.pointsValue}>{number(entry.points)}</Text><Text style={styles.pointsLabel}>PUAN</Text></View>
                 </Pressable>
@@ -134,9 +157,9 @@ export default function LeaderboardScreen() {
           )}
 
           <View style={styles.rewardCard}>
-            <Text style={styles.sectionTitle}>Genel sıralama ödülleri</Text>
-            <Text style={styles.sectionHint}>Yalnızca toplam puan sırası ödüllendirilir. Ayrı kâr, hacim, satış veya XP ödülü yoktur; ödüller hafta kapanınca otomatik eklenir.</Text>
-            {WEEKLY_LEADERBOARD_REWARDS.map((reward) => (
+            <Text style={styles.sectionTitle}>{data.leagueLabel} ligi ödülleri</Text>
+            <Text style={styles.sectionHint}>İlk 3 para ve XP, 4–10. sıralar küçük XP ödülü alır. Ödüller hafta kapanınca otomatik eklenir.</Text>
+            {WEEKLY_LEAGUES[data.league].rewards.map((reward) => (
               <View key={reward.minRank} style={styles.rewardRow}>
                 <Text style={styles.rewardRank}>{weeklyRewardRangeLabel(reward)}</Text>
                 <Text style={styles.rewardCash}>{formatPrice(reward.cash)}</Text>
@@ -144,7 +167,7 @@ export default function LeaderboardScreen() {
                 {reward.badgeId ? <BadgeChip badgeId={reward.badgeId} showLabel={false} size={10} /> : <View style={styles.badgeSpace} />}
               </View>
             ))}
-            <Text style={styles.scoreHint}>Kâr ve hacim puanı suistimali önlemek için haftalık sırasıyla 200 ve 100 puanla; XP katkısı 200 puanla sınırlıdır. Satış puanında haftalık üst sınır yoktur.</Text>
+            <Text style={styles.scoreHint}>Kâr puanı haftalık 250, hacim puanı 150 ile sınırlıdır. Günlük ödüller, görev XP'si ve diğer XP kazançları lig puanını yükseltmez.</Text>
           </View>
 
           {data.history.length ? (
@@ -160,6 +183,30 @@ export default function LeaderboardScreen() {
             </View>
           ) : null}
         </ScrollView>
+
+        <Modal visible={leaguesOpen} transparent animationType="fade" onRequestClose={() => setLeaguesOpen(false)}>
+          <Pressable style={styles.modalBackdrop} onPress={() => setLeaguesOpen(false)}>
+            <Pressable style={styles.modalCard} onPress={(event) => event.stopPropagation()}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>Ligler</Text>
+                <Pressable accessibilityLabel="Kapat" onPress={() => setLeaguesOpen(false)} hitSlop={8}>
+                  <AppIcon name="close" size={18} color={colors.muted} />
+                </Pressable>
+              </View>
+              {WEEKLY_LEAGUE_ORDER.map((league) => {
+                const isCurrent = league === data.league;
+                return (
+                  <View key={league} style={[styles.leagueRow, isCurrent && styles.leagueRowCurrent]}>
+                    <LeagueEmblem league={league} size={34} />
+                    <Text style={styles.leagueName}>{WEEKLY_LEAGUES[league].label}</Text>
+                    {isCurrent ? <Text style={styles.leagueCurrentTag}>Senin ligin</Text> : null}
+                  </View>
+                );
+              })}
+            </Pressable>
+          </Pressable>
+        </Modal>
+        </>
       )}
     </View>
   );
@@ -182,6 +229,7 @@ const styles = StyleSheet.create({
   meLabel: { marginTop: 3, color: '#AAB2B7', fontSize: 6, fontWeight: '800' },
   myBreakdown: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.md },
   myBreakdownText: { color: '#D7E3E9', fontSize: 7, fontWeight: '700' },
+  movement: { marginTop: spacing.md, color: colors.primary, fontSize: 8, fontWeight: '800', textAlign: 'center' },
   nextTier: { marginTop: spacing.md, color: '#D7E3E9', fontSize: 8, textAlign: 'center' },
   previousCard: { padding: spacing.md, borderWidth: 1, borderColor: '#E4C766', backgroundColor: '#FFF9E2' },
   sectionEyebrow: { color: '#9A6E00', fontSize: 7, fontWeight: '900', letterSpacing: 0.7 },
@@ -226,4 +274,14 @@ const styles = StyleSheet.create({
   historyCopy: { flex: 1 },
   historyTitle: { color: colors.ink, fontSize: 9, fontWeight: '800' },
   historyMeta: { marginTop: 2, color: colors.muted, fontSize: 8 },
+  leaguesButton: { alignItems: 'center', gap: 3, paddingHorizontal: spacing.sm, paddingVertical: spacing.sm, borderRadius: radius.sm, backgroundColor: '#2D2D2D' },
+  leaguesButtonText: { color: colors.primary, fontSize: 7, fontWeight: '900', letterSpacing: 0.3 },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
+  modalCard: { width: '100%', maxWidth: 360, padding: spacing.lg, borderRadius: radius.md, backgroundColor: colors.surface, gap: spacing.sm },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.sm },
+  modalTitle: { color: colors.ink, fontSize: 15, fontWeight: '900' },
+  leagueRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border },
+  leagueRowCurrent: { borderColor: colors.brandBlue, backgroundColor: '#F1F7FA' },
+  leagueName: { flex: 1, color: colors.ink, fontSize: 13, fontWeight: '900' },
+  leagueCurrentTag: { color: colors.brandBlue, fontSize: 8, fontWeight: '900' },
 });

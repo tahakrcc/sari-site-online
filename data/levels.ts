@@ -1,25 +1,20 @@
 import { PlayerXpReason, ProfileFrame } from '@/types/player';
+import { EARLY_LEVEL_THRESHOLDS, LATE_LEVEL_BASE_XP, LATE_LEVEL_XP_SLOPE, marketValueXpBonus, XP_REWARDS } from '@/shared/progressionConfig';
 
 export const MAX_PLAYER_LEVEL = 100;
 
 // Daha kolay ilerleme (sunucu leveling.ts ile birebir aynı olmalı).
-const earlyLevelThresholds = [0, 80, 200, 360, 560, 800, 1_080, 1_400, 1_760, 2_200];
+const earlyLevelThresholds = EARLY_LEVEL_THRESHOLDS;
 
-export const xpRewards: Record<PlayerXpReason, number> = {
-  purchase: 120,
-  sale: 250,
-  first_sale: 500,
-  inspection: 40,
-  sales_milestone: 500,
-  achievement: 200,
-};
+export const xpRewards: Record<PlayerXpReason, number> = { ...XP_REWARDS };
+export { marketValueXpBonus };
 
 export function xpRequiredForLevel(level: number) {
   const safeLevel = Math.min(MAX_PLAYER_LEVEL, Math.max(1, Math.floor(level)));
   if (safeLevel <= earlyLevelThresholds.length) return earlyLevelThresholds[safeLevel - 1];
   let total = earlyLevelThresholds.at(-1) ?? 2_200;
   for (let currentLevel = 11; currentLevel <= safeLevel; currentLevel += 1) {
-    total += 650 + (currentLevel - 10) * 90;
+    total += LATE_LEVEL_BASE_XP + (currentLevel - 10) * LATE_LEVEL_XP_SLOPE;
   }
   return total;
 }
@@ -32,6 +27,10 @@ export function levelFromXp(xp: number) {
 
 export function levelTitleFor(level: number) {
   if (level >= 100) return 'Efsane Galerici';
+  if (level >= 90) return 'Piyasa İmparatoru';
+  if (level >= 80) return 'Otomotiv Baronu';
+  if (level >= 70) return 'Usta Galerici';
+  if (level >= 60) return 'Kıdemli Tüccar';
   if (level >= 50) return 'Piyasa Ustası';
   if (level >= 25) return 'Uzman Tüccar';
   if (level >= 10) return 'Galerici';
@@ -45,8 +44,19 @@ export const profileFrameUnlocks: { frame: ProfileFrame; label: string; level: n
   { frame: 'gold', label: 'Altın Çerçeve', level: 15 },
   { frame: 'platinum', label: 'Platin Çerçeve', level: 25 },
   { frame: 'legend', label: 'Efsane Çerçeve', level: 50 },
+  { frame: 'master', label: 'Usta Çerçevesi', level: 70 },
+  { frame: 'elite', label: 'Elit Çerçeve', level: 90 },
   { frame: 'admin', label: 'Yönetici Çerçevesi', level: 999 },
 ];
+
+export const advancedLevelMilestones = [
+  { level: 60, label: 'Kıdemli Tüccar unvanı' },
+  { level: 70, label: 'Usta Galerici unvanı ve Usta Çerçevesi' },
+  { level: 75, label: 'Galeri envanterine 5 ek araç kapasitesi' },
+  { level: 80, label: 'Otomotiv Baronu unvanı' },
+  { level: 90, label: 'Piyasa İmparatoru unvanı ve Elit Çerçeve' },
+  { level: 100, label: 'Efsane Galerici unvanı ve özel rozet' },
+] as const;
 
 export function unlockedFramesForLevel(level: number, role: 'player' | 'admin' = 'player') {
   const frames = profileFrameUnlocks.filter((item) => level >= item.level).map((item) => item.frame);

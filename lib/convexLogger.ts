@@ -1,3 +1,5 @@
+import { userFacingErrorMessage } from './errorPresentation';
+
 type ConvexLogger = {
   logVerbose: (...args: unknown[]) => void;
   log: (...args: unknown[]) => void;
@@ -25,32 +27,6 @@ function stringifyLogArgs(args: unknown[]): string {
     .join(' ');
 }
 
-function cleanServerMessage(raw: string): string | null {
-  if (/Account\s+.+\s+already exists/i.test(raw)) {
-    return 'Bu kullanıcı adı zaten alınmış. Başka bir kullanıcı adı seç.';
-  }
-  if (/Invalid credentials/i.test(raw)) {
-    return 'Kullanıcı adı veya şifre hatalı.';
-  }
-  if (/not authenticated|unauthenticated|oturum bulunamadı/i.test(raw)) {
-    return 'Oturumun sona ermiş olabilir. Tekrar giriş yapıp işlemi yeniden dene.';
-  }
-
-  const matches = [...raw.matchAll(/Uncaught (?:Convex)?Error:\s*([^\n]+)/gi)];
-  const extracted = matches[matches.length - 1]?.[1]
-    ?.replace(/^(?:Uncaught (?:Convex)?Error:\s*)+/gi, '')
-    .trim();
-
-  if (!extracted) return null;
-  if (
-    extracted.length > 220
-    || /(?:TypeError|ReferenceError|Cannot read|node_modules|\.tsx?:\d+| at handler)/i.test(extracted)
-  ) {
-    return null;
-  }
-  return extracted;
-}
-
 export function serverErrorNotice(raw: string): ServerErrorNotice {
   if (raw.includes('[CONVEX FATAL ERROR]')) {
     return {
@@ -61,7 +37,7 @@ export function serverErrorNotice(raw: string): ServerErrorNotice {
 
   return {
     title: raw.includes('[CONVEX Q(') ? 'Veriler yüklenemedi' : 'İşlem tamamlanamadı',
-    message: cleanServerMessage(raw) ?? 'Sunucu işlemi tamamlayamadı. Lütfen tekrar dene.',
+    message: userFacingErrorMessage(raw, 'Sunucu işlemi tamamlayamadı. Lütfen tekrar dene.'),
   };
 }
 

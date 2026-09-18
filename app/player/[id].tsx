@@ -1,10 +1,9 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useGo } from '@/lib/useGo';
+import { useSafeRouter } from '@/lib/navigation';
+import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, FlatList, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
-import { VehicleCanvas } from '@/components/3d/VehicleCanvas';
 import { AppIcon } from '@/components/ui/AppIcon';
 import { ListingCard } from '@/components/ui/ListingCard';
 import { MarketHeader } from '@/components/ui/MarketHeader';
@@ -21,15 +20,18 @@ import { useAllListings, useVehiclesByIds } from '@/hooks/useMarketData';
 import { useSellerListingsPaged } from '@/hooks/useMarketData';
 import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 import { MAX_SHOWCASE_VEHICLES } from '@/shared/showcase';
+import { useMinuteNow } from '@/hooks/useClockRefresh';
+import { followerCountForDisplay } from '@/lib/profileStats';
+import { errorMessage } from '@/lib/errors';
 
 export default function PublicPlayerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
-  const go = useGo();
+  const router = useSafeRouter();
   const profile = usePublicProfile(id);
   const profileReviews = usePlayerReviews(id);
   const toggleFollowPlayer = useToggleFollowMutation();
   const toggleBlockPlayer = useToggleBlockMutation();
+  const promotionNow = useMinuteNow();
 
   const { items: listings, loadMore, canLoadMore } = useSellerListingsPaged(id as string);
 
@@ -40,6 +42,7 @@ export default function PublicPlayerScreen() {
     .map((vehicleId) => vehicles.find((vehicle) => vehicle.id === vehicleId))
     .filter((vehicle) => vehicle?.currentOwner.id === id) ?? [];
   const [selectedShowcaseId, setSelectedShowcaseId] = useState<string>();
+  const [profileActionsOpen, setProfileActionsOpen] = useState(false);
   const selectedShowcaseVehicle = showcaseVehicles.find((vehicle) => vehicle?.id === selectedShowcaseId)
     ?? showcaseVehicles[0];
 
@@ -58,7 +61,7 @@ export default function PublicPlayerScreen() {
         <AppIcon name="shield" size={36} color={colors.subtle} />
         <Text style={styles.blockedTitle}>Bu profil gizlendi.</Text>
         <Text style={styles.blockedText}>{profile.isBlocked ? 'Engeli kaldırana kadar profil, ilanlar, galeri ve değerlendirmeler gösterilmez.' : 'Bu oyuncu sizi engellediği için profili ve içerikleri gösterilemiyor.'}</Text>
-        {profile.isBlocked ? <Pressable onPress={() => toggleBlockPlayer({ targetPlayerId: profile.id as any }).catch((error) => Alert.alert('Engel kaldırılamadı', error instanceof Error ? error.message : 'İşlem tamamlanamadı.'))} style={styles.unblockButton}><Text style={styles.unblockButtonText}>Engeli Kaldır</Text></Pressable> : null}
+        {profile.isBlocked ? <Pressable onPress={() => toggleBlockPlayer({ targetPlayerId: profile.id as any }).catch((error) => Alert.alert('Engel kaldırılamadı', errorMessage(error)))} style={styles.unblockButton}><Text style={styles.unblockButtonText}>Engeli Kaldır</Text></Pressable> : null}
         <ContentReportButton targetType="profile" targetPlayerId={profile.id} style={styles.reportButton} textStyle={styles.reportButtonText} />
       </View>
     </View>;
@@ -82,10 +85,38 @@ export default function PublicPlayerScreen() {
                 <Text style={styles.username}>@{profile.username} · {profile.city}</Text>
                 <View style={styles.levelRow}><Text style={styles.level}>SEVİYE {profile.level}</Text><Text style={styles.levelTitle}>{profile.levelTitle}</Text></View>
               </View>
-              {!profile.isSelf && profile.role === 'player' ? <Pressable accessibilityLabel={isFollowing ? 'Takipten çık' : 'Takip et'} onPress={() => confirmFollowToggle(isFollowing, profile.displayName, () => toggleFollowPlayer({ targetPlayerId: profile.id as any }).catch((error) => Alert.alert('Takip işlemi başarısız', error instanceof Error ? error.message : 'İşlem tamamlanamadı.')))} style={[styles.followButton, isFollowing && styles.followingButton]}>
-                <AppIcon name={isFollowing ? 'verified' : 'add'} size={14} color={isFollowing ? colors.brandBlue : colors.surface} />
-                <Text style={[styles.followText, isFollowing && styles.followingText]}>{isFollowing ? 'Takipte' : 'Takip Et'}</Text>
-              </Pressable> : null}
+              {!profile.isSelf && profile.role === 'player' ? <View style={styles.profileHeaderActions}>
+                <Pressable accessibilityLabel={isFollowing ? 'Takipten çık' : 'Takip et'} onPress={() => confirmFollowToggle(isFollowing, profile.displayName, () => toggleFollowPlayer({ targetPlayerId: profile.id as any }).catch((error) => Alert.alert('Takip işlemi başarısız', errorMessage(error))))} style={[styles.followButton, isFollowing && styles.followingButton]}>
+                  <AppIcon name={isFollowing ? 'verified' : 'add'} size={14} color={isFollowing ? colors.brandBlue : colors.surface} />
+                  <Text style={[styles.followText, isFollowing && styles.followingText]}>{isFollowing ? 'Takipte' : 'Takip Et'}</Text>
+                </Pressable>
+                <View style={styles.profileActionsAnchor}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Oyuncu işlemlerini aç"
+                    accessibilityState={{ expanded: profileActionsOpen }}
+                    onPress={() => setProfileActionsOpen((open) => !open)}
+                    style={({ pressed }) => [styles.profileActionsButton, pressed && styles.profileActionsPressed]}
+                  >
+                    <AppIcon name="more" size={19} color={colors.muted} />
+                  </Pressable>
+                  {profileActionsOpen ? <View style={styles.profileActionsMenu}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Oyuncuyu engelle"
+                      onPress={() => {
+                        setProfileActionsOpen(false);
+                        Alert.alert('Oyuncuyu engelle', 'Takipleşme kaldırılır ve bu oyuncunun içerikleri gizlenir.', [{ text: 'Vazgeç', style: 'cancel' }, { text: 'Engelle', style: 'destructive', onPress: () => toggleBlockPlayer({ targetPlayerId: profile.id as any }).catch((error) => Alert.alert('Oyuncu engellenemedi', errorMessage(error))) }]);
+                      }}
+                      style={styles.profileActionItem}
+                    >
+                      <AppIcon name="shield" size={16} color={colors.danger} />
+                      <View style={styles.profileActionCopy}><Text style={styles.profileActionTitle}>Oyuncuyu Engelle</Text><Text style={styles.profileActionDescription}>İçeriklerini gizle ve takibi kaldır</Text></View>
+                    </Pressable>
+                    <ContentReportButton targetType="profile" targetPlayerId={profile.id} style={styles.profileActionItem} textStyle={styles.profileActionTitle} />
+                  </View> : null}
+                </View>
+              </View> : null}
             </View>
 
             {profile.role === 'player' && (
@@ -120,10 +151,9 @@ export default function PublicPlayerScreen() {
 
                 <View style={styles.assurance}>
                   <AppIcon name="verified" size={19} color={colors.success} />
-                  <View style={styles.assuranceCopy}><Text style={styles.assuranceTitle}>Oyuncu pazar profili</Text><Text style={styles.assuranceText}>{rating.toFixed(1)} / 5 yıldız · {reviewCount} oyuncu değerlendirmesi · {profile.followerCount + (isFollowing ? 1 : 0)} takipçi</Text></View>
+                  <View style={styles.assuranceCopy}><Text style={styles.assuranceTitle}>Oyuncu pazar profili</Text><Text style={styles.assuranceText}>{rating.toFixed(1)} / 5 yıldız · {reviewCount} oyuncu değerlendirmesi · {followerCountForDisplay(profile.followerCount)} takipçi</Text></View>
                 </View>
-                {!profile.isSelf ? <><Pressable accessibilityLabel="Oyuncuyu engelle" onPress={() => Alert.alert('Oyuncuyu engelle', 'Takipleşme kaldırılır ve bu oyuncunun içerikleri gizlenir.', [{ text: 'Vazgeç', style: 'cancel' }, { text: 'Engelle', style: 'destructive', onPress: () => toggleBlockPlayer({ targetPlayerId: profile.id as any }).catch((error) => Alert.alert('Oyuncu engellenemedi', error instanceof Error ? error.message : 'İşlem tamamlanamadı.')) }])} style={styles.blockButton}><AppIcon name="warning" size={15} color={colors.danger} /><Text style={styles.blockText}>Oyuncuyu Engelle</Text></Pressable><ContentReportButton targetType="profile" targetPlayerId={profile.id} style={styles.reportButton} textStyle={styles.reportButtonText} /></> : null}
-                {profile.gallery ? <Pressable accessibilityLabel={`${profile.gallery.name} galeri profilini aç`} onPress={() => go(`/gallery/${profile.id}`)} style={styles.galleryLink}><View style={styles.galleryLogo}><Text style={styles.galleryLogoText}>{profile.gallery.logoText ?? 'SA'}</Text></View><View style={styles.galleryCopy}><Text style={styles.galleryTitle}>{profile.gallery.name}</Text><Text style={styles.galleryText}>Galeri profili, vitrin ve aktif ilanlar</Text></View><AppIcon name="right" size={15} color={colors.subtle} /></Pressable> : null}
+                {profile.gallery ? <Pressable accessibilityLabel={`${profile.gallery.name} galeri profilini aç`} onPress={() => router.push(`/gallery/${profile.id}`)} style={styles.galleryLink}><View style={styles.galleryLogo}><Text style={styles.galleryLogoText}>{profile.gallery.logoText ?? 'SA'}</Text></View><View style={styles.galleryCopy}><Text style={styles.galleryTitle}>{profile.gallery.name}</Text><Text style={styles.galleryText}>Galeri profili, vitrin ve aktif ilanlar</Text></View><AppIcon name="right" size={15} color={colors.subtle} /></Pressable> : null}
               </>
             )}
 
@@ -140,15 +170,11 @@ export default function PublicPlayerScreen() {
             {selectedShowcaseVehicle ? (
               <View style={styles.showcaseViewer}>
                 <View style={styles.showcase3d}>
-                  <VehicleCanvas
-                    brand={selectedShowcaseVehicle.brand}
-                    model={selectedShowcaseVehicle.model}
-                    model3dSlug={selectedShowcaseVehicle.model3d}
-                    category={selectedShowcaseVehicle.category}
-                    autoRotate
-                    controls
-                    quality="low"
-                    backgroundColor="#E9EBEE"
+                  <VehiclePhoto
+                    photoUrls={selectedShowcaseVehicle.photoUrls}
+                    label={selectedShowcaseVehicle.categoryLabel}
+                    resizeMode="cover"
+                    style={styles.showcasePhoto}
                   />
                 </View>
                 <View style={styles.showcaseViewerFooter}>
@@ -159,7 +185,7 @@ export default function PublicPlayerScreen() {
                   </View>
                   <Pressable
                     accessibilityLabel={`${selectedShowcaseVehicle.brand} ${selectedShowcaseVehicle.model} aracını incele`}
-                    onPress={() => go(`/vehicle/${selectedShowcaseVehicle.id}`)}
+                    onPress={() => router.push(`/vehicle/${selectedShowcaseVehicle.id}`)}
                     style={styles.inspectVehicleButton}
                   >
                     <Text style={styles.inspectVehicleText}>İNCELE</Text>
@@ -197,7 +223,7 @@ export default function PublicPlayerScreen() {
         onEndReachedThreshold={0.5}
         renderItem={({ item: listing }) => {
           if (profile.role !== 'player') return null;
-          return <View style={styles.listings}><ListingCard key={listing.id} listing={listing} horizontal onPress={() => go(`/listing/${listing.id}`)} /></View>
+          return <View style={styles.listings}><ListingCard key={listing.id} listing={listing} horizontal now={promotionNow} onPress={() => router.push(`/listing/${listing.id}`)} /></View>
         }}
         ListEmptyComponent={
           profile.role === 'player' ? <EmptyRow text="Bu satıcının aktif ilanı bulunmuyor." /> : null
@@ -222,7 +248,7 @@ function EmptyRow({ text }: { text: string }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { paddingBottom: spacing.xxxl },
-  profileCard: { flexDirection: 'row', alignItems: 'center', padding: spacing.lg, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+  profileCard: { position: 'relative', zIndex: 4, flexDirection: 'row', alignItems: 'center', padding: spacing.lg, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
   avatarFrame: { width: 62, height: 62, padding: 3, borderRadius: radius.md, borderWidth: 1, borderColor: '#C7D5DC' },
   goldFrame: { borderColor: '#B59017', backgroundColor: '#FFF8D8' },
   silverFrame: { borderColor: '#8B9AA2', backgroundColor: '#F2F5F6' },
@@ -239,6 +265,7 @@ const styles = StyleSheet.create({
   followingButton: { backgroundColor: colors.surface },
   followText: { color: colors.surface, fontSize: 9, fontWeight: '800' },
   followingText: { color: colors.brandBlue },
+  profileHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   blockedState: { margin: spacing.lg, padding: spacing.xl, alignItems: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   blockedTitle: { color: colors.ink, fontSize: 16, fontWeight: '900', marginTop: spacing.md },
   blockedText: { color: colors.muted, fontSize: 10, lineHeight: 16, textAlign: 'center', marginTop: spacing.sm },
@@ -259,8 +286,14 @@ const styles = StyleSheet.create({
   assuranceTitle: { color: colors.ink, fontSize: 10, fontWeight: '800' },
   badgeInline: { color: '#9A6E00', fontSize: 9, fontWeight: '900', backgroundColor: '#FFF4D6', borderWidth: 1, borderColor: '#E4C766', borderRadius: 5, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden' },
   assuranceText: { color: colors.muted, fontSize: 8, marginTop: 3 },
-  blockButton: { height: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.sm, borderWidth: 1, borderColor: '#E8BABA', backgroundColor: colors.surface },
-  blockText: { color: colors.danger, fontSize: 9, fontWeight: '800' },
+  profileActionsAnchor: { position: 'relative', zIndex: 5 },
+  profileActionsButton: { width: 36, height: 35, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, backgroundColor: colors.surface },
+  profileActionsPressed: { opacity: 0.65 },
+  profileActionsMenu: { position: 'absolute', width: 236, top: 41, right: 0, zIndex: 8, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, overflow: 'hidden', backgroundColor: colors.surface, boxShadow: '0 5px 18px rgba(0,0,0,0.18)' },
+  profileActionItem: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border, backgroundColor: colors.surface },
+  profileActionCopy: { flex: 1, minWidth: 0 },
+  profileActionTitle: { color: colors.danger, fontSize: 10, fontWeight: '800' },
+  profileActionDescription: { marginTop: 2, color: colors.muted, fontSize: 7 },
   unblockText: { color: colors.brandBlue },
   galleryLink: { minHeight: 62, flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm, padding: spacing.md, borderTopWidth: 1, borderBottomWidth: 1, borderColor: '#E2CB6E', backgroundColor: '#FFF9E2' },
   galleryLogo: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink },
@@ -273,6 +306,7 @@ const styles = StyleSheet.create({
   sectionCount: { minWidth: 22, paddingVertical: 3, textAlign: 'center', color: colors.muted, fontSize: 8, fontWeight: '700', backgroundColor: '#EEEEEE' },
   showcaseViewer: { marginHorizontal: spacing.lg, marginBottom: spacing.md, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface },
   showcase3d: { width: '100%', height: 230, backgroundColor: '#E9EBEE' },
+  showcasePhoto: { width: '100%', height: '100%' },
   showcaseViewerFooter: { minHeight: 70, flexDirection: 'row', alignItems: 'center', padding: spacing.md, borderTopWidth: 1, borderTopColor: colors.border },
   inspectVehicleButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: spacing.md, borderRadius: radius.sm, backgroundColor: colors.brandBlue },
   inspectVehicleText: { color: colors.surface, fontSize: 9, fontWeight: '900' },

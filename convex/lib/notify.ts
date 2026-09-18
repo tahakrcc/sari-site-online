@@ -1,6 +1,7 @@
 import { MutationCtx } from '../_generated/server';
 import { Id } from '../_generated/dataModel';
 import { internal } from '../_generated/api';
+import { insertNotification } from './commonCounters';
 
 type NotifyArgs = {
   playerId: Id<'players'>;
@@ -20,10 +21,11 @@ type NotifyArgs = {
 // bloklamaz (scheduler ile ayrı çalışır) ve hatası işlemi geri almaz.
 export async function notify(ctx: MutationCtx, args: NotifyArgs) {
   const now = args.now ?? Date.now();
-  await ctx.db.insert('notifications', {
+  await insertNotification(ctx, {
     playerId: args.playerId,
     listingGameId: args.listingGameId,
     vehicleGameId: args.vehicleGameId,
+    targetPath: typeof args.data?.url === 'string' ? args.data.url.slice(0, 200) : undefined,
     type: args.type,
     title: args.title,
     message: args.message,

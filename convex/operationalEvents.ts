@@ -125,22 +125,26 @@ const boundedCountValidator = v.object({ count: v.number(), truncated: v.boolean
 const countBounded = <T,>(rows: T[]) => ({ count: Math.min(rows.length, 100), truncated: rows.length > 100 });
 
 export const health = query({
-  args: {},
+  // refreshKey: admin panosunun saat-tazeleme anahtarı (24s pencere reaktifliği). Handler yok sayar.
+  args: { refreshKey: v.optional(v.number()) },
   returns: v.object({
     incidents: v.object({ open: boundedCountValidator, acknowledged: boundedCountValidator }),
     storeFinalization: v.object({ pending: boundedCountValidator, failed: boundedCountValidator }),
-    push: v.object({ failures: boundedCountValidator, deviceNotRegistered: v.number() }),
+    push: v.object({ failures: boundedCountValidator, historicalFailures: boundedCountValidator, deviceNotRegistered: v.number(), developerErrors: v.number() }),
     accountDeletion: v.object({ queued: boundedCountValidator, running: boundedCountValidator }),
     uploadCleanupQueue: boundedCountValidator,
     replenishment: v.union(v.null(), v.object({ status: v.union(v.literal('idle'), v.literal('running')), errors: v.number(), totalReplacements: v.number(), lastError: v.union(v.string(), v.null()), lastCompletedAt: v.union(v.number(), v.null()) })),
   }),
   handler: async (ctx) => {
     await requireAdmin(ctx);
-    const [open, acknowledged, storePending, storeFailed, ticketErrors, receiptErrors, deletionQueued, deletionRunning, uploads, replenishment] = await Promise.all([
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    const [open, acknowledged, storePending, storeFailed, recentTicketErrors, recentReceiptErrors, historicalTicketErrors, historicalReceiptErrors, deletionQueued, deletionRunning, uploads, replenishment] = await Promise.all([
       ctx.db.query('operationalEvents').withIndex('by_status_and_lastSeenAt', (q) => q.eq('status', 'open')).order('desc').take(101),
       ctx.db.query('operationalEvents').withIndex('by_status_and_lastSeenAt', (q) => q.eq('status', 'acknowledged')).order('desc').take(101),
       ctx.db.query('storePurchases').withIndex('by_serverFinalizationStatus', (q) => q.eq('serverFinalizationStatus', 'pending')).take(101),
       ctx.db.query('storePurchases').withIndex('by_serverFinalizationStatus', (q) => q.eq('serverFinalizationStatus', 'failed')).take(101),
+      ctx.db.query('pushDeliveries').withIndex('by_status_updatedAt', (q) => q.eq('status', 'ticket_error').gte('updatedAt', dayAgo)).take(101),
+      ctx.db.query('pushDeliveries').withIndex('by_status_updatedAt', (q) => q.eq('status', 'receipt_error').gte('updatedAt', dayAgo)).take(101),
       ctx.db.query('pushDeliveries').withIndex('by_status_updatedAt', (q) => q.eq('status', 'ticket_error')).order('desc').take(101),
       ctx.db.query('pushDeliveries').withIndex('by_status_updatedAt', (q) => q.eq('status', 'receipt_error')).order('desc').take(101),
       ctx.db.query('accountDeletionJobs').withIndex('by_status', (q) => q.eq('status', 'queued')).take(101),
@@ -148,15 +152,64 @@ export const health = query({
       ctx.db.query('listingMediaUploads').withIndex('by_cleanupAt', (q) => q.gt('cleanupAt', 0)).take(101),
       ctx.db.query('systemReplenishmentState').withIndex('by_key', (q) => q.eq('key', 'system-market-replenishment')).unique(),
     ]);
-    const pushFailures = [...ticketErrors, ...receiptErrors].slice(0, 101);
+    const pushFailures = [...recentTicketErrors, ...recentReceiptErrors].slice(0, 101);
+    const historicalFailures = [...historicalTicketErrors, ...historicalReceiptErrors].slice(0, 101);
     return {
       incidents: { open: countBounded(open), acknowledged: countBounded(acknowledged) },
       storeFinalization: { pending: countBounded(storePending), failed: countBounded(storeFailed) },
-      push: { failures: countBounded(pushFailures), deviceNotRegistered: pushFailures.filter((row) => row.errorCode === 'DeviceNotRegistered').length },
+      push: {
+        failures: countBounded(pushFailures),
+        historicalFailures: countBounded(historicalFailures),
+        deviceNotRegistered: pushFailures.filter((row) => row.errorCode === 'DeviceNotRegistered').length,
+        developerErrors: pushFailures.filter((row) => row.errorCode === 'DeveloperError').length,
+      },
       accountDeletion: { queued: countBounded(deletionQueued), running: countBounded(deletionRunning) },
       uploadCleanupQueue: countBounded(uploads),
       replenishment: replenishment ? { status: replenishment.status, errors: replenishment.errors, totalReplacements: replenishment.totalReplacements, lastError: replenishment.lastError ?? null, lastCompletedAt: replenishment.lastCompletedAt ?? null } : null,
     };
+  },
+});
+
+export const resolveStale = mutation({
+  args: { note: v.string() },
+  returns: v.object({ resolved: v.number(), hasMore: v.boolean() }),
+  handler: async (ctx, args) => {
+    const admin = await requireAdmin(ctx);
+    const note = redactOperationalText(args.note.trim(), 'resolutionNote', 240);
+    if (note.length < 3) throw new Error('Not zorunludur.');
+    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const rows = await ctx.db.query('operationalEvents')
+      .withIndex('by_status_and_lastSeenAt', (q) => q.eq('status', 'open').lt('lastSeenAt', cutoff))
+      .take(101);
+    for (const event of rows.slice(0, 100)) {
+      await ctx.db.patch(event._id, { status: 'resolved', acknowledgedAt: Date.now(), acknowledgedBy: admin._id, resolutionNote: note });
+    }
+    return { resolved: Math.min(rows.length, 100), hasMore: rows.length > 100 };
+  },
+});
+
+export const removeFailedPushRegistrations = mutation({
+  args: {},
+  returns: v.object({ removed: v.number() }),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const deliveries = await ctx.db.query('pushDeliveries').order('desc').take(500);
+    const byToken = new Map<string, typeof deliveries>();
+    for (const delivery of deliveries) byToken.set(delivery.token, [...(byToken.get(delivery.token) ?? []), delivery]);
+    let removed = 0;
+    for (const [token, rows] of byToken) {
+      const failed = rows.filter((row) => row.status === 'ticket_error' || row.status === 'receipt_error');
+      const successful = rows.some((row) => row.status === 'receipt_ok');
+      const consistentlyInvalid = failed.length >= 2 && failed.every((row) => row.errorCode === 'DeveloperError' || row.errorCode === 'DeviceNotRegistered');
+      if (!consistentlyInvalid || successful) continue;
+      const registration = await ctx.db.query('pushTokenRegistrations').withIndex('by_token', (q) => q.eq('token', token)).unique();
+      if (!registration) continue;
+      const player = await ctx.db.get(registration.playerId);
+      await ctx.db.delete(registration._id);
+      if (player) await ctx.db.patch(player._id, { pushTokens: (player.pushTokens ?? []).filter((value) => value !== token) });
+      removed += 1;
+    }
+    return { removed };
   },
 });
 

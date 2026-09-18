@@ -21,7 +21,16 @@ const specification = v.object({
 
 const offerEvent = v.object({
   id: v.string(),
-  type: v.union(v.literal('offer'), v.literal('counter'), v.literal('accepted'), v.literal('rejected')),
+  type: v.union(
+    v.literal('offer'),
+    v.literal('counter'),
+    v.literal('accepted'),
+    v.literal('rejected'),
+    v.literal('funds_required'),
+    v.literal('buyer_ready'),
+    v.literal('cancelled'),
+    v.literal('expired'),
+  ),
   actorName: v.string(),
   amount: v.optional(v.number()),
   createdAt: v.number(),
@@ -50,6 +59,10 @@ export default defineSchema({
     accountLifecycleToken: v.optional(v.string()),
     bannedUntil: v.optional(v.number()),
     banReason: v.optional(v.string()),
+    banPermanent: v.optional(v.boolean()),
+    // Ban/ban kaldırma işlerinin en son yönetim kararına ait olup olmadığını
+    // atomik olarak denetleyen tekil işlem anahtarı.
+    moderationOperationToken: v.optional(v.string()),
     avatarInitials: v.string(),
     avatarStyle: v.optional(v.string()),
     unlockedAvatarStyles: v.optional(v.array(v.string())),
@@ -84,6 +97,7 @@ export default defineSchema({
     tutorialCompletedSteps: v.optional(v.array(v.string())),
     // Apple appAccountToken / Google obfuscatedAccountId için anonim, sabit UUID.
     iapAccountToken: v.optional(v.string()),
+    leaderboardLeague: v.optional(v.union(v.literal('bronze'), v.literal('silver'), v.literal('gold'), v.literal('platinum'), v.literal('legend'))),
     // Eski lig gelirinden kalan kayıtlarla şema uyumu için tutulur; artık okunmaz/yazılmaz.
     galleryIncomeLastClaimedAt: v.optional(v.number()),
     gallery: v.optional(
@@ -118,67 +132,146 @@ export default defineSchema({
     .index('by_username', ['username'])
     .index('by_role', ['role'])
     .index('by_deletionDeadlineAt', ['deletionDeadlineAt'])
-    .index('by_temporaryBadgeExpiresAt', ['temporaryBadgeExpiresAt']),
+    .index('by_temporaryBadgeExpiresAt', ['temporaryBadgeExpiresAt'])
+    // Admin panosu en zenginleri tam tarama yapmadan doğrudan okur.
+    .index('by_balance', ['balance'])
+    // Yeni oyuncular zaman aralığıyla okunur (admin panosu "bugün" sayacı yedeği).
+    .index('by_createdAt', ['createdAt']),
 
-  // Admin/owner TOTP sırrı yalnız sunucuda şifreli saklanır. Kurtarma kodlarının
-  // kendisi değil, anahtarlı özetleri tutulur.
-  adminMfaCredentials: defineTable({
+  // Mobil uygulamada üretilen kısa ömürlü yönetici paneli giriş kodları.
+  // Düz kod saklanmaz; yalnızca sunucu anahtarıyla oluşturulan özet tutulur.
+  adminAccessCodes: defineTable({
     playerId: v.id('players'),
-    encryptedSecret: v.string(),
-    recoveryCodeHashes: v.array(v.string()),
-    enabledAt: v.number(),
-    updatedAt: v.number(),
-  }).index('by_player', ['playerId']),
-
-  // Doğrulanmamış enrollment kısa ömürlüdür; başarılı onayda silinir.
-  adminMfaEnrollments: defineTable({
-    playerId: v.id('players'),
-    encryptedSecret: v.string(),
-    recoveryCodeHashes: v.array(v.string()),
+    codeHash: v.string(),
     expiresAt: v.number(),
+    usedAt: v.optional(v.number()),
     createdAt: v.number(),
-  }).index('by_player', ['playerId']),
+  })
+    .index('by_player', ['playerId'])
+    .index('by_hash', ['codeHash'])
+    .index('by_expiresAt', ['expiresAt']),
 
-  // MFA doğrulaması auth session kimliğine bağlıdır. Rol değişimi auth
-  // session'larını iptal ettiğinde bu kayıt tek başına yetki veremez.
-  adminMfaSessions: defineTable({
+  // Başarılı kod doğrulaması web auth oturumuna 30 dakikalık yetki verir.
+  adminWebSessions: defineTable({
     playerId: v.id('players'),
     authSessionId: v.id('authSessions'),
     verifiedAt: v.number(),
     verifiedUntil: v.number(),
-    method: v.union(v.literal('totp'), v.literal('recovery')),
+    // Yeni oturumlar süre sonunda scheduler tarafından pasifleştirilir. Alanlar
+    // geçiş sırasında mevcut kayıtların şemayı bozmaması için optional kalır.
+    active: v.optional(v.boolean()),
+    expiredAt: v.optional(v.number()),
+  })
+    .index('by_player', ['playerId'])
+    .index('by_session', ['authSessionId'])
+    .index('by_verifiedUntil', ['verifiedUntil']),
+
+  // Ayrı web kimlik bilgileriyle açılan oturumları normal mobil oturumlardan
+  // ayırır. Böylece web oturumu mobilde gösterilen ikinci doğrulama kodunu
+  // kendi başına üretemez.
+  adminPortalAuthSessions: defineTable({
+    userId: v.id('users'),
+    authSessionId: v.id('authSessions'),
+    expiresAt: v.number(),
+    createdAt: v.number(),
+    active: v.optional(v.boolean()),
+    expiredAt: v.optional(v.number()),
   })
     .index('by_session', ['authSessionId'])
-    .index('by_player', ['playerId']),
+    .index('by_user', ['userId'])
+    .index('by_expiresAt', ['expiresAt']),
 
-  // MFA brute-force koruması auth session + işlem türü başına sabit pencere
-  // uygular. Başarılı doğrulamada kayıt silinir, başarısız denemeler pencere
-  // sonuna kadar korunur.
-  adminMfaRateLimits: defineTable({
+  // Yönetici hesabında 5 yanlış denemeden sonra bir dakikalık kilit.
+  adminAccessAttempts: defineTable({
     key: v.string(),
     playerId: v.id('players'),
     authSessionId: v.id('authSessions'),
-    action: v.union(v.literal('enrollment_start'), v.literal('enrollment_confirm'), v.literal('challenge')),
-    windowStart: v.number(),
     count: v.number(),
+    lockedUntil: v.optional(v.number()),
+    updatedAt: v.number(),
   })
     .index('by_key', ['key'])
     .index('by_player', ['playerId'])
+    .index('by_session', ['authSessionId'])
+    .index('by_updatedAt', ['updatedAt']),
+
+  // Web panelindeki başarılı kullanıcı adı/şifre girişlerinin güvenlik kaydı.
+  // Konum, istemci IP'sinden çıkarılan yaklaşık şehir/bölge/ülke bilgisidir.
+  adminLoginEvents: defineTable({
+    playerId: v.id('players'),
+    authSessionId: v.id('authSessions'),
+    ip: v.string(),
+    city: v.optional(v.string()),
+    region: v.optional(v.string()),
+    country: v.optional(v.string()),
+    userAgent: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index('by_created', ['createdAt'])
+    .index('by_player', ['playerId'])
     .index('by_session', ['authSessionId']),
+
+  // Vercel'in imzaladığı gerçek IP/konum cevabını belirli bir yönetici
+  // oturumuna bağlayan kısa ömürlü, tek kullanımlık meydan okuma.
+  adminLoginContextChallenges: defineTable({
+    playerId: v.id('players'),
+    authSessionId: v.id('authSessions'),
+    challenge: v.string(),
+    expiresAt: v.number(),
+    usedAt: v.optional(v.number()),
+    createdAt: v.number(),
+  })
+    .index('by_player', ['playerId'])
+    .index('by_session', ['authSessionId'])
+    .index('by_challenge', ['challenge'])
+    .index('by_expiresAt', ['expiresAt']),
 
   accountDeletionJobs: defineTable({
     userId: v.id('users'),
     playerId: v.optional(v.id('players')),
-    status: v.union(v.literal('queued'), v.literal('running'), v.literal('completed')),
+    status: v.union(v.literal('queued'), v.literal('running'), v.literal('completed'), v.literal('failed')),
     phase: v.optional(v.string()),
     cursor: v.optional(v.string()),
+    // Auth tablolarında indeksi olmayan verifier taraması sürerken hangi
+    // oturumun işlendiğini partiler arasında korur.
+    authSessionId: v.optional(v.id('authSessions')),
     createdAt: v.number(),
     updatedAt: v.number(),
     completedAt: v.optional(v.number()),
     tombstoneId: v.optional(v.string()),
+    retryCount: v.optional(v.number()),
+    lastError: v.optional(v.string()),
   })
     .index('by_user', ['userId'])
     .index('by_status', ['status']),
+
+  // Yönetici ban/ban kaldırma işlemlerinin ilan yan etkileri ana komutu
+  // bloke etmez. Sabit satıcı indeksi cursor ile taranır ve yarım kalan
+  // işler cron tarafından yeniden başlatılabilir.
+  playerModerationJobs: defineTable({
+    playerId: v.id('players'),
+    kind: v.union(v.literal('ban'), v.literal('restore')),
+    operationToken: v.string(),
+    status: v.union(
+      v.literal('queued'),
+      v.literal('running'),
+      v.literal('completed'),
+      v.literal('cancelled'),
+      v.literal('failed'),
+    ),
+    cursor: v.optional(v.string()),
+    processed: v.number(),
+    affected: v.number(),
+    retryCount: v.number(),
+    lastError: v.optional(v.string()),
+    bannedAt: v.optional(v.number()),
+    bannedUntil: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    completedAt: v.optional(v.number()),
+  })
+    .index('by_playerId_and_status', ['playerId', 'status'])
+    .index('by_status_and_updatedAt', ['status', 'updatedAt']),
 
   accountLifecycleEvents: defineTable({
     playerId: v.id('players'),
@@ -235,6 +328,10 @@ export default defineSchema({
     trim: v.string(),
     year: v.number(),
     mileage: v.number(),
+    // Sürüş kilometresi piyasa değerini hesaplarken eski araçları geriye dönük
+    // yeniden fiyatlamamak için kullanılan sabit başlangıç noktası.
+    valuationReferenceMileage: v.optional(v.number()),
+    valuationReferenceValue: v.optional(v.number()),
     color: v.string(),
     colorName: v.string(),
     fuel: v.string(),
@@ -254,7 +351,13 @@ export default defineSchema({
     usageLabel: v.optional(v.string()),
     description: v.optional(v.string()),
     mediaCount: v.optional(v.number()),
-    exchange: v.optional(v.boolean()), // Eski kayıt uyumluluğu; uygulama takas özelliği sunmaz.
+    // Sahibinin vitrin (showcase) için stüdyoda çektiği araca özel poz fotoğrafı.
+    // Opsiyonel: yoksa katalog stok fotosu / nötr yer tutucu gösterilir.
+    showcasePhotoStorageId: v.optional(v.id('_storage')),
+    // Araç el değiştirirken ilanın ilk fotoğrafından alınan kalıcı kapak.
+    // Yeni sahip stüdyoda fotoğraf çekerse showcase fotoğrafı bunun önüne geçer.
+    acquisitionPhotoStorageId: v.optional(v.id('_storage')),
+    exchange: v.optional(v.boolean()), // Eski araç kayıtlarıyla uyumluluk; yeni takaslar tradeOffers tablosundadır.
     specifications: v.optional(v.array(specification)),
     ownerType: v.union(v.literal('player'), v.literal('system')),
     ownerId: v.string(),
@@ -267,7 +370,33 @@ export default defineSchema({
     adminArchiveReason: v.optional(v.string()),
     adminArchivedBy: v.optional(v.id('players')),
     adminArchivedAt: v.optional(v.number()),
+    // Aktif sahiplik sayacı backfill'inin bu aracı işlediğini gösterir.
+    // Opsiyonel tutulur; mevcut kayıtlar kesintisiz biçimde taşınır.
+    ownershipSummaryVersion: v.optional(v.number()),
+    // Sahiplik olay tablosu ve O(1) uygunluk ozeti canlı gecis boyunca
+    // opsiyoneldir. Backfill tamamlanan satirlar version=1 ile isaretlenir.
+    ownershipEventsVersion: v.optional(v.number()),
+    availabilityVersion: v.optional(v.number()),
+    availability: v.optional(v.object({
+      activeListingGameId: v.optional(v.string()),
+      activeGalleryDealId: v.optional(v.id('galleryDeals')),
+      activeGalleryName: v.optional(v.string()),
+      activeGalleryStatus: v.optional(v.union(v.literal('pending'), v.literal('countered'))),
+      activeGalleryMode: v.optional(v.union(v.literal('outright'), v.literal('consignment'))),
+      activeGalleryPrice: v.optional(v.number()),
+      activeGalleryCommissionRate: v.optional(v.number()),
+      activeGalleryCancellationFee: v.optional(v.number()),
+      activeTradeOfferId: v.optional(v.id('tradeOffers')),
+      activeTradeExpiresAt: v.optional(v.number()),
+      hasUnrepairedDamage: v.boolean(),
+      partsOnly: v.boolean(),
+      hasScrapHistory: v.boolean(),
+      updatedAt: v.number(),
+    })),
     ownershipHistory: v.array(ownershipRecord),
+    // Garaj araması sayfalamadan ÖNCE sunucuda uygulanır; marka/model/trim/yıl
+    // araç ömrü boyunca sabit olduğundan yalnız oluşturmada yazılır.
+    searchText: v.optional(v.string()),
     createdAt: v.number(),
   })
     .index('by_gameId', ['gameId'])
@@ -276,16 +405,86 @@ export default defineSchema({
     .index('by_owner_rarity', ['ownerId', 'rarity'])
     .index('by_ownerType', ['ownerType'])
     .index('by_model3d', ['model3d'])
+    .index('by_showcasePhotoStorageId', ['showcasePhotoStorageId'])
+    .index('by_acquisitionPhotoStorageId', ['acquisitionPhotoStorageId'])
     .index('by_collectionKey', ['collectionKey'])
     // Koleksiyon ekranı nadir araçları tam tablo taraması yapmadan okur.
     .index('by_rarity', ['rarity'])
     .index('by_rarity_deletionArchiveState', ['rarity', 'deletionArchiveState'])
     .index('by_pool_eligible_brand_model_year', [
       'deletionArchiveState', 'eligibleForReplenishment', 'brand', 'model', 'year',
-    ]),
+    ])
+    // Garaj araması: sahip + arşiv durumuna göre süzülüp metinle sayfalanır.
+    .searchIndex('search_owner', {
+      searchField: 'searchText',
+      filterFields: ['ownerId', 'deletionArchiveState'],
+    }),
+
+  // Tam sahiplik gecmisi araç belgesindeki sinirli uyumluluk dizisi yerine
+  // burada tutulur. eventKey retry/backfill islemlerini idempotent yapar.
+  vehicleOwnershipEvents: defineTable({
+    eventKey: v.string(),
+    vehicleGameId: v.string(),
+    ownerType: v.union(v.literal('player'), v.literal('system')),
+    ownerId: v.string(),
+    playerId: v.optional(v.id('players')),
+    ownerName: v.string(),
+    acquiredAt: v.number(),
+    acquiredPrice: v.number(),
+    releasedAt: v.optional(v.number()),
+    source: v.union(
+      v.literal('initial'),
+      v.literal('sale'),
+      v.literal('trade'),
+      v.literal('scrap'),
+      v.literal('admin'),
+      v.literal('account'),
+      v.literal('system_replenishment'),
+      v.literal('migration'),
+    ),
+    createdAt: v.number(),
+  })
+    .index('by_eventKey', ['eventKey'])
+    .index('by_vehicleGameId_and_acquiredAt', ['vehicleGameId', 'acquiredAt'])
+    .index('by_vehicleGameId_and_releasedAt', ['vehicleGameId', 'releasedAt'])
+    .index('by_ownerId_and_acquiredAt', ['ownerId', 'acquiredAt']),
+
+  vehicleLifecycleBackfillJobs: defineTable({
+    key: v.string(),
+    status: v.union(v.literal('queued'), v.literal('running'), v.literal('completed'), v.literal('failed')),
+    cursor: v.optional(v.string()),
+    processedVehicles: v.number(),
+    insertedEvents: v.number(),
+    updatedAt: v.number(),
+    completedAt: v.optional(v.number()),
+    lastError: v.optional(v.string()),
+  }).index('by_key', ['key']),
+
+  // Auth/cold-start sırasında tüm araç sayfalarını indirmeden okunabilen,
+  // araç sahipliği yazılarıyla aynı transaction'da tutulan oyuncu özeti.
+  vehicleOwnershipSummaries: defineTable({
+    playerId: v.id('players'),
+    activeOwnedCount: v.number(),
+    updatedAt: v.number(),
+  }).index('by_playerId', ['playerId']),
 
   // İlanlar — status 'active' iken piyasada görünür.
+  emergencySettings: defineTable({
+    key: v.literal('default'),
+    enabled: v.boolean(), minIntervalMinutes: v.number(), maxIntervalMinutes: v.number(),
+    dailyMaximum: v.number(), minDiscountPercent: v.number(), maxDiscountPercent: v.number(),
+    declarationAccuracyPercent: v.number(), minValue: v.number(), maxValue: v.number(),
+    brand: v.string(), category: v.string(), durationMinutes: v.number(), notifyPlayers: v.boolean(),
+    nextRunAt: v.number(), dayKey: v.string(), generatedToday: v.number(),
+    lastResult: v.optional(v.string()),
+  }).index('by_key', ['key']),
+
   listings: defineTable({
+    kind: v.optional(v.literal('emergency')),
+    emergencyState: v.optional(v.union(v.literal('scheduled'), v.literal('active'), v.literal('expired'), v.literal('sold'))),
+    emergencyStartsAt: v.optional(v.number()),
+    emergencyEndsAt: v.optional(v.number()),
+
     gameId: v.string(),
     vehicleGameId: v.string(),
     title: v.optional(v.string()),
@@ -301,6 +500,8 @@ export default defineSchema({
     sellerName: v.string(),
     sellerRating: v.number(),
     status: v.union(v.literal('active'), v.literal('closed')),
+    suspendedByBanAt: v.optional(v.number()),
+    suspendedByBanUntil: v.optional(v.number()),
     featured: v.optional(v.boolean()),
     featuredUntil: v.optional(v.number()),
     fuel: v.string(),
@@ -343,29 +544,120 @@ export default defineSchema({
     galleryName: v.optional(v.string()),
     galleryPlateText: v.optional(v.string()),
     galleryTier: v.optional(v.number()),
+    // Oyuncu ilanlarının aktif sayaç tablosuna işlendiğini gösterir. Eski
+    // kayıtlar idempotent migration ile doldurulur; yeni kayıtlar ilk anda true.
+    sellerStatsCounted: v.optional(v.boolean()),
     postedAtLabel: v.string(),
     publishedAt: v.number(),
     searchTokens: v.optional(v.string()),
   })
+    .index('by_kind_and_status', ['kind', 'status'])
     .searchIndex('search_all', { searchField: 'searchTokens', filterFields: ['status'] })
+    .searchIndex('search_location', { searchField: 'location', filterFields: ['status'] })
     .index('by_gameId', ['gameId'])
     .index('by_model3d', ['model3d'])
     .index('by_vehicle', ['vehicleGameId'])
     .index('by_vehicle_status', ['vehicleGameId', 'status'])
     .index('by_status', ['status'])
+    .index('by_status_and_publishedAt', ['status', 'publishedAt'])
+    .index('by_status_featuredUntil', ['status', 'featuredUntil'])
     .index('by_status_price', ['status', 'price'])
     .index('by_status_category', ['status', 'category'])
     .index('by_status_and_category_and_price', ['status', 'category', 'price'])
+    .index('by_status_and_category_and_publishedAt', ['status', 'category', 'publishedAt'])
     .index('by_status_and_brand_and_price', ['status', 'brand', 'price'])
+    .index('by_status_and_brand_and_publishedAt', ['status', 'brand', 'publishedAt'])
     .index('by_status_and_model_and_price', ['status', 'model', 'price'])
+    .index('by_status_and_model_and_publishedAt', ['status', 'model', 'publishedAt'])
     .index('by_status_and_category_and_brand_and_price', ['status', 'category', 'brand', 'price'])
+    .index('by_status_and_category_and_brand_and_publishedAt', ['status', 'category', 'brand', 'publishedAt'])
+    .index('by_status_and_category_and_model_and_price', ['status', 'category', 'model', 'price'])
+    .index('by_status_and_category_and_model_and_publishedAt', ['status', 'category', 'model', 'publishedAt'])
     .index('by_status_and_brand_and_model_and_price', ['status', 'brand', 'model', 'price'])
+    .index('by_status_and_brand_and_model_and_publishedAt', ['status', 'brand', 'model', 'publishedAt'])
     .index('by_status_and_category_and_brand_and_model_and_price', ['status', 'category', 'brand', 'model', 'price'])
+    .index('by_status_and_category_and_brand_and_model_and_publishedAt', ['status', 'category', 'brand', 'model', 'publishedAt'])
+    .index('by_status_and_location_and_price', ['status', 'location', 'price'])
+    .index('by_status_and_location_and_publishedAt', ['status', 'location', 'publishedAt'])
     .index('by_seller', ['sellerId'])
     .index('by_seller_status', ['sellerId', 'status'])
+    .index('by_sellerType_publishedAt', ['sellerType', 'publishedAt'])
     .index('by_sellerId_and_status_and_brand', ['sellerId', 'status', 'brand'])
     .index('by_consignor', ['consignedById'])
     .index('by_consignor_status', ['consignedById', 'status']),
+
+  // Oyuncu başına aktif ilan sayıları. Liste sayfalamasından bağımsız olduğu için
+  // 100+ ilanda ücret ve galeri kapasitesi hesabı eksilmez.
+  listingSellerStats: defineTable({
+    sellerId: v.id('players'),
+    activePersonalCount: v.number(),
+    activeGalleryCount: v.number(),
+    activeConsignmentCount: v.number(),
+    updatedAt: v.number(),
+  }).index('by_seller', ['sellerId']),
+
+  listingSellerStatsState: defineTable({
+    key: v.literal('global'),
+    ready: v.boolean(),
+    updatedAt: v.number(),
+  }).index('by_key', ['key']),
+
+  // Galeri keşfi/profili için önceden hesaplanmış küçük metrik belgesi. İlan,
+  // anlaşma ve satış mutation'ları bu satırı aynı transaction içinde günceller.
+  galleryStats: defineTable({
+    galleryOwnerId: v.id('players'),
+    activeListingCount: v.number(),
+    inspectionSharedActiveListingCount: v.number(),
+    acceptedDealCount: v.number(),
+    rejectedDealCount: v.number(),
+    cancelledDealCount: v.number(),
+    expiredDealCount: v.number(),
+    totalSalesCount: v.number(),
+    totalRevenue: v.number(),
+    totalCommission: v.number(),
+    lastSaleAt: v.optional(v.number()),
+    updatedAt: v.number(),
+    backfilledAt: v.optional(v.number()),
+  })
+    .index('by_galleryOwnerId', ['galleryOwnerId'])
+    .index('by_totalSalesCount', ['totalSalesCount']),
+
+  // Galerinin konsinye ilanlarda önerdiği değişiklikler araç sahibinin onayına
+  // gider. Süresi dolan bekleyen istekler otomatik onaylanır.
+  listingEditRequests: defineTable({
+    listingGameId: v.string(),
+    vehicleGameId: v.string(),
+    requesterId: v.id('players'),
+    ownerId: v.id('players'),
+    proposed: v.object({
+      title: v.string(),
+      price: v.number(),
+      location: v.string(),
+      description: v.string(),
+      inspectionShared: v.boolean(),
+    }),
+    original: v.object({
+      title: v.string(),
+      price: v.number(),
+      location: v.string(),
+      description: v.string(),
+      inspectionShared: v.boolean(),
+    }),
+    status: v.union(
+      v.literal('pending'),
+      v.literal('approved'),
+      v.literal('auto_approved'),
+      v.literal('rejected'),
+      v.literal('cancelled'),
+    ),
+    expiresAt: v.number(),
+    createdAt: v.number(),
+    resolvedAt: v.optional(v.number()),
+  })
+    .index('by_listingGameId_and_status', ['listingGameId', 'status'])
+    .index('by_ownerId_and_status', ['ownerId', 'status'])
+    .index('by_requesterId_and_status', ['requesterId', 'status'])
+    .index('by_status_and_expiresAt', ['status', 'expiresAt']),
 
   // İlan fotoğrafı yüklemelerini kullanıcıya bağlayan kısa ömürlü, tek kullanımlık kayıtlar.
   listingUploadIntents: defineTable({
@@ -380,7 +672,7 @@ export default defineSchema({
     .index('by_storageId', ['storageId'])
     .index('by_player', ['playerId'])
     .index('by_expiresAt', ['expiresAt'])
-    .index('by_player_and_expiresAt', ['playerId', 'expiresAt']),
+    .index('by_player_and_usedAt_and_expiresAt', ['playerId', 'usedAt', 'expiresAt']),
 
   listingMediaUploads: defineTable({
     playerId: v.id('players'),
@@ -395,7 +687,7 @@ export default defineSchema({
     .index('by_player', ['playerId'])
     .index('by_cleanupAt', ['cleanupAt']),
 
-  // Admin dosyalarını MFA oturumuna, hedefe ve akış türüne bağlar. Storage kimliği
+  // Admin dosyalarını doğrulanmış yönetici oturumuna, hedefe ve akış türüne bağlar. Storage kimliği
   // yalnız sunucu doğrulamasından sonra ilgili katalog/ilan/model mutation'ında tüketilir.
   adminUploadIntents: defineTable({
     adminId: v.id('players'),
@@ -436,6 +728,7 @@ export default defineSchema({
     serverFinalizationError: v.optional(v.string()),
   })
     .index('by_external_transaction', ['externalTransactionId'])
+    .index('by_verifiedAt', ['verifiedAt'])
     .index('by_player_and_verifiedAt', ['playerId', 'verifiedAt'])
     .index('by_token_fingerprint', ['tokenFingerprint'])
     .index('by_serverFinalizationStatus', ['serverFinalizationStatus']),
@@ -482,6 +775,7 @@ export default defineSchema({
     token: v.string(),
     status: v.union(v.literal('ticket_ok'), v.literal('ticket_error'), v.literal('receipt_ok'), v.literal('receipt_error'), v.literal('retry_pending')),
     errorCode: v.optional(v.string()),
+    errorMessage: v.optional(v.string()),
     receiptAttempts: v.number(),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -513,7 +807,7 @@ export default defineSchema({
 
   promotionEntitlements: defineTable({
     playerId: v.id('players'),
-    source: v.union(v.literal('iap'), v.literal('rewarded_ad')),
+    source: v.union(v.literal('iap'), v.literal('rewarded_ad'), v.literal('weekly_mission')),
     durationHours: v.number(),
     status: v.union(v.literal('available'), v.literal('used')),
     purchaseId: v.optional(v.id('storePurchases')),
@@ -522,6 +816,9 @@ export default defineSchema({
     createdAt: v.number(),
     usedAt: v.optional(v.number()),
     expiresAt: v.optional(v.number()),
+    // Ortak sayaç migration'ı eski hakları bir kez sayar. Yeni kayıtlar aynı
+    // transaction'da balance satırını güncelleyip bu alanı true yazar.
+    balanceCounted: v.optional(v.boolean()),
   })
     .index('by_player_and_status', ['playerId', 'status'])
     .index('by_player_and_status_and_source', ['playerId', 'status', 'source'])
@@ -550,6 +847,14 @@ export default defineSchema({
     .index('by_provider_transaction', ['providerTransactionId'])
     .index('by_player_and_day', ['playerId', 'dayKey']),
 
+  // Yöneticinin verdiği ek günlük reklam izleme hakları.
+  adRewardAllowances: defineTable({
+    playerId: v.id('players'),
+    dayKey: v.string(),
+    bonusSlots: v.number(),
+    updatedAt: v.number(),
+  }).index('by_player_and_day', ['playerId', 'dayKey']),
+
   // Araç ilanı şikâyetleri.
   reports: defineTable({
     listingGameId: v.string(),
@@ -570,9 +875,30 @@ export default defineSchema({
     .index('by_reporter', ['reporterId'])
     .index('by_reporter_createdAt', ['reporterId', 'createdAt']),
 
+  // Bir ilan yönetici tarafından kapatıldığında, o ilana ait şikâyetleri
+  // transaction sınırını aşmadan cursor ile sonuçlandıran kalıcı işler.
+  listingReportCleanupJobs: defineTable({
+    listingGameId: v.string(),
+    status: v.union(v.literal('queued'), v.literal('running'), v.literal('completed'), v.literal('failed')),
+    cursor: v.optional(v.string()),
+    processed: v.number(),
+    reviewed: v.number(),
+    retryCount: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    completedAt: v.optional(v.number()),
+    lastError: v.optional(v.string()),
+  })
+    .index('by_listingGameId', ['listingGameId'])
+    .index('by_status_and_updatedAt', ['status', 'updatedAt']),
+
   // Araçların başından geçen olaylar (kaza, bakım, tramer işlenmesi vb.)
   vehicleEvents: defineTable({
     vehicleGameId: v.string(),
+    // Kişisel olay akışı araçlar üzerinden sonradan türetilmez. Olay oluştuğu
+    // anda ilgili oyuncuya bağlanır; böylece olaylar doğrudan ve doğru sırayla
+    // sayfalanabilir. Eski kayıtlar migration tamamlanana kadar optional kalır.
+    playerId: v.optional(v.id('players')),
     type: v.union(v.literal('accident'), v.literal('maintenance'), v.literal('milestone'), v.literal('admin_added'), v.literal('admin_removed')),
     title: v.string(),
     description: v.string(),
@@ -582,7 +908,10 @@ export default defineSchema({
     ),
     location: v.optional(v.string()), // İl, ilçe, mahalle bilgisi için
     createdAt: v.number(),
-  }).index('by_vehicle', ['vehicleGameId']),
+  })
+    .index('by_vehicle', ['vehicleGameId'])
+    .index('by_vehicle_type', ['vehicleGameId', 'type'])
+    .index('by_playerId_and_createdAt', ['playerId', 'createdAt']),
 
   // Bir olay burada yalnızca ilgili oyuncunun kendi akışından gizlenir.
   // Asıl vehicleEvents kaydı, tramer ve araç kondisyonu kalıcı olarak korunur.
@@ -627,10 +956,24 @@ export default defineSchema({
     askingPrice: v.number(),
     amount: v.number(),
     counterAmount: v.optional(v.number()),
-    status: v.union(v.literal('pending'), v.literal('countered'), v.literal('accepted'), v.literal('rejected')),
+    status: v.union(
+      v.literal('pending'),
+      v.literal('countered'),
+      v.literal('accepted'),
+      v.literal('rejected'),
+      v.literal('cancelled'),
+      v.literal('expired'),
+    ),
+    paymentState: v.optional(v.union(v.literal('awaiting_buyer_funds'), v.literal('buyer_ready'))),
+    paymentAmount: v.optional(v.number()),
+    sellerAcceptedAt: v.optional(v.number()),
+    fundsReadyNotificationCount: v.optional(v.number()),
+    lastFundsReadyNotifiedAt: v.optional(v.number()),
+    expiresAt: v.optional(v.number()),
     events: v.array(offerEvent),
     createdAt: v.number(),
     updatedAt: v.number(),
+    summaryCounted: v.optional(v.boolean()),
   })
     .index('by_listing', ['listingGameId'])
     .index('by_listing_buyer', ['listingGameId', 'buyerId'])
@@ -641,6 +984,54 @@ export default defineSchema({
     .index('by_buyer_updatedAt', ['buyerId', 'updatedAt'])
     .index('by_seller', ['sellerId'])
     .index('by_seller_updatedAt', ['sellerId', 'updatedAt']),
+
+  // Oyuncular arası araç takası: teklif veren bir araç ve isteğe bağlı nakit sunar.
+  tradeOffers: defineTable({
+    listingGameId: v.string(),
+    targetVehicleGameId: v.string(),
+    offeredVehicleGameId: v.string(),
+    proposerId: v.id('players'),
+    proposerName: v.string(),
+    recipientId: v.id('players'),
+    recipientName: v.string(),
+    targetVehicleTitle: v.string(),
+    offeredVehicleTitle: v.string(),
+    targetVehicleValue: v.number(),
+    offeredVehicleValue: v.number(),
+    offeredVehicleScrapHistory: v.boolean(),
+    offeredVehiclePhotoStorageId: v.optional(v.id('_storage')),
+    targetVehiclePhotoStorageId: v.optional(v.id('_storage')),
+    cashAmount: v.number(),
+    counterCashAmount: v.optional(v.number()),
+    feeEstimate: v.number(),
+    status: v.union(
+      v.literal('pending'),
+      v.literal('countered'),
+      v.literal('accepted'),
+      v.literal('rejected'),
+      v.literal('cancelled'),
+      v.literal('expired'),
+    ),
+    events: v.array(v.object({
+      id: v.string(),
+      type: v.string(),
+      actorName: v.string(),
+      cashAmount: v.optional(v.number()),
+      createdAt: v.number(),
+    })),
+    expiresAt: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    summaryCounted: v.optional(v.boolean()),
+  })
+    .index('by_listing', ['listingGameId'])
+    .index('by_listing_status', ['listingGameId', 'status'])
+    .index('by_proposer_updatedAt', ['proposerId', 'updatedAt'])
+    .index('by_recipient_updatedAt', ['recipientId', 'updatedAt'])
+    .index('by_offeredVehicle_status', ['offeredVehicleGameId', 'status'])
+    .index('by_offeredVehicle_status_expiresAt', ['offeredVehicleGameId', 'status', 'expiresAt'])
+    .index('by_targetVehicle_status', ['targetVehicleGameId', 'status'])
+    .index('by_status_expiresAt', ['status', 'expiresAt']),
 
   // Galeri anlaşmaları: oyuncu ↔ galeri arasında araç alım/konsinye pazarlığı.
   // mode 'outright' = galeri aracı satın alır; 'consignment' = galeri adına satılır (komisyon).
@@ -658,12 +1049,19 @@ export default defineSchema({
     commissionRate: v.optional(v.number()), // consignment
     counterPrice: v.optional(v.number()),
     counterCommissionRate: v.optional(v.number()),
+    // Oyuncunun konsinye talebini iptal ederken galeriye aktarılan komisyon.
+    // Eski kayıtlarla uyumluluk için alanlar opsiyoneldir.
+    cancellationFeePaid: v.optional(v.number()),
+    cancellationFeePaidAt: v.optional(v.number()),
+    // Galerinin sahibine gönderdiği, henüz kabul edilmemiş davetler kısa ömürlüdür.
+    expiresAt: v.optional(v.number()),
     status: v.union(
       v.literal('pending'),
       v.literal('countered'),
       v.literal('accepted'),
       v.literal('rejected'),
       v.literal('cancelled'),
+      v.literal('expired'),
     ),
     events: v.array(
       v.object({
@@ -684,6 +1082,7 @@ export default defineSchema({
     .index('by_seller_updatedAt', ['sellerId', 'updatedAt'])
     .index('by_vehicle', ['vehicleGameId'])
     .index('by_vehicle_status', ['vehicleGameId', 'status'])
+    .index('by_vehicle_status_initiatedBy', ['vehicleGameId', 'status', 'initiatedBy'])
     .index('by_vehicle_status_mode', ['vehicleGameId', 'status', 'mode'])
     .index('by_buyRequest', ['buyRequestId']),
 
@@ -718,7 +1117,20 @@ export default defineSchema({
     sellerId: v.string(),
     sellerName: v.string(),
     price: v.number(),
-    source: v.union(v.literal('listing'), v.literal('offer'), v.literal('direct'), v.literal('consignment')),
+    source: v.union(v.literal('listing'), v.literal('offer'), v.literal('direct'), v.literal('consignment'), v.literal('scrap'), v.literal('trade'), v.literal('admin_grant')),
+    scrapDisposition: v.optional(v.union(v.literal('resale'), v.literal('parts'))),
+    tradeGroupId: v.optional(v.string()),
+    exchangedVehicleGameId: v.optional(v.string()),
+    tradeCashAmount: v.optional(v.number()),
+    tradeFee: v.optional(v.number()),
+    vehicleTitle: v.optional(v.string()),
+    // Galeri panosu araç/ilan belgesini tekrar okumadan marka ve satış süresini
+    // hesaplasın diye denormalize edilir (satış anında yazılır, backfill ile taşınır).
+    vehicleBrand: v.optional(v.string()),
+    listingPublishedAt: v.optional(v.number()),
+    vehiclePhotoStorageId: v.optional(v.id('_storage')),
+    reviewRequestedAt: v.optional(v.number()),
+    reviewPromptDismissedAt: v.optional(v.number()),
     // Konsinye satışta galeri komisyonu (varsa).
     commission: v.optional(v.number()),
     galleryId: v.optional(v.string()),
@@ -743,6 +1155,7 @@ export default defineSchema({
     participant2Name: v.string(),
     // Sohbeti "sil" = yalnızca bu kullanıcının listesinden gizle (yeni mesajda geri döner).
     hiddenForIds: v.optional(v.array(v.string())),
+    activeListingGameId: v.optional(v.string()),
     messages: v.array(
       v.object({
         id: v.string(),
@@ -756,12 +1169,31 @@ export default defineSchema({
         listingTitle: v.optional(v.string()),
       }),
     ),
+    messagesNormalizedAt: v.optional(v.number()),
+    participant1UnreadCount: v.optional(v.number()),
+    participant2UnreadCount: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
+    summaryCounted: v.optional(v.boolean()),
   })
     .index('by_pair', ['participant1Id', 'participant2Id'])
     .index('by_p1_updatedAt', ['participant1Id', 'updatedAt'])
     .index('by_p2_updatedAt', ['participant2Id', 'updatedAt']),
+
+  marketMessages: defineTable({
+    threadId: v.id('messageThreads'),
+    messageId: v.string(),
+    presetId: v.string(),
+    text: v.string(),
+    senderId: v.string(),
+    senderName: v.string(),
+    sentAt: v.number(),
+    readByIds: v.array(v.string()),
+    listingGameId: v.optional(v.string()),
+    listingTitle: v.optional(v.string()),
+  })
+    .index('by_thread_sentAt', ['threadId', 'sentAt'])
+    .index('by_thread_messageId', ['threadId', 'messageId']),
 
   // Serbest metin yazılabilen destek sistemi
   supportThreads: defineTable({
@@ -769,6 +1201,7 @@ export default defineSchema({
     playerName: v.string(),
     adminId: v.optional(v.id('players')), // İlgilenen admin
     status: v.union(v.literal('open'), v.literal('closed')),
+    hiddenForPlayerAt: v.optional(v.number()),
     unreadForAdmin: v.optional(v.number()),
     unreadForPlayer: v.optional(v.number()),
     messages: v.array(
@@ -783,8 +1216,10 @@ export default defineSchema({
     ),
     createdAt: v.number(),
     updatedAt: v.number(),
+    summaryCounted: v.optional(v.boolean()),
   })
     .index('by_player', ['playerId'])
+    .index('by_player_status', ['playerId', 'status'])
     .index('by_admin', ['adminId'])
     .index('by_status', ['status'])
     .index('by_updatedAt', ['updatedAt']),
@@ -829,6 +1264,8 @@ export default defineSchema({
   listingStats: defineTable({
     listingGameId: v.string(),
     viewCount: v.number(),
+    // Eski satırlarda backfill tamamlanana kadar opsiyonel kalır.
+    favoriteCount: v.optional(v.number()),
     recentViewerIds: v.optional(v.array(v.id('players'))),
     lastViewedAt: v.number(),
   }).index('by_listing', ['listingGameId']),
@@ -842,11 +1279,15 @@ export default defineSchema({
     targetPrice: v.number(),
     active: v.boolean(),
     triggeredAt: v.optional(v.number()),
+    // Aynı fiyat düşüşü için genel favori bildiriminin de
+    // gönderilmesini engelleyen, kalıcı fan-out işi kimliği.
+    triggeredByFanoutJobId: v.optional(v.id('notificationFanoutJobs')),
     createdAt: v.number(),
   })
     .index('by_player', ['playerId'])
     .index('by_player_createdAt', ['playerId', 'createdAt'])
     .index('by_listing', ['listingGameId'])
+    .index('by_listing_and_active_and_targetPrice', ['listingGameId', 'active', 'targetPrice'])
     .index('by_player_listing', ['playerId', 'listingGameId']),
 
   // Admin duyuruları. Aktif olanlar her oyuncunun ana sayfasının en üstünde
@@ -984,6 +1425,49 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index('by_player', ['playerId']),
 
+  // Haftalık görev ilerlemesi artık işlem tablosunu tekrar tekrar taramak yerine
+  // her satışla aynı transaction içinde güncellenir. Yeni tablo olduğu için eski
+  // kayıtları zorunlu alan ekleyerek bozmaz; aşağıdaki backfill durumu geçişi
+  // kesintisiz ve kaldığı yerden devam ettirilebilir yapar.
+  weeklyPlayerMetrics: defineTable({
+    playerId: v.id('players'),
+    weekKey: v.number(),
+    buyCount: v.number(),
+    sellCount: v.number(),
+    tradeCount: v.number(),
+    volume: v.number(),
+    limitedTradeCount: v.number(),
+    limitedBuyCount: v.number(),
+    limitedSellCount: v.number(),
+    updatedAt: v.number(),
+  })
+    .index('by_playerId', ['playerId'])
+    .index('by_weekKey_and_playerId', ['weekKey', 'playerId']),
+
+  // Aynı araç aynı hafta aynı görev metriğine yalnızca bir kez katkı yapar.
+  // Dedupe kaydı sayaçla aynı transaction'da yazıldığı için backfill/retry güvenlidir.
+  weeklyMissionVehicleEvents: defineTable({
+    dedupeKey: v.string(),
+    playerId: v.id('players'),
+    weekKey: v.number(),
+    metric: v.union(v.literal('buy'), v.literal('sell'), v.literal('limitedTrade')),
+    vehicleGameId: v.string(),
+    price: v.number(),
+    occurredAt: v.number(),
+  })
+    .index('by_dedupeKey', ['dedupeKey'])
+    .index('by_weekKey_and_playerId', ['weekKey', 'playerId'])
+    .index('by_playerId', ['playerId']),
+
+  weeklyMissionMetricsBackfill: defineTable({
+    key: v.string(),
+    status: v.union(v.literal('running'), v.literal('completed')),
+    cursor: v.optional(v.string()),
+    processed: v.number(),
+    updatedAt: v.number(),
+    completedAt: v.optional(v.number()),
+  }).index('by_key', ['key']),
+
   weeklyLeaderboardStats: defineTable({
     weekKey: v.number(),
     playerId: v.id('players'),
@@ -991,15 +1475,29 @@ export default defineSchema({
     profit: v.number(),
     volume: v.number(),
     sales: v.number(),
+    buys: v.optional(v.number()),
     xp: v.number(),
     missionCompletions: v.number(),
     trades: v.number(),
     tieBreaker: v.number(),
+    league: v.optional(v.union(v.literal('bronze'), v.literal('silver'), v.literal('gold'), v.literal('platinum'), v.literal('legend'))),
+    group: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index('by_playerId', ['playerId'])
     .index('by_weekKey_and_playerId', ['weekKey', 'playerId'])
+    .index('by_weekKey_and_league_and_group_and_points', ['weekKey', 'league', 'group', 'points', 'tieBreaker'])
     .index('by_weekKey_and_points_and_tieBreaker', ['weekKey', 'points', 'tieBreaker']),
+
+  weeklyLeaderboardGroups: defineTable({
+    weekKey: v.number(),
+    league: v.union(v.literal('bronze'), v.literal('silver'), v.literal('gold'), v.literal('platinum'), v.literal('legend')),
+    group: v.number(),
+    memberCount: v.number(),
+    createdAt: v.number(),
+  })
+    .index('by_weekKey', ['weekKey'])
+    .index('by_weekKey_and_league_and_group', ['weekKey', 'league', 'group']),
 
   weeklyLeaderboardRuns: defineTable({
     weekKey: v.number(),
@@ -1017,10 +1515,15 @@ export default defineSchema({
     cash: v.number(),
     xp: v.number(),
     badgeId: v.optional(v.string()),
+    league: v.optional(v.union(v.literal('bronze'), v.literal('silver'), v.literal('gold'), v.literal('platinum'), v.literal('legend'))),
+    group: v.optional(v.number()),
+    movement: v.optional(v.union(v.literal('promote'), v.literal('stay'), v.literal('demote'))),
+    nextLeague: v.optional(v.union(v.literal('bronze'), v.literal('silver'), v.literal('gold'), v.literal('platinum'), v.literal('legend'))),
     createdAt: v.number(),
   })
     .index('by_weekKey_and_playerId', ['weekKey', 'playerId'])
     .index('by_weekKey_and_rank', ['weekKey', 'rank'])
+    .index('by_weekKey_and_league_and_group_and_rank', ['weekKey', 'league', 'group', 'rank'])
     .index('by_playerId_and_weekKey', ['playerId', 'weekKey']),
 
   // Günlük giriş ödülü takvimi (7 günlük döngü, streak). lastClaimDay = gerçek takvim günü indeksi.
@@ -1028,6 +1531,15 @@ export default defineSchema({
     playerId: v.id('players'),
     lastClaimDay: v.number(),
     dayIndex: v.number(), // 1..7 döngüdeki konum
+    updatedAt: v.number(),
+  }).index('by_player', ['playerId']),
+
+  // Günlük şans çarkı. Oyuncu başına tek satır tutulur; sonuç ve ödül sunucuda
+  // belirlenir. lastSpinDay İstanbul takvim günüdür.
+  dailyWheelSpins: defineTable({
+    playerId: v.id('players'),
+    lastSpinDay: v.number(),
+    rewardIndex: v.number(),
     updatedAt: v.number(),
   }).index('by_player', ['playerId']),
 
@@ -1065,6 +1577,7 @@ export default defineSchema({
     codeHash: v.string(),
     createdAt: v.number(),
     usedAt: v.optional(v.number()),
+    consumedBy: v.optional(v.string()),
   }).index('by_user', ['userId']),
 
   // Araçların gizli gerçek durumu (yalnızca ekspertizle görünür).
@@ -1097,6 +1610,22 @@ export default defineSchema({
     mileageVerified: v.boolean(),
     overallPercent: v.number(),
   }).index('by_vehicle', ['vehicleGameId']),
+
+  // İstemci zamanlayıcısı başlamadan önce oluşturulan kısa ömürlü yetki kaydı.
+  // İlan işlem sırasında kapansa bile yalnızca daha önce başlayan ekspertiz
+  // tamamlanabilir; ücret ve rapor yine tek atomik mutation'da işlenir.
+  inspectionRequests: defineTable({
+    listingGameId: v.string(),
+    vehicleGameId: v.string(),
+    requestedBy: v.id('players'),
+    listingPrice: v.number(),
+    readyAt: v.number(),
+    expiresAt: v.number(),
+    createdAt: v.number(),
+  })
+    .index('by_listingGameId_and_requestedBy', ['listingGameId', 'requestedBy'])
+    .index('by_requestedBy_and_expiresAt', ['requestedBy', 'expiresAt'])
+    .index('by_expiresAt', ['expiresAt']),
 
   // Ekspertiz raporları (satın alan oyuncuya özel).
   inspections: defineTable({
@@ -1138,7 +1667,8 @@ export default defineSchema({
     .index('by_transaction', ['transactionId'])
     .index('by_reviewee', ['revieweeId'])
     .index('by_reviewee_createdAt', ['revieweeId', 'createdAt'])
-    .index('by_reviewer', ['reviewerId']),
+    .index('by_reviewer', ['reviewerId'])
+    .index('by_reviewer_transaction', ['reviewerId', 'transactionId']),
 
   // Haftalık galeri oylaması katılımları ve oyları.
   contestEntries: defineTable({
@@ -1149,6 +1679,7 @@ export default defineSchema({
     showcaseVehicleIds: v.array(v.string()),
     baseVoteCount: v.number(),
     score: v.optional(v.number()),
+    scoreVersion: v.optional(v.number()),
     rankingKey: v.optional(v.string()),
     joinedAt: v.number(),
   })
@@ -1156,6 +1687,31 @@ export default defineSchema({
     .index('by_week_and_playerId', ['weekKey', 'playerId'])
     .index('by_week_and_rankingKey', ['weekKey', 'rankingKey'])
     .index('by_player', ['playerId']),
+
+  // Eski yarışma girdilerindeki oyları sınırsız okumadan, cursor ile sayıp
+  // `contestEntries.score` sayacına taşıyan kalıcı işler.
+  contestScoreBackfillJobs: defineTable({
+    entryId: v.id('contestEntries'),
+    status: v.union(v.literal('queued'), v.literal('running'), v.literal('completed')),
+    cursor: v.optional(v.string()),
+    countedVotes: v.number(),
+    processedVotes: v.number(),
+    updatedAt: v.number(),
+    completedAt: v.optional(v.number()),
+  })
+    .index('by_entryId', ['entryId'])
+    .index('by_status_and_updatedAt', ['status', 'updatedAt']),
+
+  contestScoreBackfillState: defineTable({
+    key: v.string(),
+    status: v.union(v.literal('running'), v.literal('completed')),
+    cursor: v.optional(v.string()),
+    scanCompleted: v.boolean(),
+    pendingJobs: v.number(),
+    processedEntries: v.number(),
+    updatedAt: v.number(),
+    completedAt: v.optional(v.number()),
+  }).index('by_key', ['key']),
 
   contestVotes: defineTable({
     weekKey: v.string(),
@@ -1187,14 +1743,98 @@ export default defineSchema({
     playerId: v.id('players'),
     listingGameId: v.optional(v.string()),
     vehicleGameId: v.optional(v.string()),
+    targetPath: v.optional(v.string()),
     type: v.string(),
     title: v.string(),
     message: v.string(),
     read: v.boolean(),
     createdAt: v.number(),
+    counterCounted: v.optional(v.boolean()),
   })
     .index('by_player', ['playerId'])
     .index('by_created', ['createdAt']),
+
+  // Uygulama kabuğunun liste sayfalarını indirmeden okuyabildiği O(1)
+  // oyuncu sayaçları. Her alan ilgili kaynak mutation ile aynı transaction'da
+  // değiştirilir.
+  playerMessageCenterSummaries: defineTable({
+    playerId: v.id('players'),
+    unreadMessages: v.number(),
+    awaitingOffers: v.number(),
+    awaitingTrades: v.number(),
+    unreadSupportThreads: v.number(),
+    unreadNotifications: v.number(),
+    updatedAt: v.number(),
+  }).index('by_playerId', ['playerId']),
+
+  messageCenterGlobals: defineTable({
+    key: v.string(),
+    unreadAdminSupportThreads: v.number(),
+    updatedAt: v.number(),
+  }).index('by_key', ['key']),
+
+  promotionEntitlementBalances: defineTable({
+    playerId: v.id('players'),
+    availableCount: v.number(),
+    updatedAt: v.number(),
+  }).index('by_playerId', ['playerId']),
+
+  commonCounterBackfillJobs: defineTable({
+    key: v.string(),
+    phase: v.union(
+      v.literal('notifications'),
+      v.literal('messages'),
+      v.literal('offers'),
+      v.literal('trades'),
+      v.literal('support'),
+      v.literal('entitlements'),
+      v.literal('completed'),
+      v.literal('failed'),
+    ),
+    cursor: v.optional(v.string()),
+    processed: v.number(),
+    updatedAt: v.number(),
+    completedAt: v.optional(v.number()),
+    lastError: v.optional(v.string()),
+  }).index('by_key', ['key']),
+
+  // Yüksek alıcı sayılı bildirimleri ana pazar işleminden ayıran,
+  // cursor ile kaldığı yerden devam eden kalıcı iş kayıtları.
+  notificationFanoutJobs: defineTable({
+    kind: v.union(
+      v.literal('price_drop'),
+      v.literal('listing_closed'),
+      v.literal('gallery_followers'),
+    ),
+    phase: v.union(v.literal('alerts'), v.literal('favorites'), v.literal('followers')),
+    status: v.union(
+      v.literal('queued'),
+      v.literal('running'),
+      v.literal('completed'),
+      v.literal('failed'),
+    ),
+    listingGameId: v.optional(v.string()),
+    vehicleGameId: v.optional(v.string()),
+    sellerId: v.optional(v.id('players')),
+    galleryOwnerId: v.optional(v.id('players')),
+    listingTitle: v.optional(v.string()),
+    notificationTitle: v.optional(v.string()),
+    message: v.optional(v.string()),
+    oldPrice: v.optional(v.number()),
+    newPrice: v.optional(v.number()),
+    cursor: v.optional(v.string()),
+    eventAt: v.number(),
+    processed: v.number(),
+    notified: v.number(),
+    retryCount: v.number(),
+    lastError: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    completedAt: v.optional(v.number()),
+    failedAt: v.optional(v.number()),
+  })
+    .index('by_status_and_updatedAt', ['status', 'updatedAt'])
+    .index('by_listingGameId_and_createdAt', ['listingGameId', 'createdAt']),
 
   // 3D araç modelleri (glb) — Convex storage'da barındırılır, istemci URL ile çeker.
   // slug = katalogdaki model3d anahtarı (ör. "aurin-a4"). Uygulama bundle'ına gömülmez.
@@ -1206,7 +1846,9 @@ export default defineSchema({
     optimizedSize: v.optional(v.number()),
     optimization: v.optional(v.string()),
     updatedAt: v.number(),
-  }).index('by_slug', ['slug']),
+  })
+    .index('by_slug', ['slug'])
+    .searchIndex('search_slug', { searchField: 'slug' }),
 
   // Admin katalogu: marka + model + 3D (slug) + temel özellikler. Önce buraya model
   // eklenir, sonra bu modelden araç/ilan oluşturulur. Statik data/catalog'un dinamik hali.
@@ -1234,11 +1876,21 @@ export default defineSchema({
     updatedAt: v.optional(v.number()),
   })
     .index('by_brand', ['brand'])
+    .index('by_brand_and_model', ['brand', 'model'])
     .index('by_createdAt', ['createdAt'])
     .index('by_normalizedKey', ['normalizedKey'])
-    .index('by_model3d', ['model3d']),
+    .index('by_model3d', ['model3d'])
+    .searchIndex('search_normalizedKey', { searchField: 'normalizedKey' }),
 
   // Filtre performansını korumak için marka ve modellerin anlık ilan sayaçları
+  // Ana sayfanın kategori özeti: marka/model başına binlerce satır yerine
+  // kategori başına tek küçük sayaç. İlan yaşam döngüsüyle aynı transaction'da
+  // güncellenir (incrementMarketCount).
+  marketCategoryCounts: defineTable({
+    category: v.string(),
+    count: v.number(),
+  }).index('by_category', ['category']),
+
   marketAggregations: defineTable({
     brand: v.string(),
     model: v.string(),
@@ -1254,4 +1906,150 @@ export default defineSchema({
     totalScrapExpenses: v.number(),
     totalListingFees: v.number(),
   }).index('by_type', ['type']),
+
+  // Yönetim panelindeki genel toplamlar için tek küçük belge.
+  systemMetrics: defineTable({
+    key: v.literal('global'),
+    totalPlayers: v.number(),
+    totalAdmins: v.number(),
+    totalGalleries: v.number(),
+    totalVehicles: v.number(),
+    playerOwnedVehicles: v.number(),
+    activeListings: v.number(),
+    systemListings: v.number(),
+    openReports: v.number(),
+    moneySupply: v.number(),
+    transactionsTotal: v.number(),
+    totalTradeVolume: v.number(),
+    updatedAt: v.number(),
+    backfilledAt: v.optional(v.number()),
+  }).index('by_key', ['key']),
+
+  // Gün bazındaki işlem/mağaza metrikleri. Türkiye takvim günü kullanılır.
+  dailyMetrics: defineTable({
+    dayKey: v.string(),
+    transactionCount: v.number(),
+    transactionVolume: v.number(),
+    galleryCommission: v.number(),
+    storePurchaseCount: v.number(),
+    storeCoinsGranted: v.number(),
+    storeRefundCount: v.number(),
+    newPlayerCount: v.number(),
+    updatedAt: v.number(),
+    backfilledAt: v.optional(v.number()),
+  }).index('by_dayKey', ['dayKey']),
+
+  metricsBackfillState: defineTable({
+    key: v.literal('v1'),
+    phase: v.union(
+      v.literal('players'),
+      v.literal('listings'),
+      v.literal('vehicles'),
+      v.literal('transactions'),
+      v.literal('reports'),
+      v.literal('galleries'),
+      v.literal('listingFavorites'),
+      v.literal('done'),
+    ),
+    cursor: v.optional(v.string()),
+    processed: v.number(),
+    totalPlayers: v.number(),
+    totalAdmins: v.number(),
+    totalGalleries: v.number(),
+    moneySupply: v.number(),
+    activeListings: v.number(),
+    systemListings: v.number(),
+    totalVehicles: v.number(),
+    playerOwnedVehicles: v.number(),
+    transactionsTotal: v.number(),
+    totalTradeVolume: v.number(),
+    openReports: v.number(),
+    // Yeni alanlar optional tutulur; eski state belgeleri geçiş sırasında geçerli kalır.
+    pendingJobs: v.optional(v.number()),
+    scanCompleted: v.optional(v.boolean()),
+    startedAt: v.number(),
+    updatedAt: v.number(),
+    completedAt: v.optional(v.number()),
+  }).index('by_key', ['key']),
+
+  // Büyük galerilerin ve popüler ilanların ilişkili kayıtlarını tek transaction'a
+  // sığdırmaya çalışmadan hesaplayan, cursor tabanlı metrik alt işleri.
+  galleryMetricsBackfillJobs: defineTable({
+    galleryOwnerId: v.id('players'),
+    phase: v.union(
+      v.literal('listings'),
+      v.literal('deals'),
+      v.literal('transactions'),
+      v.literal('done'),
+    ),
+    cursor: v.optional(v.string()),
+    activeListingCount: v.number(),
+    inspectionSharedActiveListingCount: v.number(),
+    acceptedDealCount: v.number(),
+    rejectedDealCount: v.number(),
+    cancelledDealCount: v.number(),
+    expiredDealCount: v.number(),
+    totalSalesCount: v.number(),
+    totalRevenue: v.number(),
+    totalCommission: v.number(),
+    lastSaleAt: v.optional(v.number()),
+    status: v.union(v.literal('queued'), v.literal('running'), v.literal('completed')),
+    updatedAt: v.number(),
+    completedAt: v.optional(v.number()),
+  })
+    .index('by_galleryOwnerId', ['galleryOwnerId'])
+    .index('by_status_and_updatedAt', ['status', 'updatedAt']),
+
+  listingFavoriteBackfillJobs: defineTable({
+    listingGameId: v.string(),
+    cursor: v.optional(v.string()),
+    favoriteCount: v.number(),
+    status: v.union(v.literal('queued'), v.literal('running'), v.literal('completed')),
+    updatedAt: v.number(),
+    completedAt: v.optional(v.number()),
+  })
+    .index('by_listingGameId', ['listingGameId'])
+    .index('by_status_and_updatedAt', ['status', 'updatedAt']),
+
+  // Bütün alt backfill'leri sırayla başlatan ve eski/yeni toplamların eşleşmesini
+  // kalıcı olarak kanıtlayan tek geçiş kapısı. Alanlar geçiş tamamlanana kadar
+  // optional kalır; böylece mevcut canlı kayıtlar hiçbir aşamada reddedilmez.
+  safeMigrationState: defineTable({
+    key: v.literal('scale_v1'),
+    status: v.union(v.literal('running'), v.literal('completed'), v.literal('failed')),
+    phase: v.union(
+      v.literal('operationalMetrics'),
+      v.literal('weeklyMetrics'),
+      v.literal('contestScores'),
+      v.literal('collectibleUnlocks'),
+      v.literal('verifyPlayers'),
+      v.literal('verifyListings'),
+      v.literal('verifyVehicles'),
+      v.literal('verifyTransactions'),
+      v.literal('verifyReports'),
+      v.literal('verifyContest'),
+      v.literal('verifyCollectibles'),
+      v.literal('done'),
+    ),
+    cursor: v.optional(v.string()),
+    processed: v.number(),
+    rawTotalPlayers: v.optional(v.number()),
+    rawTotalAdmins: v.optional(v.number()),
+    rawTotalGalleries: v.optional(v.number()),
+    rawMoneySupply: v.optional(v.number()),
+    rawActiveListings: v.optional(v.number()),
+    rawSystemListings: v.optional(v.number()),
+    rawTotalVehicles: v.optional(v.number()),
+    rawPlayerOwnedVehicles: v.optional(v.number()),
+    rawTransactionsTotal: v.optional(v.number()),
+    rawTotalTradeVolume: v.optional(v.number()),
+    rawOpenReports: v.optional(v.number()),
+    contestEntriesMissingScore: v.optional(v.number()),
+    collectibleUnlocksMissing: v.optional(v.number()),
+    mismatchReport: v.optional(v.array(v.string())),
+    startedAt: v.number(),
+    updatedAt: v.number(),
+    completedAt: v.optional(v.number()),
+    lastError: v.optional(v.string()),
+  }).index('by_key', ['key']),
 });

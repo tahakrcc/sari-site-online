@@ -1,6 +1,7 @@
-import { useRouter } from "expo-router";
+import { useSafeRouter } from "@/lib/navigation";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { LocalizedAlert as Alert } from "@/lib/localizedAlert";
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 
 import { MarketHeader } from "@/components/ui/MarketHeader";
@@ -22,10 +23,11 @@ const statusLabel: Record<string, string> = {
   accepted: "Kabul edildi",
   rejected: "Reddedildi",
   cancelled: "İptal",
+  expired: "Süresi doldu",
 };
 
 export default function GalleryDealsScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const incomingState = useIncomingGalleryDeals();
   const mineState = useMyGalleryDeals();
   const requestState = useMyBuyRequests();
@@ -51,6 +53,21 @@ export default function GalleryDealsScreen() {
     } finally {
       setBusyKey(null);
     }
+  };
+
+  const confirmPlayerCancellation = (deal: any) => {
+    const fee = deal.cancellationFee ?? 0;
+    const message = fee > 0
+      ? `${formatPrice(fee)} tutarına kadar iptal komisyonu bakiyenden galeriye aktarılacak. Bakiye yetersiz olsa da anlaşma güvenle kapatılacak.`
+      : "Bu anlaşma ücret kesilmeden iptal edilecek.";
+    Alert.alert("Anlaşmayı iptal et", message, [
+      { text: "Vazgeç", style: "cancel" },
+      {
+        text: "İptal Et",
+        style: "destructive",
+        onPress: () => void act(deal.id, "cancel"),
+      },
+    ]);
   };
 
   const close = async (requestId: string) => {
@@ -215,6 +232,13 @@ export default function GalleryDealsScreen() {
                   d.status === "countered" ? d.counterPrice : d.price,
                 )}
               </Text>
+              {(d.status === "pending" || d.status === "countered") &&
+              d.initiatedBy === "seller" &&
+              d.mode === "consignment" ? (
+                <Text style={styles.cancelFee}>
+                  İptal komisyonu: {formatPrice(d.cancellationFee)}
+                </Text>
+              ) : null}
               {d.status === "countered" ? (
                 <View style={[styles.actions, busyKey && styles.actionsBusy]}>
                   <Pressable
@@ -227,18 +251,24 @@ export default function GalleryDealsScreen() {
                   </Pressable>
                   <Pressable
                     disabled={Boolean(busyKey)}
-                    accessibilityLabel="Reddet"
-                    onPress={() => act(d.id, "reject")}
+                    accessibilityLabel={d.initiatedBy === "seller" ? "Anlaşmayı iptal et" : "Reddet"}
+                    onPress={() =>
+                      d.initiatedBy === "seller"
+                        ? confirmPlayerCancellation(d)
+                        : act(d.id, "reject")
+                    }
                     style={[styles.btn, styles.reject]}
                   >
-                    <Text style={styles.rejectText}>Reddet</Text>
+                    <Text style={styles.rejectText}>
+                      {d.initiatedBy === "seller" ? "İptal Et" : "Reddet"}
+                    </Text>
                   </Pressable>
                 </View>
               ) : d.status === "pending" ? (
                 <Pressable
                   disabled={Boolean(busyKey)}
                   accessibilityLabel="İptal et"
-                  onPress={() => act(d.id, "cancel")}
+                  onPress={() => confirmPlayerCancellation(d)}
                   style={[
                     styles.btn,
                     styles.reject,
@@ -339,6 +369,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   price: { color: colors.ink, fontSize: 13, fontWeight: "900", marginTop: 6 },
+  cancelFee: { color: colors.danger, fontSize: 9, fontWeight: "700", marginTop: 5 },
   note: { color: colors.muted, fontSize: 9, marginTop: 4, lineHeight: 13 },
   actions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
   actionsBusy: { opacity: 0.5 },

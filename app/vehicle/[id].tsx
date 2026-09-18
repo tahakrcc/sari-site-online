@@ -1,6 +1,7 @@
+import { useSafeRouter } from '@/lib/navigation';
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -19,7 +20,7 @@ import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 
 export default function VehicleProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
+  const router = useSafeRouter();
   const vehicle = useVehicleById(id);
   const events = useVehicleEvents(id);
   const playerId = usePlayerStore((state) => state.player.id);
@@ -54,12 +55,17 @@ export default function VehicleProfileScreen() {
     <View style={styles.screen}>
       <MarketHeader title="Araç Profili" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={{ aspectRatio: 16 / 9, margin: spacing.md, overflow: 'hidden', borderRadius: radius.md, borderWidth: 1, borderColor: colors.border }}>
-          <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} style={{ height: '100%' }} />
-          <Pressable accessibilityLabel="Aracı 3D görüntüle" onPress={() => setShow3D(true)} style={styles.doorButton}>
-            <AppIcon name="car" size={15} color={colors.surface} />
-            <Text style={styles.doorButtonText}>3D Gör</Text>
-          </Pressable>
+        <View style={styles.heroSection}>
+          <View style={styles.heroMedia}>
+            <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} resizeMode="contain" style={styles.heroVehiclePhoto} />
+            <View pointerEvents="none" style={styles.heroCategoryBadge}>
+              <Text style={styles.heroCategoryText}>{vehicle.categoryLabel ?? 'ARAÇ'}</Text>
+            </View>
+            <Pressable accessibilityLabel="Aracı 3D görüntüle" onPress={() => setShow3D(true)} style={styles.doorButton}>
+              <AppIcon name="car" size={15} color={colors.ink} />
+              <Text style={styles.doorButtonText}>3D Gör</Text>
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.identityHeader}>
@@ -218,8 +224,13 @@ const initials = (value: string) => value.split(' ').slice(0, 2).map((part) => p
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  doorButton: { position: 'absolute', right: 10, bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, height: 34, borderRadius: 17, backgroundColor: 'rgba(20,22,26,0.82)' },
-  doorButtonText: { color: colors.surface, fontSize: 10, fontWeight: '800' },
+  heroSection: { width: '100%', padding: spacing.md },
+  heroMedia: { width: '100%', aspectRatio: 16 / 9, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, borderWidth: 1, borderColor: '#D5D8DA', backgroundColor: colors.surface, boxShadow: '0 2px 8px rgba(17,17,17,0.08)' },
+  heroVehiclePhoto: { width: '100%', height: '100%', alignSelf: 'center', backgroundColor: colors.surface, transform: [{ scale: 1.18 }] },
+  heroCategoryBadge: { position: 'absolute', left: 10, top: 10, minHeight: 25, paddingHorizontal: 9, alignItems: 'center', justifyContent: 'center', borderRadius: radius.sm, backgroundColor: 'rgba(29,29,29,0.9)' },
+  heroCategoryText: { color: colors.primary, fontSize: 8, fontWeight: '900', letterSpacing: 0.7 },
+  doorButton: { position: 'absolute', right: 10, bottom: 10, minWidth: 88, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12, height: 36, borderRadius: 18, backgroundColor: colors.primary, boxShadow: '0 2px 6px rgba(17,17,17,0.18)' },
+  doorButtonText: { color: colors.ink, fontSize: 10, fontWeight: '900' },
   content: { paddingBottom: spacing.xxxl },
   damageWarning: { marginHorizontal: spacing.lg, marginTop: spacing.md, padding: spacing.md, backgroundColor: '#FFF5F5', borderWidth: 1, borderColor: '#F5C2C7', borderRadius: radius.md },
   damageWarningHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },

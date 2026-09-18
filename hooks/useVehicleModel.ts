@@ -1,34 +1,60 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from 'convex/react';
+import { useQueries, useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { ensureLocalModel } from '@/lib/vehicleModelCache';
 import { localAsset } from '@/lib/localAsset';
 
-// slug → Convex storage URL. useQuery aynı argümanla tekilleştirir; birçok canvas
-// çağırsa da tek abonelik olur.
+type ModelSource = { slug: string; url: string | null; updatedAt: number };
+
+// Yalnız istenen slug'ın storage URL'ini ve sürümünü çeker. Uygulama açılışında
+// model kataloğunun tamamını indirmez.
 export function useModelUrl(slug: string | undefined): string | undefined {
-  const models = useQuery(api.vehicleModels.getAll);
+  const model = useQuery(api.vehicleModels.getSource, slug ? { slug } : 'skip');
+  return localAsset(model?.url ?? undefined);
+}
+
+function useModelSources(slugs: (string | undefined)[]): Map<string, ModelSource> {
+  const uniqueSlugs = useMemo(
+    () => [...new Set(slugs.filter((slug): slug is string => Boolean(slug)))],
+    // Slug değerlerini içerik bazında sabitler; aynı liste yeni array ile gelse de
+    // abonelikleri gereksiz yere kurup sökmez.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [slugs.filter(Boolean).join('|')],
+  );
+  const requests = useMemo(
+    () => Object.fromEntries(uniqueSlugs.map((slug) => [slug, {
+      query: api.vehicleModels.getSource,
+      args: { slug },
+    }])),
+    [uniqueSlugs],
+  );
+  const results = useQueries(requests);
   return useMemo(() => {
-    if (!slug || !models) return undefined;
-    return localAsset(models.find((m) => m.slug === slug)?.url ?? undefined);
-  }, [models, slug]);
+    const entries: Array<[string, ModelSource]> = [];
+    for (const slug of uniqueSlugs) {
+      const value = results[slug];
+      if (value && !(value instanceof Error)) entries.push([slug, value as ModelSource]);
+    }
+    return new Map(entries);
+  }, [results, uniqueSlugs]);
 }
 
 // Yüklemeye hazır kaynak: native'de cache'lenmiş yerel dosya URI'si, web'de remote URL.
 // Convex query + indirme Canvas DIŞINDA çözülür; r3f Canvas React context'i taşımaz,
 // bu yüzden sonucu prop olarak Canvas'a veriyoruz.
 export function useVehicleModelSource(slug: string | undefined): string | undefined {
-  const remoteUrl = useModelUrl(slug);
+  const model = useQuery(api.vehicleModels.getSource, slug ? { slug } : 'skip');
+  const remoteUrl = localAsset(model?.url ?? undefined);
   const [source, setSource] = useState<string>();
 
   useEffect(() => {
-    if (!slug || !remoteUrl) { setSource(undefined); return; }
+    if (!slug || !remoteUrl || !model) { setSource(undefined); return; }
     let alive = true;
-    ensureLocalModel(slug, remoteUrl)
+    ensureLocalModel(slug, remoteUrl, model.updatedAt)
       .then((uri) => { if (alive) setSource(uri); })
       .catch(() => { if (alive) setSource(remoteUrl); }); // indirme başarısızsa remote'a düş
     return () => { alive = false; };
-  }, [slug, remoteUrl]);
+  }, [slug, remoteUrl, model]);
 
   return source;
 }
@@ -36,22 +62,14 @@ export function useVehicleModelSource(slug: string | undefined): string | undefi
 // Birden çok slug için REMOTE (Convex) URL — indirme yapmaz. WebView tabanlı
 // görüntüleyiciler (model-viewer / three.js HTML) glb'yi kendisi URL'den çeker.
 export function useVehicleModelUrls(slugs: (string | undefined)[]): (string | undefined)[] {
-  const models = useQuery(api.vehicleModels.getAll);
-  const urlMap = useMemo(
-    () => new Map((models ?? []).map((m) => [m.slug, localAsset(m.url) ?? undefined] as const)),
-    [models],
-  );
-  return slugs.map((s) => (s ? urlMap.get(s) : undefined));
+  const models = useModelSources(slugs);
+  return slugs.map((slug) => (slug ? localAsset(models.get(slug)?.url ?? undefined) : undefined));
 }
 
 // Birden çok slug için kaynak (tek Canvas'ta çoklu araç — ör. galeri vitrini).
 // Tek Convex aboneliği kurar, her slug'ı ayrı cache'ler.
 export function useVehicleModelSources(slugs: (string | undefined)[]): (string | undefined)[] {
-  const models = useQuery(api.vehicleModels.getAll);
-  const urlMap = useMemo(
-    () => new Map((models ?? []).map((m) => [m.slug, localAsset(m.url)] as const)),
-    [models],
-  );
+  const models = useModelSources(slugs);
   const [sources, setSources] = useState<Record<string, string>>({});
   const key = slugs.filter(Boolean).join('|');
 
@@ -59,15 +77,16 @@ export function useVehicleModelSources(slugs: (string | undefined)[]): (string |
     let alive = true;
     slugs.forEach((slug) => {
       if (!slug) return;
-      const url = urlMap.get(slug);
-      if (!url) return;
-      ensureLocalModel(slug, url)
+      const model = models.get(slug);
+      const url = localAsset(model?.url ?? undefined);
+      if (!url || !model) return;
+      ensureLocalModel(slug, url, model.updatedAt)
         .then((uri) => { if (alive) setSources((p) => (p[slug] === uri ? p : { ...p, [slug]: uri })); })
         .catch(() => { if (alive) setSources((p) => (p[slug] ? p : { ...p, [slug]: url })); });
     });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [urlMap, key]);
+  }, [models, key]);
 
   return slugs.map((s) => (s ? sources[s] : undefined));
 }

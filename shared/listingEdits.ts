@@ -1,0 +1,2 @@
+export const LISTING_EDIT_APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
+

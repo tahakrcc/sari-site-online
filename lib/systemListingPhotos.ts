@@ -24,3 +24,9 @@ export function systemListingCameraPoses(vehicleGameId: string) {
   const start = stableVehicleHash(`${vehicleGameId}:camera`) % SYSTEM_LISTING_CAMERA_POSES.length;
   return Array.from({ length: count }, (_, index) => SYSTEM_LISTING_CAMERA_POSES[(start + index) % SYSTEM_LISTING_CAMERA_POSES.length]);
 }
+
+export function cameraOrbitForPosition([x, y, z]: readonly [number, number, number]) {
+  const theta = Math.atan2(x, z) * 180 / Math.PI;
+  const phi = Math.atan2(Math.hypot(x, z), y) * 180 / Math.PI;
+  return `${theta.toFixed(1)}deg ${phi.toFixed(1)}deg auto`;
+}

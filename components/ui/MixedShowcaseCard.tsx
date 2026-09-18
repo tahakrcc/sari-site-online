@@ -6,11 +6,12 @@ import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { colors, spacing } from '@/constants/theme';
 import { formatMileage, formatPrice } from '@/data/mock';
 import { Listing } from '@/types/market';
+import { isListingPromoted } from '@/lib/promotion';
 import { VehiclePhoto } from './VehiclePhoto';
 
 export type MixedShowcaseItem = { kind: 'vehicle'; id: string; listing: Listing };
 
-export function MixedShowcaseCard({ item, onPress }: { item: MixedShowcaseItem; onPress: () => void }) {
+export function MixedShowcaseCard({ item, onPress, now = Date.now() }: { item: MixedShowcaseItem; onPress: () => void; now?: number }) {
   const listing = item.listing;
   const title = listing.title ?? `${listing.brand} ${listing.model} ${listing.trim}`;
   const category = listing.categoryLabel ?? 'Vasıta';
@@ -21,7 +22,7 @@ export function MixedShowcaseCard({ item, onPress }: { item: MixedShowcaseItem; 
     <View style={styles.visual}>
       {visual}
       <Text style={styles.category}>{category.toLocaleUpperCase(runtimeLocaleTag())}</Text>
-      {listing.featured ? <Text style={styles.featured}>ÖNE ÇIKAN</Text> : null}
+      {isListingPromoted(listing, now) ? <Text style={styles.featured}>ÖNE ÇIKAN</Text> : null}
     </View>
     <View style={styles.content}>
       <Text style={styles.title} numberOfLines={2}>{title}</Text>

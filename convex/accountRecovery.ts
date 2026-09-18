@@ -199,6 +199,19 @@ export const resetPasswordWithCode = action({
     const matches = await new Scrypt().verify(codeHash, normalized);
     if (!matches) return await fail();
 
+    // Bir sonraki kodu tüketme kilidinden önce hazırla; böylece kritik pencere
+    // yalnızca hesap parolasını değiştirmek için gereken süre kadar açık kalır.
+    const nextCode = generateRecoveryCode();
+    const nextHash = await new Scrypt().hash(nextCode);
+    const consumptionToken = crypto.randomUUID();
+    const consumed: boolean = await ctx.runMutation(internal.accountRecoveryStore.consumeVerifiedCode, {
+      userId,
+      expectedCodeHash: codeHash,
+      consumptionToken,
+      now: Date.now(),
+    });
+    if (!consumed) return await fail();
+
     await modifyAccountCredentials(ctx, {
       provider: PROVIDER,
       account: { id: username, secret: args.newPassword },
@@ -213,9 +226,12 @@ export const resetPasswordWithCode = action({
     await ctx.runMutation(internal.authGuard.recordSuccess, { key: `signin:${username}` });
     await ctx.runMutation(internal.accountRecoveryStore.notifyPasswordReset, { username });
 
-    const nextCode = generateRecoveryCode();
-    const nextHash = await new Scrypt().hash(nextCode);
-    await ctx.runMutation(internal.accountRecoveryStore.replaceCode, { userId, codeHash: nextHash });
+    const replaced: boolean = await ctx.runMutation(internal.accountRecoveryStore.replaceConsumedCode, {
+      userId,
+      consumptionToken,
+      codeHash: nextHash,
+    });
+    if (!replaced) throw new Error('Kurtarma kodu güvenli biçimde yenilenemedi.');
     return { ok: true as const, recoveryCode: formatRecoveryCode(nextCode) };
   },
 });

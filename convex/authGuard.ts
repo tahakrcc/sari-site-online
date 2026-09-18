@@ -13,7 +13,9 @@ const cleanupRef = makeFunctionReference<'mutation', Record<string, never>, { de
 // Oturum açılmadan çağrılabilen kimlik yüzeylerinin (giriş, kayıt, hesap kurtarma)
 // kaba kuvvete karşı korunması.
 //
-// Convex action'ında istemci IP'si görülemediği için sayaç kullanıcı adı bazlıdır.
+// Convex action'ında güvenilir istemci IP'si görülemediği için giriş sayaçları
+// kullanıcı adı bazlıdır. Kayıt akışı, güvenilir kenarda doğrulanan tek kullanımlık
+// insan kanıtına ek olarak yalnız çok yüksek dağıtım kapasite tavanları uygular.
 // Politika bilinçli olarak "kilitleme" değil "üstel gecikme"dir: hesap kilitlenseydi
 // bir saldırgan bildiği kullanıcı adlarına kasten yanlış şifre girerek gerçek
 // oyuncuları oyundan kilitleyebilirdi. Gecikme ise yalnızca saldırganı yavaşlatır;

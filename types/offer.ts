@@ -1,8 +1,10 @@
-export type OfferStatus = 'pending' | 'countered' | 'accepted' | 'rejected';
+export type OfferStatus = 'pending' | 'countered' | 'accepted' | 'rejected' | 'cancelled' | 'expired';
+
+export type OfferPaymentState = 'awaiting_buyer_funds' | 'buyer_ready';
 
 export type OfferEvent = {
   id: string;
-  type: 'offer' | 'counter' | 'accepted' | 'rejected';
+  type: 'offer' | 'counter' | 'accepted' | 'rejected' | 'funds_required' | 'buyer_ready' | 'cancelled' | 'expired';
   actorName: string;
   amount?: number;
   createdAt: string;
@@ -20,6 +22,12 @@ export type VehicleOffer = {
   amount: number;
   counterAmount?: number;
   status: OfferStatus;
+  paymentState?: OfferPaymentState;
+  paymentAmount?: number;
+  sellerAcceptedAt?: string;
+  fundsReadyNotificationCount?: number;
+  lastFundsReadyNotifiedAt?: string;
+  expiresAt?: string;
   createdAt: string;
   updatedAt: string;
   events: OfferEvent[];

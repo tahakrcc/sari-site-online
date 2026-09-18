@@ -1,21 +1,18 @@
-import { Children, ReactNode } from 'react';
-import { StyleSheet, Text as NativeText, TextProps, TextStyle } from 'react-native';
+import { PixelRatio, Platform, StyleSheet, Text as NativeText, TextProps, TextStyle } from 'react-native';
 
-import { translateRuntimeText } from '@/lib/localize';
-import { useLocale } from '@/providers/LocaleProvider';
 import { useSettings } from '@/store/settings';
 
-function localizeChildren(children: ReactNode, locale: 'tr' | 'en'): ReactNode {
-  return Children.map(children, (child) => {
-    if (typeof child === 'string') return translateRuntimeText(child, locale);
-    if (Array.isArray(child)) return localizeChildren(child, locale);
-    return child;
-  });
-}
-
 export function LocalizedText({ children, style, ...props }: TextProps) {
-  const { locale } = useLocale();
-  const fontScale = useSettings((state) => state.fontScale);
+  const preferredFontScale = useSettings((state) => state.fontScale);
+  const systemFontScale = PixelRatio.getFontScale();
+
+  // Android already enlarges Text for the system font-size preference. Applying
+  // the in-app preference on top of it made both values multiply and caused
+  // headers/tab labels to overflow. Respect the larger preference once and keep
+  // it within the same range exposed by the app's accessibility setting.
+  const fontScale = Platform.OS === 'android'
+    ? Math.max(preferredFontScale, Math.min(systemFontScale, 1.3))
+    : preferredFontScale;
 
   // Kullanıcının seçtiği yazı boyutu çarpanını uygula (tek merkez → tüm uygulama).
   // Yalnızca açıkça tanımlı fontSize/lineHeight ölçeklenir; çarpan 1 ise dokunulmaz.
@@ -27,5 +24,13 @@ export function LocalizedText({ children, style, ...props }: TextProps) {
     if (flat?.lineHeight) scaled.lineHeight = Math.round(flat.lineHeight * fontScale);
   }
 
-  return <NativeText {...props} style={scaled ? [style, scaled] : style}>{localizeChildren(children, locale)}</NativeText>;
+  return (
+    <NativeText
+      {...props}
+      allowFontScaling={Platform.OS === 'android' ? false : props.allowFontScaling}
+      style={scaled ? [style, scaled] : style}
+    >
+      {children}
+    </NativeText>
+  );
 }

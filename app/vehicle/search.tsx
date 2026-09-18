@@ -1,6 +1,8 @@
+import { useSafeRouter } from '@/lib/navigation';
 import { useEffect } from 'react';
-import { View, ActivityIndicator, StyleSheet, Alert } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
+import { useLocalSearchParams } from 'expo-router';
 import { useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { colors } from '@/constants/theme';
@@ -9,7 +11,7 @@ import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 export default function VehicleSearchHandler() {
   const { q } = useLocalSearchParams<{ q: string }>();
-  const router = useRouter();
+  const router = useSafeRouter();
   
   const searchResult = useQuery(api.vehicles.resolveSearchId, { searchId: q || '' });
 

@@ -1,21 +1,22 @@
 import { create } from 'zustand';
 
-// Ekspertiz süresi. Kullanıcı ekranı terk etse bile süre arka planda akmaya devam eder;
-// bittiğinde InspectionWatcher raporu üretir ve bildirim gösterir.
-export const INSPECTION_DURATION_MS = 20_000;
+export { INSPECTION_DURATION_MS } from '@/shared/inspection';
+import { INSPECTION_DURATION_MS } from '@/shared/inspection';
 
-type ActiveInspection = { startAt: number; durationMs: number };
+// Ekspertiz süresi. Kullanıcı ekranı terk etse bile süre arka planda akmaya devam eder;
+// bittiğinde InspectionWatcher raporu üretir ve doğrudan rapor ekranını açar.
+export type ActiveInspection = { startAt: number; durationMs: number; requestId?: string };
 
 type State = {
   active: Record<string, ActiveInspection>; // listingGameId → zamanlayıcı
-  start: (listingGameId: string) => void;
+  start: (listingGameId: string, requestId?: string, startAt?: number) => void;
   clear: (listingGameId: string) => void;
 };
 
 export const useInspectionTimers = create<State>((set) => ({
   active: {},
-  start: (id) =>
-    set((s) => (s.active[id] ? s : { active: { ...s.active, [id]: { startAt: Date.now(), durationMs: INSPECTION_DURATION_MS } } })),
+  start: (id, requestId, startAt = Date.now()) =>
+    set((s) => (s.active[id] ? s : { active: { ...s.active, [id]: { startAt, durationMs: INSPECTION_DURATION_MS, requestId } } })),
   clear: (id) =>
     set((s) => {
       if (!s.active[id]) return s;

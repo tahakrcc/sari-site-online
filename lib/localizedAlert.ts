@@ -1,7 +1,6 @@
-import { Alert as NativeAlert, AlertButton, AlertOptions, Platform } from 'react-native';
+import { AlertButton, AlertOptions } from 'react-native';
 
-import { translateRuntimeText } from '@/lib/localize';
-import { getRuntimeLocale } from '@/lib/runtimeLocale';
+import { sanitizeAlertMessage, sanitizeAlertTitle } from '@/lib/errorPresentation';
 
 export type AppAlertRequest = {
   title: string;
@@ -12,14 +11,13 @@ export type AppAlertRequest = {
 
 type AppAlertListener = (request: AppAlertRequest) => void;
 let appAlertListener: AppAlertListener | null = null;
-let pendingAlert: AppAlertRequest | null = null;
+const pendingAlerts: AppAlertRequest[] = [];
+const recentAlerts = new Map<string, number>();
+const DEDUPE_WINDOW_MS = 1_500;
 
 export function subscribeToAppAlerts(listener: AppAlertListener) {
   appAlertListener = listener;
-  if (pendingAlert) {
-    listener(pendingAlert);
-    pendingAlert = null;
-  }
+  pendingAlerts.splice(0).forEach(listener);
   return () => {
     if (appAlertListener === listener) appAlertListener = null;
   };
@@ -27,21 +25,24 @@ export function subscribeToAppAlerts(listener: AppAlertListener) {
 
 export const LocalizedAlert = {
   alert(title: string, message?: string, buttons?: AlertButton[], options?: AlertOptions) {
-    const locale = getRuntimeLocale();
     const request: AppAlertRequest = {
-      title: translateRuntimeText(title, locale),
-      message: message ? translateRuntimeText(message, locale) : message,
-      buttons: (buttons?.length ? buttons : [{ text: 'Tamam' }]).map((button) => ({
-        ...button,
-        text: button.text ? translateRuntimeText(button.text, locale) : button.text,
-      })),
+      title: sanitizeAlertTitle(title),
+      message: sanitizeAlertMessage(message),
+      buttons: buttons?.length ? buttons : [{ text: 'Tamam' }],
       options,
     };
-    if (Platform.OS === 'web') {
-      if (appAlertListener) appAlertListener(request);
-      else pendingAlert = request;
-      return;
+    const fingerprint = request.message || request.title;
+    const now = Date.now();
+    const lastShownAt = recentAlerts.get(fingerprint) ?? 0;
+    if (now - lastShownAt < DEDUPE_WINDOW_MS) return;
+    recentAlerts.set(fingerprint, now);
+    if (recentAlerts.size > 50) {
+      for (const [key, shownAt] of recentAlerts) {
+        if (now - shownAt >= DEDUPE_WINDOW_MS) recentAlerts.delete(key);
+      }
     }
-    return NativeAlert.alert(request.title, request.message, request.buttons, request.options);
+
+    if (appAlertListener) appAlertListener(request);
+    else pendingAlerts.push(request);
   },
 };

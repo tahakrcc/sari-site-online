@@ -34,8 +34,7 @@ async function createAdmin(t: ReturnType<typeof convexTest>) {
       followingPlayerIds: [], achievements: [], profileFrame: 'default', unlockedProfileFrames: ['default'], showcaseVehicleIds: [], createdAt: Date.now(),
     });
     const sessionId = await ctx.db.insert('authSessions', { userId, expirationTime: Date.now() + 86_400_000 });
-    await ctx.db.insert('adminMfaCredentials', { playerId, encryptedSecret: 'test', recoveryCodeHashes: [], enabledAt: Date.now(), updatedAt: Date.now() });
-    await ctx.db.insert('adminMfaSessions', { playerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 86_400_000, method: 'totp' });
+    await ctx.db.insert('adminWebSessions', { playerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 86_400_000 });
     return { playerId, sessionId };
   });
   return { playerId, client: t.withIdentity({ subject: `${userId}|${sessionId}` }) };

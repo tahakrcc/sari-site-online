@@ -1,6 +1,6 @@
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
-import { useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
@@ -12,7 +12,7 @@ import { formatPrice } from '@/data/mock';
 import { useBuyRequestsState } from '@/hooks/api';
 
 export default function BuyRequestsScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const requestState = useBuyRequestsState();
   const requests = requestState.items;
 
@@ -45,6 +45,16 @@ export default function BuyRequestsScreen() {
             </Pressable>
           </View>
         ))}
+        {requestState.canLoadMore ? (
+          <Pressable
+            accessibilityLabel="Daha fazla alım talebi yükle"
+            disabled={requestState.isLoadingMore}
+            onPress={requestState.loadMore}
+            style={styles.loadMore}
+          >
+            <Text style={styles.loadMoreText}>{requestState.isLoadingMore ? 'Yükleniyor…' : 'Daha fazla göster'}</Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
     </View>
   );
@@ -64,4 +74,6 @@ const styles = StyleSheet.create({
   note: { color: colors.muted, fontSize: 9, marginTop: 4, lineHeight: 13 },
   respond: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 40, marginTop: spacing.md, backgroundColor: colors.brandBlue },
   respondText: { color: colors.surface, fontSize: 10, fontWeight: '900' },
+  loadMore: { minHeight: 42, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.brandBlue, backgroundColor: colors.surface },
+  loadMoreText: { color: colors.brandBlue, fontSize: 10, fontWeight: '900' },
 });

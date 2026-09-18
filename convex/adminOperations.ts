@@ -4,6 +4,9 @@ import { mutation, query } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
 import type { QueryCtx } from './_generated/server';
 import { requireAdmin, recordAdminAction } from './lib/admin';
+import { insertTransactionWithMetrics, insertVehicleWithMetrics, recordVehicleOwnerTypeChange, recordVehicleOwnershipChange } from './lib/metrics';
+import { recordOwnershipTransition } from './lib/vehicleOwnershipEvents';
+import { insertNotification } from './lib/commonCounters';
 
 const cleanReason = (value: string) => {
   const reason = value.trim().slice(0, 200);
@@ -28,12 +31,24 @@ const assertActiveTarget = (target: Doc<'players'> | null) => {
 const partyValidator = v.object({ id: v.union(v.id('players'), v.null()), name: v.string() });
 const transactionRowValidator = v.object({
   id: v.id('transactions'), listingGameId: v.string(), vehicleGameId: v.string(), buyer: partyValidator, seller: partyValidator,
-  price: v.number(), source: v.union(v.literal('listing'), v.literal('offer'), v.literal('direct'), v.literal('consignment')), completedAt: v.number(),
+  price: v.number(), source: v.union(v.literal('listing'), v.literal('offer'), v.literal('direct'), v.literal('consignment'), v.literal('scrap'), v.literal('trade'), v.literal('admin_grant')), completedAt: v.number(),
 });
 const garageRowValidator = v.object({
   id: v.string(), brand: v.string(), model: v.string(), trim: v.string(), year: v.number(), mileage: v.number(), marketValue: v.number(), rarity: v.string(),
 });
 const catalogOptionValidator = v.object({ id: v.id('vehicleCatalog'), brand: v.string(), model: v.string(), category: v.string(), years: v.array(v.number()) });
+const storePurchaseRowValidator = v.object({
+  id: v.id('storePurchases'), playerId: v.id('players'), playerName: v.string(), username: v.string(),
+  platform: v.union(v.literal('ios'), v.literal('android')), productId: v.string(), coins: v.number(),
+  bonusPromotionCount: v.number(), status: v.union(v.literal('granted'), v.literal('refunded')),
+  environment: v.optional(v.string()), verifiedAt: v.number(), refundedAt: v.optional(v.number()),
+  finalizationStatus: v.optional(v.union(v.literal('not_required'), v.literal('pending'), v.literal('completed'), v.literal('failed'))),
+  finalizationAttempts: v.optional(v.number()), finalizationError: v.optional(v.string()),
+});
+const adminActionRowValidator = v.object({
+  id: v.id('adminActions'), action: v.string(), adminName: v.string(), targetName: v.optional(v.string()),
+  amount: v.optional(v.number()), detail: v.optional(v.string()), note: v.optional(v.string()), createdAt: v.number(),
+});
 
 async function playerParty(ctx: QueryCtx, type: 'player' | 'system', id: string, storedName: string) {
   if (type !== 'player' || id.startsWith('deleted:')) return { id: null, name: type === 'player' ? 'Hesap kaldırıldı' : storedName };
@@ -90,6 +105,59 @@ export const transactionsPaged = query({
       (!args.listingGameId || tx.listingGameId === args.listingGameId) &&
       (!args.vehicleGameId || tx.vehicleGameId === args.vehicleGameId));
     return { ...page, page: await Promise.all(filtered.map((tx) => transactionRow(ctx, tx))) };
+  },
+});
+
+export const storePurchasesPaged = query({
+  args: { paginationOpts: paginationOptsValidator, playerId: v.optional(v.id('players')) },
+  returns: paginationResultValidator(storePurchaseRowValidator),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const page = args.playerId
+      ? await ctx.db.query('storePurchases').withIndex('by_player_and_verifiedAt', (q) => q.eq('playerId', args.playerId!)).order('desc').paginate(args.paginationOpts)
+      : await ctx.db.query('storePurchases').withIndex('by_verifiedAt').order('desc').paginate(args.paginationOpts);
+    const rows = await Promise.all(page.page.map(async (purchase) => {
+      const player = await ctx.db.get(purchase.playerId);
+      return {
+        id: purchase._id,
+        playerId: purchase.playerId,
+        playerName: player?.displayName ?? 'Silinmiş hesap',
+        username: player?.username ?? 'silinmis-hesap',
+        platform: purchase.platform,
+        productId: purchase.productId,
+        coins: purchase.coins,
+        bonusPromotionCount: purchase.bonusPromotionCount,
+        status: purchase.status,
+        environment: purchase.environment,
+        verifiedAt: purchase.verifiedAt,
+        refundedAt: purchase.refundedAt,
+        finalizationStatus: purchase.serverFinalizationStatus,
+        finalizationAttempts: purchase.serverFinalizationAttempts,
+        finalizationError: purchase.serverFinalizationError,
+      };
+    }));
+    return { ...page, page: rows };
+  },
+});
+
+export const adminActionsPaged = query({
+  args: { paginationOpts: paginationOptsValidator, targetPlayerId: v.optional(v.id('players')) },
+  returns: paginationResultValidator(adminActionRowValidator),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const result = args.targetPlayerId
+      ? await ctx.db.query('adminActions').withIndex('by_target', (q) => q.eq('targetPlayerId', args.targetPlayerId!)).order('desc').paginate(args.paginationOpts)
+      : await ctx.db.query('adminActions').withIndex('by_created').order('desc').paginate(args.paginationOpts);
+    return { ...result, page: result.page.map((action) => ({
+      id: action._id,
+      action: action.action,
+      adminName: action.adminName,
+      targetName: action.targetName,
+      amount: action.amount,
+      detail: action.detail,
+      note: action.note,
+      createdAt: action.createdAt,
+    })) };
   },
 });
 
@@ -157,7 +225,7 @@ export const addVehicleToGarage = mutation({
     if (!Number.isFinite(marketValue) || marketValue <= 0) throw new Error('Katalog piyasa değeri geçersiz.');
     const now = Date.now();
     const vehicleGameId = await uniqueVehicleId(ctx);
-    await ctx.db.insert('vehicles', {
+    await insertVehicleWithMetrics(ctx, {
       gameId: vehicleGameId, brand: catalog.brand, model: catalog.model, trim, year: args.year, mileage: args.mileage,
       color, colorName, fuel: catalog.defaultFuel, transmission: catalog.defaultTransmission,
       marketValue, lastSalePrice: marketValue, rarity: 'standard', category: catalog.category,
@@ -165,10 +233,16 @@ export const addVehicleToGarage = mutation({
       ownerType: 'player', ownerId: target._id, ownerName: target.displayName,
       ownershipHistory: [{ id: `own-${crypto.randomUUID()}`, ownerType: 'player', ownerId: target._id, ownerName: target.displayName, acquiredAt: now, acquiredPrice: 0 }], createdAt: now,
     });
+    await insertTransactionWithMetrics(ctx, {
+      listingGameId: `ADMIN-${vehicleGameId}`, vehicleGameId,
+      buyerType: 'player', buyerId: target._id, buyerName: target.displayName,
+      sellerType: 'system', sellerId: 'system-admin', sellerName: 'Sistem Yönetimi',
+      price: 0, source: 'admin_grant', vehicleTitle: `${catalog.brand} ${catalog.model} ${trim}`, vehicleBrand: catalog.brand, completedAt: now,
+    });
     await ctx.db.insert('adminOperationKeys', { adminId: admin._id, idempotencyKey, operation: 'add_vehicle', targetPlayerId: target._id, vehicleGameId, requestFingerprint, createdAt: now });
     await recordAdminAction(ctx, admin, { action: 'admin_add_vehicle', target, detail: `${catalog.brand} ${catalog.model} (${vehicleGameId})`, note: reason });
-    await ctx.db.insert('vehicleEvents', { vehicleGameId, type: 'admin_added', title: 'Admin araç eklemesi', description: reason, createdAt: now });
-    await ctx.db.insert('notifications', { playerId: target._id, vehicleGameId, type: 'system', title: 'Garajınıza araç eklendi', message: 'Admin tarafından garajınıza araç eklendi', read: false, createdAt: now });
+    await ctx.db.insert('vehicleEvents', { vehicleGameId, playerId: target._id, type: 'admin_added', title: 'Admin araç eklemesi', description: reason, createdAt: now });
+    await insertNotification(ctx, { playerId: target._id, vehicleGameId, type: 'system', title: 'Garajınıza araç eklendi', message: 'Admin tarafından garajınıza araç eklendi', read: false, createdAt: now });
     return { vehicleGameId, duplicate: false };
   },
 });
@@ -194,8 +268,8 @@ export const archiveGarageVehicle = mutation({
     const [pendingOffer, counteredOffer, pendingDeal, counteredDeal, acceptedConsignment] = await Promise.all([
       ctx.db.query('offers').withIndex('by_vehicle_status', (q) => q.eq('vehicleGameId', vehicle.gameId).eq('status', 'pending')).first(),
       ctx.db.query('offers').withIndex('by_vehicle_status', (q) => q.eq('vehicleGameId', vehicle.gameId).eq('status', 'countered')).first(),
-      ctx.db.query('galleryDeals').withIndex('by_vehicle_status', (q) => q.eq('vehicleGameId', vehicle.gameId).eq('status', 'pending')).first(),
-      ctx.db.query('galleryDeals').withIndex('by_vehicle_status', (q) => q.eq('vehicleGameId', vehicle.gameId).eq('status', 'countered')).first(),
+      ctx.db.query('galleryDeals').withIndex('by_vehicle_status_initiatedBy', (q) => q.eq('vehicleGameId', vehicle.gameId).eq('status', 'pending').eq('initiatedBy', 'seller')).first(),
+      ctx.db.query('galleryDeals').withIndex('by_vehicle_status_initiatedBy', (q) => q.eq('vehicleGameId', vehicle.gameId).eq('status', 'countered').eq('initiatedBy', 'seller')).first(),
       ctx.db.query('galleryDeals').withIndex('by_vehicle_status_mode', (q) => q.eq('vehicleGameId', vehicle.gameId).eq('status', 'accepted').eq('mode', 'consignment')).first(),
     ]);
     if (pendingOffer || counteredOffer) throw new Error('Araçta bekleyen teklif varken kaldırılamaz; teklifleri sonuçlandırın.');
@@ -203,16 +277,31 @@ export const archiveGarageVehicle = mutation({
       throw new Error('Araçta aktif galeri/konsinye süreci varken kaldırılamaz.');
     }
     const now = Date.now();
-    const history = vehicle.ownershipHistory.map((entry, index) => index === vehicle.ownershipHistory.length - 1 ? { ...entry, releasedAt: now } : entry);
+    const ownershipHistory = await recordOwnershipTransition(ctx, {
+      vehicle,
+      eventKey: `${vehicle.gameId}:admin:${crypto.randomUUID()}`,
+      ownerType: 'system',
+      ownerId: 'admin-archive',
+      ownerName: 'Admin Arşivi',
+      acquiredAt: now,
+      acquiredPrice: 0,
+      source: 'admin',
+    });
+    await recordVehicleOwnershipChange(ctx, vehicle, {
+      ownerType: 'system', ownerId: 'admin-archive', deletionArchiveState: 'admin_removed',
+    });
     await ctx.db.patch(vehicle._id, {
-      ownerType: 'system', ownerId: 'admin-archive', ownerName: 'Admin Arşivi', ownershipHistory: history,
+      ownerType: 'system', ownerId: 'admin-archive', ownerName: 'Admin Arşivi', ownershipHistory,
       deletionArchiveState: 'admin_removed', eligibleForReplenishment: false,
+      ownershipSummaryVersion: 1,
+      ownershipEventsVersion: 1,
       adminArchiveReason: reason, adminArchivedBy: admin._id, adminArchivedAt: now,
     });
+    await recordVehicleOwnerTypeChange(ctx, vehicle.ownerType, 'system');
     await ctx.db.insert('adminOperationKeys', { adminId: admin._id, idempotencyKey, operation: 'archive_vehicle', targetPlayerId: target._id, vehicleGameId: vehicle.gameId, requestFingerprint, createdAt: now });
     await recordAdminAction(ctx, admin, { action: 'admin_archive_vehicle', target, detail: `${vehicle.brand} ${vehicle.model} (${vehicle.gameId})`, note: reason });
-    await ctx.db.insert('vehicleEvents', { vehicleGameId: vehicle.gameId, type: 'admin_removed', title: 'Admin araç kaldırması', description: reason, createdAt: now });
-    await ctx.db.insert('notifications', { playerId: target._id, vehicleGameId: vehicle.gameId, type: 'system', title: 'Garajınızdaki araç kaldırıldı', message: 'Admin tarafından garajınızdaki araç kaldırıldı', read: false, createdAt: now });
+    await ctx.db.insert('vehicleEvents', { vehicleGameId: vehicle.gameId, playerId: target._id, type: 'admin_removed', title: 'Admin araç kaldırması', description: reason, createdAt: now });
+    await insertNotification(ctx, { playerId: target._id, vehicleGameId: vehicle.gameId, type: 'system', title: 'Garajınızdaki araç kaldırıldı', message: 'Admin tarafından garajınızdaki araç kaldırıldı', read: false, createdAt: now });
     return { vehicleGameId: vehicle.gameId, duplicate: false };
   },
 });

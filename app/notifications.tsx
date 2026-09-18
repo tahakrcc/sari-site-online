@@ -1,20 +1,20 @@
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
-import { useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
 import { useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 
-import { AppIcon } from '@/components/ui/AppIcon'; import { MarketHeader } from '@/components/ui/MarketHeader'; import { ScreenState } from '@/components/ui/ScreenState'; import { colors, spacing } from '@/constants/theme'; import { useMyNotificationsState, useNotificationMutations } from '@/hooks/api';
+import { AppIcon } from '@/components/ui/AppIcon'; import { MarketHeader } from '@/components/ui/MarketHeader'; import { ScreenState } from '@/components/ui/ScreenState'; import { colors, spacing } from '@/constants/theme'; import { useMyNotificationsState, useNotificationMutations, useUnreadNotificationCount } from '@/hooks/api';
 
 export default function NotificationsScreen() {
-  const router = useRouter(); const notificationState = useMyNotificationsState(); const notifications = notificationState.items; const { markAllRead, markRead, removeNotification, removeAllNotifications } = useNotificationMutations();
+  const router = useSafeRouter(); const notificationState = useMyNotificationsState(); const notifications = notificationState.items; const { markAllRead, markRead, removeNotification, removeAllNotifications } = useNotificationMutations();
   const [busy, setBusy] = useState(false);
-  const unreadCount = notifications.reduce((count, item) => count + (item.read ? 0 : 1), 0);
+  const unreadCount = useUnreadNotificationCount();
   // Bildirimler artık ekran açılınca otomatik okunmuş sayılmaz; kullanıcı kendi işaretler.
   const onRemove = (notificationId: string) => { void removeNotification({ notificationId: notificationId as never }).catch(() => undefined); };
-  const onOpen = (item: { id: string; read: boolean; type: string; listingGameId?: string; vehicleGameId?: string }) => {
+  const onOpen = (item: { id: string; read: boolean; type: string; listingGameId?: string; vehicleGameId?: string; targetPath?: string }) => {
     if (!item.read) void markRead({ notificationId: item.id as never }).catch(() => undefined);
     openNotification(router, item);
   };
@@ -30,7 +30,7 @@ export default function NotificationsScreen() {
     <View style={styles.actions}>
       <Pressable accessibilityLabel="Tüm bildirimleri okundu işaretle" disabled={busy || unreadCount === 0} onPress={() => run(markAllRead)} style={[styles.action, (busy || unreadCount === 0) && styles.actionDisabled]}><AppIcon name="verified" size={14} color={unreadCount === 0 ? colors.subtle : colors.brandBlue} /><Text style={[styles.actionText, unreadCount === 0 && styles.actionTextDisabled]}>Tümünü Oku{unreadCount > 0 ? ` (${unreadCount})` : ''}</Text></Pressable>
       <Pressable accessibilityLabel="Tüm bildirimleri sil" disabled={busy || notifications.length === 0} onPress={confirmRemoveAll} style={[styles.action, (busy || notifications.length === 0) && styles.actionDisabled]}><AppIcon name="close" size={14} color={notifications.length === 0 ? colors.subtle : colors.danger} /><Text style={[styles.actionText, { color: notifications.length === 0 ? colors.subtle : colors.danger }]}>Tümünü Sil</Text></Pressable>
-    </View><FlatList data={notifications} keyExtractor={(item) => item.id} contentContainerStyle={styles.content} initialNumToRender={12} maxToRenderPerBatch={10} windowSize={7} renderItem={({ item }) => <View style={[styles.card, !item.read && styles.unread]}><Pressable accessibilityLabel={`${item.title} bildirimini aç`} onPress={() => onOpen(item)} style={({ pressed }) => [styles.cardMain, pressed && styles.pressed]}><View style={styles.icon}><AppIcon name={notificationIcon(item.type)} size={20} color={notificationColor(item.type)} /></View><View style={styles.copy}><Text style={styles.title}>{item.title}</Text><Text style={styles.message}>{item.message}</Text><Text style={styles.time}>{formatNotificationDate(item.createdAt)}</Text></View></Pressable><Pressable accessibilityLabel="Bildirimi sil" hitSlop={10} onPress={() => onRemove(item.id)} style={styles.removeButton}><AppIcon name="close" size={14} color={colors.subtle} /></Pressable></View>} ListEmptyComponent={notificationState.isLoading ? <ScreenState kind="loading" compact title="Bildirimler yükleniyor" description="Güncel hareketler hazırlanıyor." /> : <ScreenState kind="empty" compact icon="bell" title="Yeni bildirim yok" description="Fiyat alarmları, takip edilen satıcılar ve favori ilan hareketleri burada görünür." />} /></View>;
+    </View><FlatList data={notifications} keyExtractor={(item) => item.id} contentContainerStyle={styles.content} initialNumToRender={12} maxToRenderPerBatch={10} windowSize={7} onEndReachedThreshold={0.4} onEndReached={() => { if (notificationState.canLoadMore && !notificationState.isLoadingMore) notificationState.loadMore(); }} renderItem={({ item }) => <View style={[styles.card, !item.read && styles.unread]}><Pressable accessibilityLabel={`${item.title} bildirimini aç`} onPress={() => onOpen(item)} style={({ pressed }) => [styles.cardMain, pressed && styles.pressed]}><View style={styles.icon}><AppIcon name={notificationIcon(item.type)} size={20} color={notificationColor(item.type)} /></View><View style={styles.copy}><Text style={styles.title}>{item.title}</Text><Text style={styles.message}>{item.message}</Text><Text style={styles.time}>{formatNotificationDate(item.createdAt)}</Text></View></Pressable><Pressable accessibilityLabel="Bildirimi sil" hitSlop={10} onPress={() => onRemove(item.id)} style={styles.removeButton}><AppIcon name="close" size={14} color={colors.subtle} /></Pressable></View>} ListFooterComponent={notificationState.isLoadingMore ? <ScreenState kind="loading" compact title="Daha fazla bildirim yükleniyor" /> : null} ListEmptyComponent={notificationState.isLoading ? <ScreenState kind="loading" compact title="Bildirimler yükleniyor" description="Güncel hareketler hazırlanıyor." /> : <ScreenState kind="empty" compact icon="bell" title="Yeni bildirim yok" description="Fiyat alarmları, takip edilen satıcılar ve favori ilan hareketleri burada görünür." />} /></View>;
 }
 // Sunucunun ürettiği tüm bildirim tipleri için ikon/renk eşlemesi. Eşlenmemiş tipler
 // nötr bir ikona düşer (uyarı ikonuna değil — ödül/teklif bildirimleri hata gibi görünmesin).
@@ -43,10 +43,12 @@ const NOTIFICATION_KINDS: Record<string, NotificationKind> = {
   sold: 'trade',
   commission: 'trade', market_fee: 'trade', listing_fee: 'trade',
   offer: 'offer', counter: 'offer', accepted: 'offer', rejected: 'danger',
+  offer_funds_required: 'danger', offer_buyer_ready: 'offer', offer_expired: 'info', offer_cancelled: 'info',
   message: 'message',
-  gallery_deal: 'gallery', gallery_update: 'gallery',
-  price_drop: 'alert', listing: 'info', player: 'info', system: 'info',
-  report_resolved: 'alert',
+  gallery_deal: 'gallery', gallery_update: 'gallery', listing_edit_approval: 'gallery',
+  listing_edit_rejected: 'danger',
+  price_drop: 'alert', favorite_reminder: 'alert', favorite_sold: 'alert', listing: 'info', player: 'info', system: 'info',
+  report_resolved: 'alert', security: 'danger',
 };
 
 const KIND_ICONS: Record<NotificationKind, string> = {
@@ -66,10 +68,13 @@ const notificationColor = (type: string) => {
 
 // Bildirime dokununca ilgili ekrana götürür (ödüllerin ilanı yoktur → Ödül Merkezi).
 function openNotification(
-  router: ReturnType<typeof useRouter>,
-  item: { type: string; listingGameId?: string; vehicleGameId?: string },
+  router: ReturnType<typeof useSafeRouter>,
+  item: { type: string; listingGameId?: string; vehicleGameId?: string; targetPath?: string },
 ) {
+  if (item.targetPath?.startsWith('/')) return router.push(item.targetPath as never);
   const kind = kindOf(item.type);
+  // Güvenlik bildirimi (şifre kurtarma vb.) → Mesajlar'ın Destek sekmesine götürür.
+  if (item.type === 'security') return router.push({ pathname: '/messages', params: { tab: 'support' } });
   if (item.type === 'report_resolved') return router.push('/my-reports');
   if (item.type === 'weekly_leaderboard_reward') return router.push('/leaderboard');
   if (kind === 'reward') {

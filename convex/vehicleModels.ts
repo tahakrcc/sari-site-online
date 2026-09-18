@@ -1,4 +1,5 @@
 import { v } from 'convex/values';
+import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 import { query, mutation, internalMutation, internalQuery } from './_generated/server';
 import { requireAdmin, recordAdminAction } from './lib/admin';
 import { MODEL_OPTIMIZATION_PROFILE } from './lib/vehicleModelPolicy';
@@ -100,44 +101,64 @@ export const discardUpload = internalMutation({
   },
 });
 
-// Tüm modellerin { slug, url } listesi — istemci bir kez çekip harita kurar.
-export const getAll = query({
-  args: {},
-  returns: v.array(v.object({
-    slug: v.string(),
-    url: v.union(v.string(), v.null()),
-    originalSize: v.optional(v.number()),
-    optimizedSize: v.optional(v.number()),
-    optimization: v.optional(v.string()),
-  })),
-  handler: async (ctx) => {
-    const rows = await ctx.db.query('vehicleModels').take(500);
-    return Promise.all(
-      rows.map(async (row) => {
-        const url = await ctx.storage.getUrl(row.storageId);
-        return {
-          slug: row.slug,
-          url: url ? `${url}?ext=.glb` : null,
-          originalSize: row.originalSize,
-          optimizedSize: row.optimizedSize,
-          optimization: row.optimization,
-        };
-      }),
-    );
+const modelListItemValidator = v.object({
+  slug: v.string(),
+  url: v.union(v.string(), v.null()),
+  updatedAt: v.number(),
+  originalSize: v.optional(v.number()),
+  optimizedSize: v.optional(v.number()),
+  optimization: v.optional(v.string()),
+});
+
+// Yönetim paneli için cursor tabanlı 3D model listesi. Mobil uygulama bütün
+// modelleri çekmek yerine aşağıdaki getSource sorgusuyla yalnız gereken modeli alır.
+export const listPaged = query({
+  args: { paginationOpts: paginationOptsValidator, search: v.optional(v.string()) },
+  returns: paginationResultValidator(modelListItemValidator),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const search = args.search?.trim().toLowerCase() ?? '';
+    const result = search
+      ? await ctx.db
+        .query('vehicleModels')
+        .withSearchIndex('search_slug', (q) => q.search('slug', search))
+        .paginate(args.paginationOpts)
+      : await ctx.db
+        .query('vehicleModels')
+        .withIndex('by_slug')
+        .paginate(args.paginationOpts);
+    const page = await Promise.all(result.page.map(async (row) => {
+      const url = await ctx.storage.getUrl(row.storageId);
+      return {
+        slug: row.slug,
+        url: url ? `${url}?ext=.glb` : null,
+        updatedAt: row.updatedAt,
+        originalSize: row.originalSize,
+        optimizedSize: row.optimizedSize,
+        optimization: row.optimization,
+      };
+    }));
+    return { ...result, page };
   },
 });
 
-// Tek slug için URL.
-export const getUrl = query({
+// Tek slug için URL ve sürüm bilgisi. updatedAt istemci önbelleğinin aynı model
+// yenilendiğinde güvenli biçimde geçersiz kılınmasını sağlar.
+export const getSource = query({
   args: { slug: v.string() },
-  returns: v.union(v.string(), v.null()),
+  returns: v.union(
+    v.object({ slug: v.string(), url: v.string(), updatedAt: v.number() }),
+    v.null(),
+  ),
   handler: async (ctx, { slug }) => {
+    const normalizedSlug = slug.trim().toLowerCase();
+    if (!normalizedSlug || normalizedSlug.length > 120) return null;
     const row = await ctx.db
       .query('vehicleModels')
-      .withIndex('by_slug', (q) => q.eq('slug', slug))
+      .withIndex('by_slug', (q) => q.eq('slug', normalizedSlug))
       .unique();
     if (!row) return null;
     const url = await ctx.storage.getUrl(row.storageId);
-    return url ? `${url}?ext=.glb` : null;
+    return url ? { slug: row.slug, url: `${url}?ext=.glb`, updatedAt: row.updatedAt } : null;
   },
 });

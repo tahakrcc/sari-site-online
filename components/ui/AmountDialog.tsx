@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal, Pressable, StyleSheet, View } from "react-native";
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 import { LocalizedTextInput as TextInput } from "@/components/ui/LocalizedTextInput";
+import { KeyboardSafeForm } from '@/components/ui/keyboard-safe-layout';
 
 import { colors, spacing } from "@/constants/theme";
 import { formatPrice } from "@/data/mock";
+import { errorMessage } from '@/lib/errors';
 
 type Props = {
   visible: boolean;
@@ -28,12 +30,14 @@ export function AmountDialog({
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const wasVisible = useRef(false);
 
   useEffect(() => {
-    if (visible) {
-      setValue(initial ? String(initial) : "");
+    if (visible && !wasVisible.current) {
+      setValue(initial !== undefined ? String(initial) : "");
       setError("");
     }
+    wasVisible.current = visible;
   }, [visible, initial]);
 
   const submit = async () => {
@@ -49,7 +53,7 @@ export function AmountDialog({
       await onSubmit(amount);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "İşlem tamamlanamadı.");
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -63,6 +67,13 @@ export function AmountDialog({
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
+        <KeyboardSafeForm
+          contentPadding={false}
+          containerStyle={styles.modalSafe}
+          contentContainerStyle={styles.modalContent}
+          safeAreaEdges={['top', 'left', 'right', 'bottom']}
+          showKeyboardToolbar
+        >
         <View style={styles.sheet}>
           <Text style={styles.title}>{title}</Text>
           {hint ? <Text style={styles.hint}>{hint}</Text> : null}
@@ -71,6 +82,8 @@ export function AmountDialog({
             value={value}
             onChangeText={(t) => setValue(t.replace(/[^0-9]/g, ""))}
             keyboardType="number-pad"
+            returnKeyType="done"
+            onSubmitEditing={submit}
             placeholder="0"
             placeholderTextColor={colors.subtle}
             style={styles.input}
@@ -100,6 +113,7 @@ export function AmountDialog({
             </Pressable>
           </View>
         </View>
+        </KeyboardSafeForm>
       </View>
     </Modal>
   );
@@ -108,11 +122,10 @@ export function AmountDialog({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: spacing.lg,
     backgroundColor: "rgba(0,0,0,0.5)",
   },
+  modalSafe: { flex: 1 },
+  modalContent: { flexGrow: 1, justifyContent: 'center', padding: spacing.lg },
   sheet: {
     width: "100%",
     maxWidth: 420,
@@ -124,7 +137,7 @@ const styles = StyleSheet.create({
   title: { color: colors.ink, fontSize: 15, fontWeight: "900" },
   hint: { color: colors.muted, fontSize: 9, lineHeight: 14, marginTop: 4 },
   input: {
-    height: 50,
+    minHeight: 50,
     marginTop: spacing.md,
     paddingHorizontal: spacing.md,
     borderWidth: 1,
@@ -144,7 +157,8 @@ const styles = StyleSheet.create({
   actions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
   button: {
     flex: 1,
-    height: 44,
+    minHeight: 44,
+    paddingVertical: spacing.sm,
     alignItems: "center",
     justifyContent: "center",
   },

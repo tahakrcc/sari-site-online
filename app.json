@@ -3,7 +3,7 @@
     "name": "Sarı Araba",
     "slug": "sari-araba",
     "description": "Gerçek zamanlı araç alım-satım, koleksiyon ve galeri yönetimi oyunu.",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "platforms": [
       "ios",
       "android"
@@ -15,7 +15,6 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.sariaraba.app",
-      "buildNumber": "15",
       "privacyManifests": {
         "NSPrivacyAccessedAPITypes": [
           {
@@ -32,7 +31,7 @@
     },
     "android": {
       "package": "com.sariaraba.app",
-      "versionCode": 1,
+      "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -48,13 +47,20 @@
     },
     "plugins": [
       "expo-router",
+      "expo-image",
       [
         "expo-splash-screen",
         {
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 300,
           "resizeMode": "contain",
-          "backgroundColor": "#000000"
+          "backgroundColor": "#000000",
+          "android": {
+            "image": "./assets/images/brand-symbol.png",
+            "imageWidth": 160,
+            "resizeMode": "contain",
+            "backgroundColor": "#000000"
+          }
         }
       ],
       [
@@ -80,12 +86,19 @@
       "expo-web-browser",
       "expo-iap",
       [
+        "expo-build-properties",
+        {
+          "ios": {
+            "enableSceneSupport": true
+          }
+        }
+      ],
+      [
         "react-native-google-mobile-ads",
         {
           "androidAppId": "ca-app-pub-3443283070030283~2500097836",
           "iosAppId": "ca-app-pub-3443283070030283~7261469920",
-          "delayAppMeasurementInit": true,
-          "userTrackingUsageDescription": "Size daha uygun reklamlar gösterebilmek için izninizi kullanırız."
+          "delayAppMeasurementInit": true
         }
       ]
     ],

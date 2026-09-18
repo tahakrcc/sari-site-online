@@ -1,26 +1,32 @@
 import { v } from 'convex/values';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
-import { mutation, query, QueryCtx } from './_generated/server';
-import { Id } from './_generated/dataModel';
+import { mutation, query, MutationCtx, QueryCtx } from './_generated/server';
+import { Doc, Id } from './_generated/dataModel';
 import { currentPlayer, requirePlayer } from './lib/players';
-import { toClientListing } from './lib/mappers';
+import { resolveListingCatalogPhotos, toClientListing } from './lib/mappers';
 import { incrementMarketCount, setListingStatus } from "./lib/aggregations";
-import { triggerPriceAlerts } from './watchlist';
 import { assertAmount } from './lib/validate';
 import { availableBalance } from './lib/balance';
 import { checkRateLimit } from './lib/rateLimit';
 import { ensureVehicleCondition } from './lib/inspection';
-import { assertVehicleAvailable } from './lib/vehicleAvailability';
+import { assertVehicleAvailable, setVehicleListingAvailability } from './lib/vehicleAvailability';
 import { rejectActiveOffers } from './lib/listingLifecycle';
 import { notifyGalleryFollowers } from './lib/galleryFollowers';
 import { blockedPlayerIds } from './lib/blocks';
 import { galleryListingFields } from './lib/galleryDenorm';
 import { inventorySlots } from './lib/gallery';
 import { updateSystemStats } from './lib/systemStats';
+import { insertNotification } from './lib/commonCounters';
 import { LISTING_FEE_CONFIG } from '../shared/economyConfig';
+import { patchPlayerWithMetrics } from './lib/metrics';
 import { clientListingValidator } from './lib/clientValidators';
 import { imageMetadataValidationError } from './lib/imagePolicy';
-import { LISTING_UPLOAD_CONCURRENT_LIMIT, LISTING_UPLOAD_DAILY_LIMIT, UPLOAD_INTENT_TTL_MS } from './uploadSecurity';
+import { LISTING_UPLOAD_CONCURRENT_LIMIT, UPLOAD_INTENT_TTL_MS } from './uploadSecurity';
+import { enqueuePriceDropFanout } from './lib/notificationFanout';
+import { buildListingSearchTokens, matchesSmartSearch, normalizeSearchText } from '../shared/search';
+import { districtsFor, provinces } from '../data/locations';
+import { adjustActiveListingCount, listingSellerCounts, listingUsesGalleryQuota } from './lib/listingSellerStats';
+import { adjustGalleryInspectionSharedStats } from './lib/metrics';
 
 // Galeri sahibinin aynı anda tutabileceği azami aktif ilan sayısı (envanter kapasitesi).
 function galleryListingLimit(player: { level: number; gallery?: { extraInventorySlots?: number } | null }): number {
@@ -30,9 +36,32 @@ function galleryListingLimit(player: { level: number; gallery?: { extraInventory
 // Reaktif liste sorgularında istemciye gönderilen azami ilan sayısı. Bunun ötesi
 // için istemci tarafı sunucu-filtreli/paginate sorgulara geçilmeli (bkz. rapor).
 const LIST_LIMIT = 100;
+// İlk ekran yardımcı akışları ana sayfayı bloke etmez. Bu küçük havuzlar arka
+// planda gelir; sonraki normal ilanlar cursor ile sayfalanır.
+const PROMOTED_LIST_LIMIT = 8;
+const RECOMMENDED_PER_CATEGORY = 1;
+const RECOMMENDED_CATEGORIES = [
+  'automobile', 'suv', 'electric', 'motorcycle', 'commercial', 'marine',
+  'caravan', 'classic', 'scrap', 'atv', 'utv',
+] as const;
+const LIST_CARD_PHOTO_LIMIT = 1;
 const MIN_MEDIA = 1;
 const MAX_MEDIA = 4;
 export const mediaUploadValidationError = imageMetadataValidationError;
+
+async function favoriteListingIdsFor(
+  ctx: QueryCtx,
+  viewer: Doc<'players'> | null,
+  listingGameIds: string[],
+): Promise<Set<string>> {
+  if (!viewer) return new Set<string>();
+  const uniqueIds = [...new Set(listingGameIds)];
+  const rows = await Promise.all(uniqueIds.map((listingGameId) => ctx.db
+    .query('favorites')
+    .withIndex('by_player_listing', (q) => q.eq('playerId', viewer._id).eq('listingGameId', listingGameId))
+    .unique()));
+  return new Set(rows.filter((row): row is NonNullable<typeof row> => Boolean(row)).map((row) => row.listingGameId));
+}
 
 // İlan yayın bedeli ("ilan vergisi"). Aynı anda tutulan ilk LISTING_FREE_QUOTA aktif
 // ilan ücretsizdir; fazlası için fiyata oranlı bir bedel alınır ve ekonomiden çıkar.
@@ -62,27 +91,60 @@ export function listingFeeFor(activeListingCount: number, price: number): number
   return Math.min(LISTING_FEE_MAX, Math.max(LISTING_FEE_MIN, Math.round(Math.max(0, price) * rate)));
 }
 
-async function activeListingCountFor(ctx: QueryCtx, sellerId: string): Promise<number> {
+const LEGACY_COUNT_SAFETY_LIMIT = 1_000;
+
+async function legacyActiveListingsFor(ctx: QueryCtx, sellerId: string) {
   const listings = await ctx.db
     .query('listings')
     .withIndex('by_seller_status', (q) => q.eq('sellerId', sellerId).eq('status', 'active'))
-    // Ücret ve galeri kapasitesi hesabı bu eşiğin çok altında tavana ulaşır.
-    .take(100);
-  return listings.length;
+    .take(LEGACY_COUNT_SAFETY_LIMIT + 1);
+  if (listings.length > LEGACY_COUNT_SAFETY_LIMIT) {
+    throw new Error('İlan sayacınız hazırlanıyor. Lütfen kısa süre sonra tekrar deneyin.');
+  }
+  return listings;
+}
+
+async function activeListingCountsFor(ctx: QueryCtx | MutationCtx, player: Doc<'players'>) {
+  const stored = await listingSellerCounts(ctx, player._id);
+  if (stored) return stored;
+  // Yalnızca migration tamamlanana kadarki eski kayıt uyumluluğu. Kalıcı yol
+  // listingSellerStats tablosudur ve herhangi bir ilan sayısı sınırı taşımaz.
+  const listings = await legacyActiveListingsFor(ctx, player._id);
+  return {
+    activePersonalCount: listings.filter((listing) => !listingUsesGalleryQuota(listing, player._id)).length,
+    activeGalleryCount: listings.filter((listing) => listingUsesGalleryQuota(listing, player._id)).length,
+    activeConsignmentCount: listings.filter((listing) => Boolean(listing.consignedById)).length,
+  };
 }
 
 // İlan Ver ekranı için: bu oyuncunun bir sonraki ilanı ücretli mi, ne kadar?
 export const feePreview = query({
-  args: { price: v.optional(v.number()) },
+  args: { price: v.optional(v.number()), withGallery: v.optional(v.boolean()) },
+  returns: v.union(
+    v.null(),
+    v.object({
+      isGallery: v.boolean(),
+      usesGalleryQuota: v.boolean(),
+      activeCount: v.number(),
+      freeQuota: v.number(),
+      freeRemaining: v.number(),
+      galleryLimit: v.number(),
+      atLimit: v.boolean(),
+      feeRate: v.number(),
+      fee: v.number(),
+    }),
+  ),
   handler: async (ctx, args) => {
     const player = await currentPlayer(ctx);
     if (!player) return null;
-    const activeCount = await activeListingCountFor(ctx, player._id);
-    // Galeri sahibi: kişisel ücretsiz kota yerine galeri envanter kapasitesine bağlı.
-    if (player.gallery) {
+    const counts = await activeListingCountsFor(ctx, player);
+    const usesGalleryQuota = Boolean(player.gallery) && args.withGallery !== false;
+    if (player.gallery && usesGalleryQuota) {
+      const activeCount = counts.activeGalleryCount;
       const limit = galleryListingLimit(player);
       return {
         isGallery: true,
+        usesGalleryQuota: true,
         activeCount,
         freeQuota: limit,
         freeRemaining: Math.max(0, limit - activeCount),
@@ -92,8 +154,10 @@ export const feePreview = query({
         fee: 0,
       };
     }
+    const activeCount = counts.activePersonalCount;
     return {
-      isGallery: false,
+      isGallery: Boolean(player.gallery),
+      usesGalleryQuota: false,
       activeCount,
       freeQuota: LISTING_FREE_QUOTA,
       freeRemaining: Math.max(0, LISTING_FREE_QUOTA - activeCount),
@@ -108,6 +172,7 @@ export const feePreview = query({
 // Piyasadaki aktif ilanlar (öne çıkanlar üstte). Reaktif canlı akış.
 export const listActive = query({
   args: {},
+  returns: v.array(clientListingValidator),
   handler: async (ctx) => {
     // Zaman istemciden argüman olarak alınmaz: argüman sorgu anahtarının parçası
     // olduğu için her dakika tüm istemcilerde eşzamanlı cache-miss doğuruyordu.
@@ -115,17 +180,19 @@ export const listActive = query({
     // istemci `promotionExpiresAt` ile rozeti yerel olarak tazeler.
     const now = Date.now();
     const viewer = await currentPlayer(ctx);
-    const blockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id) : new Set<string>();
-    const listings = (await ctx.db
+    const rows = await ctx.db
       .query('listings')
       .withIndex('by_status', (q) => q.eq('status', 'active'))
-      .take(LIST_LIMIT)).filter((listing) => !blockedIds.has(listing.sellerId));
+      .take(LIST_LIMIT);
+    const blockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id, rows.map((listing) => listing.sellerId)) : new Set<string>();
+    const listings = rows.filter((listing) => !blockedIds.has(listing.sellerId));
 
 
+    const favoriteIds = await favoriteListingIdsFor(ctx, viewer, listings.map((listing) => listing.gameId));
     const clientListings = await Promise.all(
       listings.map(async (l) => {
         const promoted = Boolean(l.featuredUntil && l.featuredUntil > now);
-        const client = await toClientListing(ctx, l);
+        const client = await toClientListing(ctx, l, undefined, false, undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(l.gameId));
         return { ...client, featured: Boolean(client.featured) || promoted };
       })
     );
@@ -138,55 +205,196 @@ export const listActive = query({
   },
 });
 
-// Tüm aktif ilanlar içinde arama yapar (istemcide 100 ile sınırlanmamak için).
+// Ücretli/ödüllü öne çıkarmalar normal fiyat sayfalamasından bağımsız okunur.
+// Böylece düşük fiyatlı bir ilan sonraki fiyat sayfasında kalsa bile promosyonu
+// boyunca ilk ekranda gösterilebilir. Süre bitişi istemcide de canlı doğrulanır.
+export const listActivePromoted = query({
+  args: {},
+  returns: v.array(clientListingValidator),
+  handler: async (ctx) => {
+    const now = Date.now();
+    const viewer = await currentPlayer(ctx);
+    const rows = await ctx.db
+      .query('listings')
+      .withIndex('by_status_featuredUntil', (q) => q.eq('status', 'active').gt('featuredUntil', now))
+      .order('desc')
+      .take(PROMOTED_LIST_LIMIT);
+    const blockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id, rows.map((listing) => listing.sellerId)) : new Set<string>();
+    const visible = rows.filter((listing) => !blockedIds.has(listing.sellerId));
+    const catalogPhotos = await resolveListingCatalogPhotos(ctx, visible, LIST_CARD_PHOTO_LIMIT);
+    const favoriteIds = await favoriteListingIdsFor(ctx, viewer, visible.map((listing) => listing.gameId));
+    return await Promise.all(
+      visible
+        .map(async (listing) => ({
+          ...(await toClientListing(ctx, listing, undefined, false, listing.model3d ? catalogPhotos.get(listing.model3d) : undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(listing.gameId))),
+          featured: true,
+        })),
+    );
+  },
+});
+
+// Ana ilan akışının ilk ekranı fiyat sırasındaki tek bir kategoriye (ör. pahalı
+// teknelere) sıkışmasın diye her kategoriden sınırlı bir örneklem döndürür.
+// Seed yalnızca hangi uçtan örnek alınacağını değiştirir; son karıştırma istemcide
+// yapılır ve ekrana her yeniden girişte yenilenir.
+export const listActiveRecommended = query({
+  args: { seed: v.number() },
+  returns: v.array(clientListingValidator),
+  handler: async (ctx, args) => {
+    const viewer = await currentPlayer(ctx);
+    const batches = await Promise.all(RECOMMENDED_CATEGORIES.map((category, index) => {
+      const direction = ((Math.abs(Math.trunc(args.seed)) >>> (index % 24)) & 1) === 0 ? 'asc' : 'desc';
+      return ctx.db
+        .query('listings')
+        .withIndex('by_status_category', (q) => q.eq('status', 'active').eq('category', category))
+        .order(direction)
+        .take(RECOMMENDED_PER_CATEGORY);
+    }));
+    const candidates = batches.flat();
+    const blockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id, candidates.map((listing) => listing.sellerId)) : new Set<string>();
+    const visible = candidates.filter((listing) => !blockedIds.has(listing.sellerId));
+    const catalogPhotos = await resolveListingCatalogPhotos(ctx, visible, LIST_CARD_PHOTO_LIMIT);
+    const favoriteIds = await favoriteListingIdsFor(ctx, viewer, visible.map((listing) => listing.gameId));
+    return Promise.all(visible.map((listing) =>
+      toClientListing(ctx, listing, undefined, false, listing.model3d ? catalogPhotos.get(listing.model3d) : undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(listing.gameId))));
+  },
+});
+
+// Ana sayfadaki Hurdalık bölümü genel öneri örneklemine bağlı değildir. Aktif
+// hurda ilanlarını doğrudan kendi indeksinden okur; böylece "Tümünü Gör"de var
+// olan bir araç ana sayfada yanlışlıkla boş görünmez.
+export const listActiveScrapShowcase = query({
+  args: {},
+  returns: v.array(clientListingValidator),
+  handler: async (ctx) => {
+    const viewer = await currentPlayer(ctx);
+    const rows = await ctx.db
+      .query('listings')
+      .withIndex('by_status_category', (q) => q.eq('status', 'active').eq('category', 'scrap'))
+      .order('desc')
+      .take(8);
+    const blockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id, rows.map((listing) => listing.sellerId)) : new Set<string>();
+    const visible = rows.filter((listing) => !blockedIds.has(listing.sellerId));
+    const catalogPhotos = await resolveListingCatalogPhotos(ctx, visible, LIST_CARD_PHOTO_LIMIT);
+    const favoriteIds = await favoriteListingIdsFor(ctx, viewer, visible.map((listing) => listing.gameId));
+    return Promise.all(visible.map((listing) =>
+      toClientListing(ctx, listing, undefined, false, listing.model3d ? catalogPhotos.get(listing.model3d) : undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(listing.gameId))));
+  },
+});
+
+function listingSearchParts(listing: Doc<'listings'>) {
+  return [
+    listing.gameId, listing.vehicleGameId, listing.title, listing.brand, listing.model,
+    listing.trim, listing.year, listing.mileage, listing.fuel, listing.transmission,
+    listing.color, listing.categoryLabel, listing.bodyType, listing.location,
+    listing.sellerName, listing.galleryName, listing.specialName, listing.serialNumber,
+  ];
+}
+
+function listingSearchScore(listing: Doc<'listings'>, query: string) {
+  const normalized = normalizeSearchText(query);
+  const id = normalizeSearchText(listing.gameId);
+  const title = normalizeSearchText(listing.title ?? `${listing.brand} ${listing.model} ${listing.trim}`);
+  if (id === normalized) return 1_000;
+  if (title === normalized) return 500;
+  if (title.startsWith(normalized)) return 250;
+  if (normalizeSearchText(`${listing.brand} ${listing.model}`).startsWith(normalized)) return 150;
+  return 0;
+}
+
+// Tüm aktif ilanlar içinde; Türkçe karakterlerden ve kelime sırasından bağımsız
+// arama yapar. Tam ilan numarası ve başlık eşleşmeleri en üste alınır.
 export const searchGlobal = query({
   args: { query: v.string() },
+  returns: v.array(clientListingValidator),
   handler: async (ctx, args) => {
-    const q = args.query.trim().toLowerCase();
-    if (!q) return [];
+    const rawQuery = args.query.trim();
+    const normalizedQuery = normalizeSearchText(rawQuery);
+    if (!normalizedQuery) return [];
     const viewer = await currentPlayer(ctx);
-    const blockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id) : new Set<string>();
-
-    const matchingRows = await ctx.db
-      .query('listings')
-      .withSearchIndex('search_all', (q) => q.search('searchTokens', args.query).eq('status', 'active'))
-      .take(200);
-
-    const matching = matchingRows.filter(l => !blockedIds.has(l.sellerId)).slice(0, 100);
-
     const now = Date.now();
+
+    const exactRows = await Promise.all([...new Set([rawQuery, rawQuery.toLocaleUpperCase('tr-TR')])].map((gameId) =>
+      ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', gameId)).unique(),
+    ));
+    const exactBlockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id, exactRows.filter((listing): listing is NonNullable<typeof listing> => Boolean(listing)).map((listing) => listing.sellerId)) : new Set<string>();
+    const exactMatch = exactRows.find((listing) => listing?.status === 'active' && !exactBlockedIds.has(listing.sellerId));
+    if (exactMatch) {
+      const favoriteIds = await favoriteListingIdsFor(ctx, viewer, [exactMatch.gameId]);
+      const client = await toClientListing(ctx, exactMatch, undefined, false, undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(exactMatch.gameId));
+      return [{ ...client, featured: Boolean(client.featured) || Boolean(exactMatch.featuredUntil && exactMatch.featuredUntil > now) }];
+    }
+
+    const searchQueries = [...new Set([rawQuery.toLocaleLowerCase('tr-TR'), normalizedQuery])];
+    const searchBatches = await Promise.all(searchQueries.map((searchQuery) => ctx.db
+        .query('listings')
+        .withSearchIndex('search_all', (q) => q.search('searchTokens', searchQuery).eq('status', 'active'))
+        .take(150)));
+    const blockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id, searchBatches.flat().map((listing) => listing.sellerId)) : new Set<string>();
+    const uniqueRows = new Map<string, Doc<'listings'>>();
+    for (const listing of searchBatches.flat()) {
+      if (listing.status === 'active' && !blockedIds.has(listing.sellerId) && matchesSmartSearch(listingSearchParts(listing), rawQuery)) {
+        uniqueRows.set(listing._id, listing);
+      }
+    }
+    const matching = [...uniqueRows.values()]
+      .sort((a, b) => listingSearchScore(b, rawQuery) - listingSearchScore(a, rawQuery) || b.publishedAt - a.publishedAt)
+      .slice(0, 100);
+
+    const favoriteIds = await favoriteListingIdsFor(ctx, viewer, matching.map((listing) => listing.gameId));
     return Promise.all(
       matching.map(async (l) => {
         const promoted = Boolean(l.featuredUntil && l.featuredUntil > now);
-        const client = await toClientListing(ctx, l);
+        const client = await toClientListing(ctx, l, undefined, false, undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(l.gameId));
         return { ...client, featured: Boolean(client.featured) || promoted };
       })
     );
   }
 });
 
-// Sonsuz kaydırma için sayfalı aktif ilanlar (ölçek: her istemci 250 değil, sayfa sayfa
-// yükler). En yeni ilan önce (creation desc). "Öne çıkan önce" sıralaması istemcide
-// yüklenmiş küme üzerinde uygulanır (sortListings). Engellenen satıcılar sayfadan düşülür.
+const listingSortValidator = v.union(
+  v.literal('recommended'),
+  v.literal('newest'),
+  v.literal('priceLow'),
+  v.literal('priceHigh'),
+);
+
+function selectedLocationValues(locationQuery?: string): string[] | undefined {
+  const selected = locationQuery?.trim();
+  if (!selected) return undefined;
+  if (!provinces.includes(selected)) return [selected];
+  return [selected, ...districtsFor(selected).map((district) => `${selected}, ${district}`)];
+}
+
+// Sonsuz kaydırma için sayfalı aktif ilanlar. Açık fiyat ve tarih
+// sıralamaları indeks üzerinde, sayfalama yapılmadan önce uygulanır. Böylece
+// sonraki sayfadaki daha ucuz/yeni bir ilan ilk sayfanın arkasında kalmaz.
 export const listActivePaged = query({
   args: {
     paginationOpts: paginationOptsValidator,
+    sort: v.optional(listingSortValidator),
     minPrice: v.optional(v.number()),
     maxPrice: v.optional(v.number()),
     category: v.optional(v.string()),
     brands: v.optional(v.array(v.string())),
     models: v.optional(v.array(v.string())),
+    locationQuery: v.optional(v.string()),
   },
+  returns: paginationResultValidator(clientListingValidator),
   handler: async (ctx, args) => {
     const now = Date.now();
     const viewer = await currentPlayer(ctx);
-    const blockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id) : new Set<string>();
     const category = args.category && args.category !== 'all' ? args.category : undefined;
     const brand = args.brands?.length === 1 ? args.brands[0] : undefined;
     const model = args.models?.length === 1 ? args.models[0] : undefined;
     const minPrice = args.minPrice;
     const maxPrice = args.maxPrice;
-    const indexedQuery = category && brand && model
+    const locationValues = selectedLocationValues(args.locationQuery);
+    const exactLocation = locationValues?.length === 1 ? locationValues[0] : undefined;
+    const sort = args.sort ?? 'recommended';
+    const priceOrder = sort === 'priceLow' ? 'asc' : 'desc';
+    const isPriceSort = sort === 'priceLow' || sort === 'priceHigh';
+    const priceQuery = category && brand && model
       ? ctx.db.query('listings').withIndex('by_status_and_category_and_brand_and_model_and_price', (q) => {
           const range = q.eq('status', 'active').eq('category', category).eq('brand', brand).eq('model', model);
           if (minPrice !== undefined && maxPrice !== undefined) return range.gte('price', minPrice).lte('price', maxPrice);
@@ -202,6 +410,14 @@ export const listActivePaged = query({
             if (maxPrice !== undefined) return range.lte('price', maxPrice);
             return range;
           })
+        : category && model
+          ? ctx.db.query('listings').withIndex('by_status_and_category_and_model_and_price', (q) => {
+              const range = q.eq('status', 'active').eq('category', category).eq('model', model);
+              if (minPrice !== undefined && maxPrice !== undefined) return range.gte('price', minPrice).lte('price', maxPrice);
+              if (minPrice !== undefined) return range.gte('price', minPrice);
+              if (maxPrice !== undefined) return range.lte('price', maxPrice);
+              return range;
+            })
         : brand && model
           ? ctx.db.query('listings').withIndex('by_status_and_brand_and_model_and_price', (q) => {
               const range = q.eq('status', 'active').eq('brand', brand).eq('model', model);
@@ -231,9 +447,17 @@ export const listActivePaged = query({
                     const range = q.eq('status', 'active').eq('model', model);
                     if (minPrice !== undefined && maxPrice !== undefined) return range.gte('price', minPrice).lte('price', maxPrice);
                     if (minPrice !== undefined) return range.gte('price', minPrice);
-                    if (maxPrice !== undefined) return range.lte('price', maxPrice);
-                    return range;
-                  })
+                  if (maxPrice !== undefined) return range.lte('price', maxPrice);
+                  return range;
+                })
+                : exactLocation
+                  ? ctx.db.query('listings').withIndex('by_status_and_location_and_price', (q) => {
+                      const range = q.eq('status', 'active').eq('location', exactLocation);
+                      if (minPrice !== undefined && maxPrice !== undefined) return range.gte('price', minPrice).lte('price', maxPrice);
+                      if (minPrice !== undefined) return range.gte('price', minPrice);
+                      if (maxPrice !== undefined) return range.lte('price', maxPrice);
+                      return range;
+                    })
                 : ctx.db.query('listings').withIndex('by_status_price', (q) => {
                     const range = q.eq('status', 'active');
                     if (minPrice !== undefined && maxPrice !== undefined) return range.gte('price', minPrice).lte('price', maxPrice);
@@ -242,25 +466,79 @@ export const listActivePaged = query({
                     return range;
                   });
 
-    const result = await indexedQuery
-      .filter((q) => {
-        const conditions = [];
-        if (args.brands && args.brands.length > 1) {
-          conditions.push(q.or(...args.brands.map((b) => q.eq(q.field('brand'), b))));
-        }
-        if (args.models && args.models.length > 1) {
-          conditions.push(q.or(...args.models.map((m) => q.eq(q.field('model'), m))));
-        }
-        return conditions.length > 0 ? q.and(...conditions) : q.eq(q.field('status'), 'active');
-      })
-      .order('desc')
-      .paginate(args.paginationOpts);
+    const newestUsesLocationIndex = Boolean(exactLocation && !category && !brand && !model);
+    const newestBase = category && brand && model
+      ? ctx.db.query('listings').withIndex('by_status_and_category_and_brand_and_model_and_publishedAt', (q) =>
+          q.eq('status', 'active').eq('category', category).eq('brand', brand).eq('model', model))
+      : category && brand
+        ? ctx.db.query('listings').withIndex('by_status_and_category_and_brand_and_publishedAt', (q) =>
+            q.eq('status', 'active').eq('category', category).eq('brand', brand))
+        : category && model
+          ? ctx.db.query('listings').withIndex('by_status_and_category_and_model_and_publishedAt', (q) =>
+              q.eq('status', 'active').eq('category', category).eq('model', model))
+          : brand && model
+            ? ctx.db.query('listings').withIndex('by_status_and_brand_and_model_and_publishedAt', (q) =>
+                q.eq('status', 'active').eq('brand', brand).eq('model', model))
+            : category
+              ? ctx.db.query('listings').withIndex('by_status_and_category_and_publishedAt', (q) =>
+                  q.eq('status', 'active').eq('category', category))
+              : brand
+                ? ctx.db.query('listings').withIndex('by_status_and_brand_and_publishedAt', (q) =>
+                    q.eq('status', 'active').eq('brand', brand))
+                : model
+                  ? ctx.db.query('listings').withIndex('by_status_and_model_and_publishedAt', (q) =>
+                      q.eq('status', 'active').eq('model', model))
+                  : newestUsesLocationIndex
+                    ? ctx.db.query('listings').withIndex('by_status_and_location_and_publishedAt', (q) =>
+                        q.eq('status', 'active').eq('location', exactLocation!))
+                    : ctx.db.query('listings').withIndex('by_status_and_publishedAt', (q) => q.eq('status', 'active'));
 
+    const newestHasResidualFilters = Boolean(
+      (args.brands?.length ?? 0) > 1
+      || (args.models?.length ?? 0) > 1
+      || (locationValues?.length && !newestUsesLocationIndex)
+      || minPrice !== undefined
+      || maxPrice !== undefined,
+    );
+    const newestQuery = (newestHasResidualFilters
+      ? newestBase.filter((q) => {
+          const conditions = [];
+          if ((args.brands?.length ?? 0) > 1) conditions.push(q.or(...args.brands!.map((b) => q.eq(q.field('brand'), b))));
+          if ((args.models?.length ?? 0) > 1) conditions.push(q.or(...args.models!.map((m) => q.eq(q.field('model'), m))));
+          if (locationValues?.length && !newestUsesLocationIndex) conditions.push(q.or(...locationValues.map((location) => q.eq(q.field('location'), location))));
+          if (minPrice !== undefined) conditions.push(q.gte(q.field('price'), minPrice));
+          if (maxPrice !== undefined) conditions.push(q.lte(q.field('price'), maxPrice));
+          return q.and(...conditions);
+        })
+      : newestBase).order('desc');
+
+    const result = isPriceSort
+        ? await priceQuery
+          .filter((q) => {
+            const conditions = [];
+            if (args.brands && args.brands.length > 1) {
+              conditions.push(q.or(...args.brands.map((b) => q.eq(q.field('brand'), b))));
+            }
+            if (args.models && args.models.length > 1) {
+              conditions.push(q.or(...args.models.map((m) => q.eq(q.field('model'), m))));
+            }
+            if (locationValues?.length && !(exactLocation && !category && !brand && !model)) {
+              conditions.push(q.or(...locationValues.map((location) => q.eq(q.field('location'), location))));
+            }
+            return conditions.length > 0 ? q.and(...conditions) : q.eq(q.field('status'), 'active');
+          })
+          .order(priceOrder)
+          .paginate(args.paginationOpts)
+        : await newestQuery.paginate(args.paginationOpts);
+
+    const blockedIds = viewer ? await blockedPlayerIds(ctx, viewer._id, result.page.map((listing) => listing.sellerId)) : new Set<string>();
     const visible = result.page.filter((listing) => !blockedIds.has(listing.sellerId));
+    const catalogPhotos = await resolveListingCatalogPhotos(ctx, visible, LIST_CARD_PHOTO_LIMIT);
+    const favoriteIds = await favoriteListingIdsFor(ctx, viewer, visible.map((listing) => listing.gameId));
     const page = await Promise.all(
       visible.map(async (l) => {
         const promoted = Boolean(l.featuredUntil && l.featuredUntil > now);
-        const client = await toClientListing(ctx, l);
+        const client = await toClientListing(ctx, l, undefined, false, l.model3d ? catalogPhotos.get(l.model3d) : undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(l.gameId));
         return { ...client, featured: Boolean(client.featured) || promoted };
       }),
     );
@@ -275,6 +553,7 @@ export const listBySellerPaged = query({
     brand: v.optional(v.string()),
     collection: v.optional(v.string()),
   },
+  returns: paginationResultValidator(clientListingValidator),
   handler: async (ctx, args) => {
     const now = Date.now();
     const result = await (args.brand && args.brand !== 'Tümü'
@@ -293,10 +572,11 @@ export const listBySellerPaged = query({
       .order('desc')
       .paginate(args.paginationOpts);
 
+    const catalogPhotos = await resolveListingCatalogPhotos(ctx, result.page);
     const page = await Promise.all(
       result.page.map(async (l) => {
         const promoted = Boolean(l.featuredUntil && l.featuredUntil > now);
-        const client = await toClientListing(ctx, l);
+        const client = await toClientListing(ctx, l, undefined, false, l.model3d ? catalogPhotos.get(l.model3d) : undefined);
         return { ...client, featured: Boolean(client.featured) || promoted };
       }),
     );
@@ -306,6 +586,7 @@ export const listBySellerPaged = query({
 
 export const sellerBrands = query({
   args: { sellerId: v.string() },
+  returns: v.array(v.string()),
   handler: async (ctx, args) => {
     const listings = await ctx.db
       .query('listings')
@@ -318,22 +599,147 @@ export const sellerBrands = query({
   }
 });
 
+// Galeri profilindeki toplam, istemcinin o ana kadar yüklediği sayfa uzunluğuna
+// bağlı olmamalı. Galeri kapasitesi 105'in altında olsa da gelecekteki ek slotlara
+// pay bırakmak için sorgu sabit ve güvenli bir üst sınırla çalışır.
+export const sellerActiveCount = query({
+  args: {
+    sellerId: v.string(),
+    brand: v.optional(v.string()),
+    collection: v.optional(v.string()),
+  },
+  returns: v.number(),
+  handler: async (ctx, args) => {
+    const rows = await (args.brand && args.brand !== 'Tümü'
+      ? ctx.db.query('listings').withIndex('by_sellerId_and_status_and_brand', (q) => q.eq('sellerId', args.sellerId).eq('status', 'active').eq('brand', args.brand!))
+      : ctx.db.query('listings').withIndex('by_seller_status', (q) => q.eq('sellerId', args.sellerId).eq('status', 'active')))
+      .take(500);
+    return rows.filter((listing) => {
+      if (args.collection === 'consignment') return listing.consignedById !== undefined;
+      if (args.collection === 'rare') return listing.rarity !== undefined && listing.rarity !== 'standard';
+      return true;
+    }).length;
+  },
+});
+
 // Aktif ilanların toplam sayısı (başlıkta "X ilan bulundu" için — sayfalamadan bağımsız).
 export const activeCount = query({
   args: {},
+  returns: v.number(),
   handler: async (ctx) => {
+    // Her ilan açılıp kapandığında aynı transaction içinde güncellenen küçük
+    // marka/model özetini kullan. Böylece yalnızca başlıktaki sayı için binlerce
+    // büyük ilan belgesini tekrar tekrar okumayız.
     const rows = await ctx.db
-      .query('listings')
-      .withIndex('by_status', (q) => q.eq('status', 'active'))
-      // Başlık sayacı için sınırsız belge okumak yerine maliyeti kesin olarak sınırla.
-      // 5000 üzerindeki pazarlarda arayüz "5000+" gösterebilir.
-      .take(5001);
-    return rows.length;
+      .query('marketAggregations')
+      .withIndex('by_brand_model')
+      .take(5000);
+    return rows.reduce((sum, row) => sum + row.count, 0);
+  },
+});
+
+// Filtre ekranındaki sonuç sayısı, istemcinin o ana kadar yüklediği sayfaya değil
+// aktif pazar verisine dayanır. 5000 üzeri için arayüz mevcut `5000+` davranışını
+// korur; okuma maliyeti bu nedenle kesin biçimde sınırlıdır.
+export const activeFilteredCount = query({
+  args: {
+    minPrice: v.optional(v.number()),
+    maxPrice: v.optional(v.number()),
+    category: v.optional(v.string()),
+    brands: v.optional(v.array(v.string())),
+    models: v.optional(v.array(v.string())),
+    locationQuery: v.optional(v.string()),
+  },
+  returns: v.number(),
+  handler: async (ctx, args) => {
+    const category = args.category && args.category !== 'all' ? args.category : undefined;
+    const brand = args.brands?.length === 1 ? args.brands[0] : undefined;
+    const model = args.models?.length === 1 ? args.models[0] : undefined;
+    const locationQuery = args.locationQuery?.trim();
+    const minPrice = args.minPrice;
+    const maxPrice = args.maxPrice;
+
+    // Kategori/marka/model sayaçları zaten ilan yaşam döngüsüyle birlikte
+    // tutuluyor. Fiyat veya konum yoksa büyük listings belgelerine hiç dokunma.
+    if (!locationQuery && minPrice === undefined && maxPrice === undefined) {
+      const summaries = await ctx.db
+        .query('marketAggregations')
+        .withIndex('by_brand_model')
+        .take(5000);
+      return summaries
+        .filter((row) => (
+          (!category || (row.category ?? 'automobile') === category)
+          && (!args.brands?.length || args.brands.includes(row.brand))
+          && (!args.models?.length || args.models.includes(row.model))
+        ))
+        .reduce((sum, row) => sum + row.count, 0);
+    }
+
+    const rows = locationQuery
+      ? await ctx.db
+          .query('listings')
+          .withSearchIndex('search_location', (q) => q.search('location', locationQuery).eq('status', 'active'))
+          .take(5001)
+      : category && brand && model
+        ? await ctx.db.query('listings').withIndex('by_status_and_category_and_brand_and_model_and_price', (q) => {
+            const range = q.eq('status', 'active').eq('category', category).eq('brand', brand).eq('model', model);
+            if (minPrice !== undefined && maxPrice !== undefined) return range.gte('price', minPrice).lte('price', maxPrice);
+            if (minPrice !== undefined) return range.gte('price', minPrice);
+            if (maxPrice !== undefined) return range.lte('price', maxPrice);
+            return range;
+          }).take(5001)
+        : category && brand
+          ? await ctx.db.query('listings').withIndex('by_status_and_category_and_brand_and_price', (q) => {
+              const range = q.eq('status', 'active').eq('category', category).eq('brand', brand);
+              if (minPrice !== undefined && maxPrice !== undefined) return range.gte('price', minPrice).lte('price', maxPrice);
+              if (minPrice !== undefined) return range.gte('price', minPrice);
+              if (maxPrice !== undefined) return range.lte('price', maxPrice);
+              return range;
+            }).take(5001)
+          : brand && model
+            ? await ctx.db.query('listings').withIndex('by_status_and_brand_and_model_and_price', (q) => {
+                const range = q.eq('status', 'active').eq('brand', brand).eq('model', model);
+                if (minPrice !== undefined && maxPrice !== undefined) return range.gte('price', minPrice).lte('price', maxPrice);
+                if (minPrice !== undefined) return range.gte('price', minPrice);
+                if (maxPrice !== undefined) return range.lte('price', maxPrice);
+                return range;
+              }).take(5001)
+            : category
+              ? await ctx.db.query('listings').withIndex('by_status_and_category_and_price', (q) => {
+                  const range = q.eq('status', 'active').eq('category', category);
+                  if (minPrice !== undefined && maxPrice !== undefined) return range.gte('price', minPrice).lte('price', maxPrice);
+                  if (minPrice !== undefined) return range.gte('price', minPrice);
+                  if (maxPrice !== undefined) return range.lte('price', maxPrice);
+                  return range;
+                }).take(5001)
+              : brand
+                ? await ctx.db.query('listings').withIndex('by_status_and_brand_and_price', (q) => {
+                    const range = q.eq('status', 'active').eq('brand', brand);
+                    if (minPrice !== undefined && maxPrice !== undefined) return range.gte('price', minPrice).lte('price', maxPrice);
+                    if (minPrice !== undefined) return range.gte('price', minPrice);
+                    if (maxPrice !== undefined) return range.lte('price', maxPrice);
+                    return range;
+                  }).take(5001)
+                : await ctx.db.query('listings').withIndex('by_status_price', (q) => {
+                    const range = q.eq('status', 'active');
+                    if (minPrice !== undefined && maxPrice !== undefined) return range.gte('price', minPrice).lte('price', maxPrice);
+                    if (minPrice !== undefined) return range.gte('price', minPrice);
+                    if (maxPrice !== undefined) return range.lte('price', maxPrice);
+                    return range;
+                  }).take(5001);
+    return rows.filter((listing) => (
+      (!category || (listing.category ?? 'automobile') === category)
+      && (!args.brands?.length || args.brands.includes(listing.brand))
+      && (!args.models?.length || args.models.includes(listing.model))
+      && (minPrice === undefined || listing.price >= minPrice)
+      && (maxPrice === undefined || listing.price <= maxPrice)
+    )).length;
   },
 });
 
 export const get = query({
   args: { gameId: v.string() },
+  returns: v.union(v.null(), clientListingValidator),
   handler: async (ctx, args) => {
     const listing = await ctx.db
       .query('listings')
@@ -342,7 +748,7 @@ export const get = query({
     if (!listing || listing.status !== 'active') return null;
     const viewer = await currentPlayer(ctx);
     if (viewer && listing.sellerType === 'player') {
-      const blockedIds = await blockedPlayerIds(ctx, viewer._id);
+      const blockedIds = await blockedPlayerIds(ctx, viewer._id, [listing.sellerId]);
       if (blockedIds.has(listing.sellerId)) return null;
     }
     return await toClientListing(ctx, listing, undefined, true);
@@ -352,6 +758,7 @@ export const get = query({
 // Kapalı/satılmış olsa da ilanı döndürür (SATILDI ekranı için).
 export const getAny = query({
   args: { gameId: v.string() },
+  returns: v.union(v.null(), clientListingValidator),
   handler: async (ctx, args) => {
     const listing = await ctx.db
       .query('listings')
@@ -359,21 +766,50 @@ export const getAny = query({
       .unique();
     if (!listing) return null;
     const viewer = await currentPlayer(ctx);
-    if (viewer && listing.sellerType === 'player' && (await blockedPlayerIds(ctx, viewer._id)).has(listing.sellerId)) return null;
+    if (viewer && listing.sellerType === 'player' && (await blockedPlayerIds(ctx, viewer._id, [listing.sellerId])).has(listing.sellerId)) return null;
     const client = await toClientListing(ctx, listing, undefined, true);
-    return { ...client, status: listing.status };
+    if (listing.status === 'active') {
+      return { ...client, status: listing.status, availabilityStatus: 'active' as const };
+    }
+    const sale = await ctx.db
+      .query('transactions')
+      .withIndex('by_listing_completedAt', (q) => q.eq('listingGameId', listing.gameId))
+      .order('desc')
+      .first();
+    return {
+      ...client,
+      status: listing.status,
+      availabilityStatus: sale ? ('sold' as const) : ('removed' as const),
+    };
   },
 });
 
-export const mine = query({
-  args: {},
-  handler: async (ctx) => {
+export const minePaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(clientListingValidator),
+  handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
-    const listings = await ctx.db
+    const result = await ctx.db
       .query('listings')
       .withIndex('by_seller_status', (q) => q.eq('sellerId', player._id).eq('status', 'active'))
-      .take(100);
-    return await Promise.all(listings.map((l) => toClientListing(ctx, l)));
+      .order('desc')
+      .paginate(args.paginationOpts);
+    return { ...result, page: await Promise.all(result.page.map((l) => toClientListing(ctx, l))) };
+  },
+});
+
+export const myActiveCounts = query({
+  args: {},
+  returns: v.object({ personal: v.number(), gallery: v.number(), consignment: v.number(), total: v.number() }),
+  handler: async (ctx) => {
+    const player = await requirePlayer(ctx);
+    const counts = await activeListingCountsFor(ctx, player);
+    return {
+      personal: counts.activePersonalCount,
+      gallery: counts.activeGalleryCount,
+      consignment: counts.activeConsignmentCount,
+      total: counts.activePersonalCount + counts.activeGalleryCount,
+    };
   },
 });
 
@@ -383,13 +819,13 @@ export const generateUploadUrl = mutation({
   handler: async (ctx) => {
     const player = await requirePlayer(ctx);
     const now = Date.now();
-    const recent = await ctx.db
+    const active = await ctx.db
       .query('listingUploadIntents')
-      .withIndex('by_player_and_expiresAt', (q) => q.eq('playerId', player._id).gte('expiresAt', now - 24 * 60 * 60 * 1000 + UPLOAD_INTENT_TTL_MS))
-      .order('desc')
-      .take(LISTING_UPLOAD_DAILY_LIMIT + 1);
-    if (recent.length >= LISTING_UPLOAD_DAILY_LIMIT) throw new Error('Günlük fotoğraf yükleme sınırına ulaşıldı. Daha sonra tekrar deneyin.');
-    if (recent.filter((intent) => intent.expiresAt > now && !intent.usedAt).length >= LISTING_UPLOAD_CONCURRENT_LIMIT) {
+      .withIndex('by_player_and_usedAt_and_expiresAt', (q) =>
+        q.eq('playerId', player._id).eq('usedAt', undefined).gt('expiresAt', now),
+      )
+      .take(LISTING_UPLOAD_CONCURRENT_LIMIT);
+    if (active.length >= LISTING_UPLOAD_CONCURRENT_LIMIT) {
       throw new Error('Çok fazla eşzamanlı fotoğraf yüklemesi var. Mevcut yüklemeleri tamamlayın.');
     }
     const token = crypto.randomUUID();
@@ -461,10 +897,12 @@ export const create = mutation({
       throw new Error('İlan beyanında “Hasarlı” parça seçilemez. Hasarlı aracı önce tamir ettirin.');
     }
 
-    const activeCount = await activeListingCountFor(ctx, player._id);
+    const counts = await activeListingCountsFor(ctx, player);
+    const withGallery = Boolean(player.gallery) && args.withGallery !== false;
+    const activeCount = withGallery ? counts.activeGalleryCount : counts.activePersonalCount;
     let listingFee = 0;
-    if (player.gallery) {
-      // Galeri sahibi yalnızca galeri kapasitesi kadar ilan tutabilir (kişisel kota yok).
+    if (withGallery) {
+      // Galeri markalı ilanlar yalnızca galeri kapasitesinden düşer.
       const limit = galleryListingLimit(player);
       if (activeCount >= limit) {
         throw new Error(
@@ -472,7 +910,7 @@ export const create = mutation({
         );
       }
     } else {
-      // Galeri olmayan oyuncu: ilk LISTING_FREE_QUOTA ücretsiz, fazlası ücretli.
+      // Galerisiz ilanlar, oyuncunun galerisi olsa da kişisel kotadan düşer.
       listingFee = listingFeeFor(activeCount, args.price);
       if (listingFee > 0) {
         if (availableBalance(player) < listingFee) {
@@ -481,18 +919,18 @@ export const create = mutation({
             `İlk ${LISTING_FREE_QUOTA} aktif ilan ücretsizdir; kullanılabilir bakiyeniz yetersiz.`,
           );
         }
-        await ctx.db.patch(player._id, { balance: player.balance - listingFee });
+        await patchPlayerWithMetrics(ctx, player, { balance: player.balance - listingFee });
       }
     }
     // Galeri sahibi "galerisiz" seçtiyse ilan galeri markası taşımaz.
-    const hideGallery = Boolean(player.gallery) && args.withGallery === false;
+    const hideGallery = Boolean(player.gallery) && !withGallery;
 
     // Rapor paylaşılacaksa gizli durum kaydını hazırla (yoksa deterministik üret).
     if (args.inspectionShared) await ensureVehicleCondition(ctx, vehicle);
 
     const gameId = `player-${crypto.randomUUID()}`;
     await incrementMarketCount(ctx, vehicle.brand, vehicle.model, 1, vehicle.category);
-    await ctx.db.insert('listings', {
+    const listingId = await ctx.db.insert('listings', {
       gameId,
       vehicleGameId: vehicle.gameId,
       title,
@@ -505,7 +943,7 @@ export const create = mutation({
       location: args.location.trim() || player.city,
       sellerType: 'player',
       sellerId: player._id,
-      sellerName: player.displayName,
+      sellerName: withGallery ? player.gallery!.name : player.displayName,
       sellerRating: player.reputationRating,
       status: 'active',
       featured: false,
@@ -526,12 +964,22 @@ export const create = mutation({
       mediaStorageIds: args.mediaStorageIds,
       inspectionShared: args.inspectionShared,
       hideGallery: hideGallery || undefined,
+      listedByGalleryId: withGallery ? player._id : undefined,
+      sellerStatsCounted: true,
       // Galeri bilgisi ilana denormalize edilir; liste sorguları satıcı belgesini okumaz.
-      ...galleryListingFields(player),
+      ...(withGallery ? galleryListingFields(player) : {}),
       postedAtLabel: new Date().toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' }),
       publishedAt: Date.now(),
-      searchTokens: `${title} ${vehicle.brand} ${vehicle.model} ${vehicle.trim} ${vehicle.categoryLabel} ${args.location.trim() || player.city} ${gameId}`.toLowerCase(),
+      searchTokens: buildListingSearchTokens([
+        gameId, vehicle.gameId, title, vehicle.brand, vehicle.model, vehicle.trim,
+        vehicle.year, vehicle.mileage, vehicle.fuel, vehicle.transmission, vehicle.color,
+        vehicle.categoryLabel, vehicle.bodyType, args.location.trim() || player.city,
+        withGallery ? player.gallery!.name : player.displayName, vehicle.specialName, vehicle.serialNumber,
+      ]),
     });
+    const insertedListing = await ctx.db.get(listingId);
+    if (insertedListing) await adjustActiveListingCount(ctx, insertedListing, 1);
+    await setVehicleListingAvailability(ctx, vehicle.gameId, gameId);
     const claimedAt = Date.now();
     for (const upload of mediaUploads) {
       if (upload) await ctx.db.patch(upload._id, { claimedAt, cleanupAt: undefined });
@@ -543,17 +991,17 @@ export const create = mutation({
         showcaseVehicleIds: player.showcaseVehicleIds.filter((id) => id !== vehicle.gameId),
       });
     }
-    if (player.gallery) {
+    if (withGallery) {
       await notifyGalleryFollowers(ctx, player._id, {
         listingGameId: gameId,
         vehicleGameId: vehicle.gameId,
-        title: `${player.gallery.name} yeni araç ekledi`,
+        title: `${player.gallery!.name} yeni araç ekledi`,
         message: `${title} ${new Intl.NumberFormat('tr-TR').format(args.price)} ₺ fiyatla yayında.`,
       });
     }
     if (listingFee > 0) {
       await updateSystemStats(ctx, { listingFee });
-      await ctx.db.insert('notifications', {
+      await insertNotification(ctx, {
         playerId: player._id,
         listingGameId: gameId,
         type: 'listing_fee',
@@ -581,6 +1029,7 @@ export const setInspectionShared = mutation({
       const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', listing.vehicleGameId)).unique();
       if (vehicle) await ensureVehicleCondition(ctx, vehicle);
     }
+    await adjustGalleryInspectionSharedStats(ctx, listing, args.shared);
     await ctx.db.patch(listing._id, { inspectionShared: args.shared });
     return args.shared;
   },
@@ -599,14 +1048,23 @@ export const updatePrice = mutation({
     if (listing.sellerId !== player._id) throw new Error('Fiyatı yalnızca ilan sahibi değiştirebilir.');
     assertAmount(args.newPrice, 'Yeni fiyat');
     if (args.newPrice === listing.price) return null;
+    const oldPrice = listing.price;
     await ctx.db.patch(listing._id, { price: args.newPrice });
-    await triggerPriceAlerts(ctx, listing.gameId, listing.vehicleGameId, listing.title ?? `${listing.brand} ${listing.model} ${listing.trim}`, args.newPrice);
-    if (player.gallery && args.newPrice < listing.price) {
-      await notifyGalleryFollowers(ctx, player._id, {
+
+    const dropped = args.newPrice < oldPrice;
+    if (dropped) {
+      await enqueuePriceDropFanout(ctx, {
         listingGameId: listing.gameId,
         vehicleGameId: listing.vehicleGameId,
-        title: `${player.gallery.name} fiyat düşürdü`,
-        message: `${listing.brand} ${listing.model} artık ${new Intl.NumberFormat('tr-TR').format(args.newPrice)} ₺.`,
+        sellerId: player._id,
+        listingTitle: listing.title ?? `${listing.brand} ${listing.model} ${listing.trim}`,
+        oldPrice,
+        newPrice: args.newPrice,
+        galleryOwnerId: player.gallery ? player._id : undefined,
+        galleryTitle: player.gallery ? `${player.gallery.name} fiyat düşürdü` : undefined,
+        galleryMessage: player.gallery
+          ? `${listing.brand} ${listing.model} artık ${new Intl.NumberFormat('tr-TR').format(args.newPrice)} ₺.`
+          : undefined,
       });
     }
     return null;
@@ -626,7 +1084,6 @@ export const remove = mutation({
     // İlan sahibi (galeri) veya konsinyede asıl araç sahibi kaldırabilir/geri çekebilir.
     const canRemove = listing.sellerId === player._id || listing.consignedById === player._id;
     if (!canRemove) throw new Error('İlanı yalnızca sahibi kaldırabilir.');
-    await incrementMarketCount(ctx, listing.brand, listing.model, -1, listing.category);
     await setListingStatus(ctx, listing._id, 'closed');
     await rejectActiveOffers(ctx, listing.gameId);
     return null;
@@ -666,7 +1123,24 @@ const marketAggregationValidator = v.object({
 
 export const marketAggregationsPaged = query({
   args: { paginationOpts: paginationOptsValidator },
-  // Dönüş doğrulayıcısı yok: tablo şemasına eklenen yeni alanlar (ör. category) veya
-  // eski satırlar validation Server Error'ına yol açmasın. İstemci tipi handler'dan gelir.
+  returns: paginationResultValidator(marketAggregationValidator),
   handler: async (ctx, args) => ctx.db.query('marketAggregations').withIndex('by_brand_model').paginate(args.paginationOpts),
+});
+
+// Ana sayfa kategori özeti: yalnız kategori başına küçük sayaçları okur (marka/model
+// başına binlerce marketAggregations satırını taramaz). Filtre ekranındaki tam
+// marka/model kırılımı için marketAggregationsPaged kullanılır.
+export const marketCategorySummary = query({
+  args: {},
+  returns: v.object({
+    total: v.number(),
+    categories: v.array(v.object({ category: v.string(), count: v.number() })),
+  }),
+  handler: async (ctx) => {
+    const rows = await ctx.db.query('marketCategoryCounts').withIndex('by_category').take(64);
+    return {
+      total: rows.reduce((sum, row) => sum + row.count, 0),
+      categories: rows.map((row) => ({ category: row.category, count: row.count })),
+    };
+  },
 });

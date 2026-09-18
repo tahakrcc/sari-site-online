@@ -1,40 +1,28 @@
-import { useQuery, useMutation } from 'convex/react';
+import { useMutation, usePaginatedQuery, useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 
-export function useMyNotifications() {
-  return useQuery(api.notifications.mine) ?? [];
-}
-
 export function useMyNotificationsState() {
-  const notifications = useQuery(api.notifications.mine);
-  return { items: notifications ?? [], isLoading: notifications === undefined };
+  const result = usePaginatedQuery(api.notifications.minePaged, {}, { initialNumItems: 30 });
+  return {
+    items: result.results,
+    isLoading: result.status === 'LoadingFirstPage',
+    isLoadingMore: result.status === 'LoadingMore',
+    canLoadMore: result.status === 'CanLoadMore',
+    loadMore: () => result.loadMore(30),
+  };
 }
 
 export function useUnreadNotificationCount() {
-  const notifications = useQuery(api.notifications.mine);
-  return notifications?.reduce(
-    (count, notification) => count + (notification.read ? 0 : 1),
-    0,
-  ) ?? 0;
+  return useQuery(api.notifications.unreadSummary, {})?.unreadCount ?? 0;
 }
 
 export function useNotificationMutations() {
-  const markAllReadOnce = useMutation(api.notifications.markAllRead);
+  const markAllReadMutation = useMutation(api.notifications.markAllRead);
   const markRead = useMutation(api.notifications.markRead);
   const removeNotification = useMutation(api.notifications.remove);
-  const removeAllOnce = useMutation(api.notifications.removeAll);
-  // Sunucu tek çağrıda sınırlı sayıda bildirim işler; kalan varsa devam eder.
-  const markAllRead = async () => {
-    for (let pass = 0; pass < 10; pass += 1) {
-      const result = await markAllReadOnce({});
-      if (!result?.remaining) break;
-    }
-  };
-  const removeAllNotifications = async () => {
-    for (let pass = 0; pass < 10; pass += 1) {
-      const result = await removeAllOnce({});
-      if (!result?.remaining) break;
-    }
-  };
+  const removeAllMutation = useMutation(api.notifications.removeAll);
+  // Sunucu kalan partileri kendi kuyruğunda sonuna kadar sürdürür.
+  const markAllRead = async () => { await markAllReadMutation({}); };
+  const removeAllNotifications = async () => { await removeAllMutation({}); };
   return { markAllRead, markRead, removeNotification, removeAllNotifications };
 }

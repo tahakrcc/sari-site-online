@@ -8,20 +8,21 @@ import { recordWeeklyActivity } from './lib/weeklyLeaderboard';
 import { levelUpBonus } from './lib/leveling';
 import { notifyLevelUp } from './lib/trade';
 import { applyXpAndPatch } from './lib/playerXp';
-import { DAILY_REWARD_CASH } from '../shared/economyConfig';
+import { DAILY_REWARD_CASH, DAILY_REWARD_XP } from '../shared/economyConfig';
+import { insertNotification } from './lib/commonCounters';
 
 const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
 
 // 7 günlük yenilenen giriş ödül takvimi. Ardışık günlerde girince ilerler; bir gün
 // kaçırılırsa 1. güne döner. 7. gün büyük ödül; sonra döngü baştan yenilenir.
 export const DAILY_REWARDS: { cash: number; xp: number }[] = [
-  { cash: DAILY_REWARD_CASH[0], xp: 20 },
-  { cash: DAILY_REWARD_CASH[1], xp: 25 },
-  { cash: DAILY_REWARD_CASH[2], xp: 30 },
-  { cash: DAILY_REWARD_CASH[3], xp: 40 },
-  { cash: DAILY_REWARD_CASH[4], xp: 50 },
-  { cash: DAILY_REWARD_CASH[5], xp: 60 },
-  { cash: DAILY_REWARD_CASH[6], xp: 100 },
+  { cash: DAILY_REWARD_CASH[0], xp: DAILY_REWARD_XP[0] },
+  { cash: DAILY_REWARD_CASH[1], xp: DAILY_REWARD_XP[1] },
+  { cash: DAILY_REWARD_CASH[2], xp: DAILY_REWARD_XP[2] },
+  { cash: DAILY_REWARD_CASH[3], xp: DAILY_REWARD_XP[3] },
+  { cash: DAILY_REWARD_CASH[4], xp: DAILY_REWARD_XP[4] },
+  { cash: DAILY_REWARD_CASH[5], xp: DAILY_REWARD_XP[5] },
+  { cash: DAILY_REWARD_CASH[6], xp: DAILY_REWARD_XP[6] },
 ];
 
 // Bugün alınacak konum: dün alındıysa bir ilerler, boşluk varsa 1'e döner.
@@ -31,14 +32,28 @@ function nextDayIndex(row: { lastClaimDay: number; dayIndex: number } | null, to
   return 1;
 }
 
+export function dayIndexFromRefreshKey(refreshKey: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(refreshKey)) throw new Error('Geçersiz günlük yenileme anahtarı.');
+  const timestamp = Date.parse(`${refreshKey}T00:00:00.000Z`);
+  if (!Number.isFinite(timestamp)) throw new Error('Geçersiz günlük yenileme anahtarı.');
+  return calendarDayIndex(timestamp);
+}
+
 export const status = query({
   // Gün sınırında istemcinin tazelenmesi için takvim günü anahtarı. Dakikalık
   // değil günlük çözünürlükte olduğu için sorgu yükü doğurmaz.
-  args: { refreshKey: v.optional(v.string()) },
-  handler: async (ctx) => {
+  args: { refreshKey: v.string() },
+  returns: v.union(v.null(), v.object({
+    rewards: v.array(v.object({ cash: v.number(), xp: v.number() })),
+    dayIndex: v.number(),
+    claimedToday: v.boolean(),
+    canClaim: v.boolean(),
+    streak: v.number(),
+  })),
+  handler: async (ctx, args) => {
     const player = await currentPlayer(ctx);
     if (!player) return null;
-    const today = calendarDayIndex(Date.now());
+    const today = dayIndexFromRefreshKey(args.refreshKey);
     const row = await ctx.db.query('dailyRewards').withIndex('by_player', (q) => q.eq('playerId', player._id)).unique();
     const claimedToday = Boolean(row && row.lastClaimDay === today);
     const dayIndex = claimedToday ? row!.dayIndex : nextDayIndex(row ?? null, today);
@@ -55,6 +70,7 @@ export const status = query({
 
 export const claim = mutation({
   args: {},
+  returns: v.object({ dayIndex: v.number(), cash: v.number(), xp: v.number() }),
   handler: async (ctx) => {
     const player = await requirePlayer(ctx);
     await checkRateLimit(ctx, player._id, 'claimDailyReward', 10, 60_000);
@@ -79,7 +95,7 @@ export const claim = mutation({
     if (row) await ctx.db.patch(row._id, { lastClaimDay: today, dayIndex, updatedAt: now });
     else await ctx.db.insert('dailyRewards', { playerId: player._id, lastClaimDay: today, dayIndex, updatedAt: now });
 
-    await ctx.db.insert('notifications', {
+    await insertNotification(ctx, {
       playerId: player._id,
       type: 'daily_reward',
       title: `Günlük ödül alındı · ${dayIndex}. gün`,

@@ -13,9 +13,27 @@ import { APPLE_ROOT_CERTIFICATES_BASE64 } from './lib/appleRootCertificates';
 const APP_BUNDLE_ID = 'com.sariaraba.app';
 const platformValidator = v.union(v.literal('ios'), v.literal('android'));
 const TRANSIENT = new Set([408, 425, 429, 500, 502, 503, 504]);
+// Apple App Store Server API resmî host adları (`.itunes` içerir). TestFlight işlemleri
+// sandbox'ta oluştuğu için sandbox önce denenir; 401 gelirse sıradaki ortama geçilir.
+export const APPLE_VERIFICATION_TARGETS = [
+  { url: 'https://api.storekit-sandbox.itunes.apple.com', environment: Environment.SANDBOX },
+  { url: 'https://api.storekit.itunes.apple.com', environment: Environment.PRODUCTION },
+] as const;
 const reconcileGoogleVoidsRef = makeFunctionReference<'action', { pageToken?: string }, { processed: number; hasMore: boolean }>('storeVerification:reconcileGoogleVoidedPurchases');
+const isPurchaseRecordedRef = makeFunctionReference<
+  'query',
+  { externalTransactionId: string; platform: 'ios' | 'android'; productId: string },
+  boolean
+>('store:isPurchaseRecorded');
 type JsonRecord = Record<string, unknown>;
 type VerifiedPurchase = { productId: string; externalTransactionId: string; environment?: string };
+
+class AppleSandboxAccountMismatchError extends Error {
+  constructor() {
+    super('Apple TestFlight işlemi başka bir oyuncu hesabına ait.');
+    this.name = 'AppleSandboxAccountMismatchError';
+  }
+}
 
 function record(value: unknown): JsonRecord | null { return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as JsonRecord : null; }
 function textField(value: JsonRecord | null, key: string): string | null { return typeof value?.[key] === 'string' ? value[key] as string : null; }
@@ -55,8 +73,11 @@ export function assertAppleTransactionFields(payload: {
   revocationDate?: number;
 }, expected: { transactionId: string; productId: string; accountToken: string; environment: Environment }) {
   if (payload.transactionId !== expected.transactionId || payload.productId !== expected.productId || payload.bundleId !== APP_BUNDLE_ID || payload.environment !== expected.environment) throw new Error('Apple işlem alanları eşleşmiyor.');
-  if (payload.appAccountToken !== expected.accountToken) throw new Error('Apple işlemi bu oyuncu hesabına ait değil.');
   if (payload.revocationDate !== undefined) throw new Error('Apple işlemi iade edilmiş.');
+  if (payload.appAccountToken !== expected.accountToken) {
+    if (expected.environment === Environment.SANDBOX) throw new AppleSandboxAccountMismatchError();
+    throw new Error('Apple işlemi bu oyuncu hesabına ait değil.');
+  }
 }
 async function appleAuthorizationToken(): Promise<string> {
   const { APPLE_IAP_ISSUER_ID: issuer, APPLE_IAP_KEY_ID: keyId, APPLE_IAP_PRIVATE_KEY: rawKey } = env;
@@ -67,13 +88,17 @@ async function appleAuthorizationToken(): Promise<string> {
 async function verifyApple(transactionId: string, productId: string, accountToken: string): Promise<VerifiedPurchase> {
   if (!/^\d{6,30}$/.test(transactionId)) throw new Error('Apple işlem kimliği geçersiz.');
   const authorization = await appleAuthorizationToken();
-  const targets = [
-    { url: 'https://api.storekit.itunes.apple.com', environment: Environment.PRODUCTION },
-    { url: 'https://api.storekit-sandbox.itunes.apple.com', environment: Environment.SANDBOX },
-  ];
-  for (const target of targets) {
+  // TestFlight işlemleri sandbox ortamında oluşur. Sandbox'ı önce denemek,
+  // uygulama henüz canlı mağazada değilken production uç noktasının verdiği
+  // 401 yanıtının geçerli bir TestFlight işlemini engellemesini önler.
+  let authorizationRejected = false;
+  for (const target of APPLE_VERIFICATION_TARGETS) {
     const response = await fetchWithPolicy(`${target.url}/inApps/v1/transactions/${encodeURIComponent(transactionId)}`, { headers: { Authorization: `Bearer ${authorization}` } });
     if (response.status === 404) continue;
+    if (response.status === 401) {
+      authorizationRejected = true;
+      continue;
+    }
     if (!response.ok) throw new Error('Apple satın alma doğrulanamadı.');
     const signed = textField(record(await json(response)), 'signedTransactionInfo');
     if (!signed || signed.length > 32_768) throw new Error('Apple işlem yanıtı geçersiz.');
@@ -83,6 +108,7 @@ async function verifyApple(transactionId: string, productId: string, accountToke
     assertAppleTransactionFields(payload, { transactionId, productId, accountToken, environment: target.environment });
     return { productId, externalTransactionId: `apple:${transactionId}`, environment: target.environment };
   }
+  if (authorizationRejected) throw new Error('Apple satın alma sunucusu yetkilendirmeyi reddetti.');
   throw new Error('Apple işlemi bulunamadı.');
 }
 
@@ -124,21 +150,47 @@ async function consumeGoogle(productId: string, purchaseToken: string, accessTok
 
 export const verifyAndGrantPurchase = action({
   args: { platform: platformValidator, productId: v.string(), transactionId: v.optional(v.string()), purchaseToken: v.string() },
-  returns: v.object({ duplicate: v.boolean(), balance: v.number(), coins: v.number(), bonusPromotionCount: v.number(), serverFinalized: v.boolean() }),
+  returns: v.union(
+    v.object({ outcome: v.literal('granted'), duplicate: v.boolean(), balance: v.number(), coins: v.number(), bonusPromotionCount: v.number(), serverFinalized: v.boolean() }),
+    v.object({ outcome: v.literal('stale_sandbox_transaction') }),
+    v.object({ outcome: v.literal('account_mismatch_pending') }),
+  ),
   handler: async (ctx, args) => {
     if (!storeProductById(args.productId)) throw new Error('Bilinmeyen mağaza ürünü.');
     const actor: { playerId: Id<'players'>; accountToken: string } = await ctx.runMutation(internal.store.ensurePurchaseActor, {});
     const tokenFingerprint = await sha256(args.purchaseToken);
     let verified: VerifiedPurchase;
     let accessToken: string | undefined;
-    if (args.platform === 'ios') verified = await verifyApple(args.transactionId ?? '', args.productId, actor.accountToken);
+    if (args.platform === 'ios') {
+      try {
+        verified = await verifyApple(args.transactionId ?? '', args.productId, actor.accountToken);
+      } catch (error) {
+        // TestFlight can replay unfinished consumables created before the player
+        // switched or recreated their in-game account. The signed transaction is
+        // valid, but it must not grant credit to the new account. Return a
+        // structured result so the client can finish only this sandbox item and
+        // unblock future purchases of the same product.
+        if (error instanceof AppleSandboxAccountMismatchError) {
+          const externalTransactionId = `apple:${args.transactionId ?? ''}`;
+          const alreadyRecorded: boolean = await ctx.runQuery(isPurchaseRecordedRef, {
+            externalTransactionId,
+            platform: 'ios',
+            productId: args.productId,
+          });
+          return alreadyRecorded
+            ? { outcome: 'stale_sandbox_transaction' as const }
+            : { outcome: 'account_mismatch_pending' as const };
+        }
+        throw error;
+      }
+    }
     else { accessToken = await googleAccessToken(); verified = await verifyGoogle(args.purchaseToken, args.productId, actor.accountToken, accessToken); }
     const granted: { duplicate: boolean; balance: number; coins: number; bonusPromotionCount: number } = await ctx.runMutation(internal.store.grantVerifiedPurchase, { playerId: actor.playerId, platform: args.platform, productId: verified.productId, externalTransactionId: verified.externalTransactionId, tokenFingerprint, environment: verified.environment, serverFinalizationRequired: args.platform === 'android' });
-    if (args.platform === 'ios') return { ...granted, serverFinalized: true };
+    if (args.platform === 'ios') return { outcome: 'granted' as const, ...granted, serverFinalized: true };
     let serverFinalized = false;
     try { serverFinalized = await consumeGoogle(args.productId, args.purchaseToken, accessToken!); } catch { /* persisted below */ }
     await ctx.runMutation(internal.store.markServerFinalization, { externalTransactionId: verified.externalTransactionId, completed: serverFinalized, errorCode: serverFinalized ? undefined : 'consume_failed' });
-    return { ...granted, serverFinalized };
+    return { outcome: 'granted' as const, ...granted, serverFinalized };
   },
 });
 
@@ -147,6 +199,10 @@ export const reconcileGoogleVoidedPurchases = internalAction({
   returns: v.object({ processed: v.number(), hasMore: v.boolean() }),
   handler: async (ctx, args) => {
     if (args.pageToken && args.pageToken.length > 1_000) throw new Error('Geçersiz reconciliation cursor.');
+    // Yerel geliştirmede mağaza servis hesabı bulunmaz. Production yayın kapısı
+    // bu anahtarı ayrıca zorunlu tuttuğu için dev cron'unu hata gürültüsüne
+    // çevirmeden güvenle atlayabiliriz.
+    if (!env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON) return { processed: 0, hasMore: false };
     const accessToken = await googleAccessToken();
     const url = new URL(`https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${APP_BUNDLE_ID}/purchases/voidedpurchases`);
     url.searchParams.set('maxResults', '100');

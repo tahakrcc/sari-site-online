@@ -1,12 +1,8 @@
 import { runtimeLocaleTag } from "@/lib/runtimeLocale";
 
-import { useRouter } from "expo-router";
-import { Suspense, useEffect, useState } from "react";
+import { useSafeRouter } from "@/lib/navigation";
+import { useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { Canvas as R3FCanvas } from "@react-three/fiber/native";
-const Canvas: any = R3FCanvas;
-import { OrbitControls } from "@react-three/drei/native";
-import { StudioEnvironment } from "@/components/3d/StudioEnvironment";
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 import { LocalizedTextInput as TextInput } from "@/components/ui/LocalizedTextInput";
 
@@ -23,16 +19,15 @@ import { PlayerGallery } from "@/types/gallery";
 import { formatPrice } from "@/data/mock";
 import { useGalleryProfileMutations } from "@/hooks/api";
 import { GalleryTiersPreview } from "@/components/gallery/GalleryTiersPreview";
-import {
-  GalleryBuilding,
-  getGalleryTier,
-} from "@/components/3d/GalleryBuilding";
+import { getGalleryTier } from "@/components/3d/GalleryBuilding";
+import { WebViewGalleryViewer } from "@/components/3d/WebViewGalleryViewer";
 import {
   galleryCustomizations,
   GalleryCustomizationId,
 } from "@/data/galleryCustomizations";
-import { logBackgroundError } from "@/lib/errors";
+import { errorMessage, logBackgroundError } from "@/lib/errors";
 import { GALLERY_CREATION_COST } from "@/shared/economyConfig";
+import { KeyboardSafeForm } from "@/components/ui/keyboard-safe-layout";
 
 const themes: { value: PlayerGallery["theme"]; label: string }[] = [
   { value: "official", label: "Resmi" },
@@ -42,7 +37,7 @@ const themes: { value: PlayerGallery["theme"]; label: string }[] = [
 const GALLERY_COST = GALLERY_CREATION_COST;
 
 export default function ManageGalleryScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const player = usePlayerStore((state) => state.player);
   const {
     createGallery,
@@ -118,7 +113,7 @@ export default function ManageGalleryScreen() {
     } catch (reason) {
       haptics.error();
       setError(
-        reason instanceof Error ? reason.message : "Galeri kaydedilemedi.",
+        errorMessage(reason, "Galeri kaydedilemedi. Lütfen tekrar dene."),
       );
     } finally {
       setSaveBusy(false);
@@ -150,11 +145,7 @@ export default function ManageGalleryScreen() {
       else await purchaseGalleryCustomization({ customizationId: id });
       return true;
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Galeri eşyası güncellenemedi.",
-      );
+      setError(errorMessage(reason, "Galeri eşyası güncellenemedi. Lütfen tekrar dene."));
       return false;
     } finally {
       setCustomizationBusy(null);
@@ -209,7 +200,7 @@ export default function ManageGalleryScreen() {
           ))}
         </View>
       ) : null}
-      <ScrollView contentContainerStyle={styles.content}>
+      <KeyboardSafeForm contentPadding={false} contentContainerStyle={styles.content} showKeyboardToolbar>
         {showEdit && (
           <>
         <View
@@ -512,7 +503,7 @@ export default function ManageGalleryScreen() {
         />
           </>
         )}
-      </ScrollView>
+      </KeyboardSafeForm>
       <Modal visible={rulesOpen} transparent animationType="fade" onRequestClose={() => setRulesOpen(false)}>
         <View style={styles.rulesOverlay}>
           <View style={styles.rulesDialog}>
@@ -555,40 +546,21 @@ export default function ManageGalleryScreen() {
             </Pressable>
           </View>
           <View style={styles.previewCanvas}>
-            {/* 3D devre dışı
-            <Canvas camera={{ position: [-11, 7, 14], fov: 48 }} dpr={[1, 1.5]}>
-              <color attach="background" args={["#DDE3E7"]} />
-              <ambientLight intensity={1.1} />
-              <directionalLight position={[7, 11, 8]} intensity={2.2} />
-              <Suspense fallback={null}>
-                <GalleryBuilding
-                  tier={getGalleryTier(player.level)}
-                  name={name || player.gallery?.name || "Galeri"}
-                  monogram={logoText || player.gallery?.logoText}
-                  customizationIds={Array.from(
-                    new Set([
-                      ...(player.gallery?.equippedCustomizationIds ?? []),
-                      ...(previewCustomizationId
-                        ? [previewCustomizationId]
-                        : []),
-                    ]),
-                  )}
-                />
-                <StudioEnvironment />
-              </Suspense>
-              <OrbitControls
-                target={[0, 1.5, -7]}
-                enablePan={false}
-                enableZoom
-                minDistance={8}
-                maxDistance={24}
-                maxPolarAngle={Math.PI / 2.05}
-              />
-            </Canvas> */}
-            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DDE3E7' }}>
-              <AppIcon name="building" size={64} color="rgba(0,0,0,0.1)" />
-              <Text style={{color: 'rgba(0,0,0,0.3)', marginTop: 8, fontSize: 12}}>3D Görünüm Kapalı</Text>
-            </View>
+            <WebViewGalleryViewer
+              carUrls={[]}
+              galleryName={name || player.gallery?.name || "Galeri"}
+              monogram={logoText || player.gallery?.logoText}
+              tier={getGalleryTier(player.level)}
+              customizationIds={Array.from(
+                new Set([
+                  ...(player.gallery?.equippedCustomizationIds ?? []),
+                  ...(previewCustomizationId
+                    ? [previewCustomizationId]
+                    : []),
+                ]),
+              )}
+              backgroundColor="#DDE3E7"
+            />
           </View>
           <View style={styles.previewHelp}>
             <AppIcon name="info" size={16} color={colors.brandBlue} />
@@ -800,15 +772,16 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   input: {
-    height: 46,
+    minHeight: 46,
     paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
     color: colors.ink,
     fontSize: 11,
   },
-  description: { height: 86, paddingTop: spacing.md, textAlignVertical: "top" },
+  description: { minHeight: 86, paddingTop: spacing.md, textAlignVertical: "top" },
   counter: {
     color: colors.subtle,
     fontSize: 7,

@@ -67,8 +67,8 @@ export function validateSsvFields(params: URLSearchParams, config: SsvConfig) {
     const values = params.getAll(name);
     return values.length === 1 && values[0].length > 0 && values[0].length <= max ? values[0] : null;
   };
-  const nonce = one('custom_data', 64);
-  const accountToken = one('user_id', 64);
+  const nonce = one('custom_data', 128);
+  const accountToken = one('user_id', 128);
   const transactionId = one('transaction_id', 160);
   const timestampText = one('timestamp', 16);
   const adUnit = one('ad_unit', 160);
@@ -96,6 +96,15 @@ export const admobReward = httpAction(async (ctx, request) => {
     const pem = await verifierKey(keyId);
     if (!pem) return failure('Doğrulama anahtarı bulunamadı.', 503);
     if (!await validSignature(pem, signedContent, encodedSignature)) return failure('Geçersiz AdMob imzası.', 403);
+
+    // AdMob konsolundaki "URL'yi doğrula" test ping'i custom_data/user_id göndermez;
+    // bunlar yalnızca gerçek reklamda serverSideVerificationOptions'tan gelir. İmza
+    // geçerliyse bu ping'i ödül vermeden 200 ile onaylarız (doğrulama böyle geçer).
+    // Güvenlik korunur: geçerli nonce + accountToken olmadan hiçbir ödül verilmez.
+    const pingParams = new URLSearchParams(signedContent);
+    if (!pingParams.get('custom_data') || !pingParams.get('user_id')) {
+      return new Response('ok', { status: 200 });
+    }
 
     const configuredEnv = env as typeof env & { ADMOB_SSV_AD_UNIT_ID?: string; ADMOB_SSV_AD_UNIT_ID_IOS?: string; ADMOB_SSV_REWARD_ITEM?: string; ADMOB_SSV_REWARD_AMOUNT?: string };
     const adUnitIds = [configuredEnv.ADMOB_SSV_AD_UNIT_ID, configuredEnv.ADMOB_SSV_AD_UNIT_ID_IOS].filter(Boolean) as string[];

@@ -1,6 +1,6 @@
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
-import { useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
@@ -19,7 +19,7 @@ const themeStyle: Record<string, { bg: string; fg: string }> = {
 };
 
 export default function GalleriesScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const galleryState = usePlayerGalleriesState();
   const galleries = galleryState.items ?? [];
   const champion = usePreviousGarageContestWinner();

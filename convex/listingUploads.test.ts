@@ -88,16 +88,24 @@ describe('listing media uploads', () => {
     await expect(owner.client.mutation(api.listings.generateUploadUrl, {})).rejects.toThrow('eşzamanlı');
   });
 
-  it('enforces a rolling 24-hour request quota without a global user cap', async () => {
+  it('allows unlimited completed uploads without a rolling daily quota', async () => {
     const t = convexTest(schema, modules);
-    const owner = await createPlayer(t, 'DailyLimited');
+    const owner = await createPlayer(t, 'NoDailyLimit');
     const now = Date.now();
     await t.run(async (ctx) => {
-      for (let index = 0; index < 40; index += 1) {
-        await ctx.db.insert('listingUploadIntents', { playerId: owner.playerId, token: `recent-${index}`, expiresAt: now - 1_000 });
+      for (let index = 0; index < 120; index += 1) {
+        await ctx.db.insert('listingUploadIntents', {
+          playerId: owner.playerId,
+          token: `completed-${index}`,
+          expiresAt: now + 60_000,
+          usedAt: now,
+        });
       }
     });
-    await expect(owner.client.mutation(api.listings.generateUploadUrl, {})).rejects.toThrow('Günlük');
+    await expect(owner.client.mutation(api.listings.generateUploadUrl, {})).resolves.toMatchObject({
+      token: expect.any(String),
+      uploadUrl: expect.any(String),
+    });
   });
 
   it('rejects an expired intent before touching its uploaded storage object', async () => {

@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
 import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
@@ -13,9 +13,10 @@ import { useCurrentGarageContest, useGarageContestEntries, useGarageContestMutat
 import { usePlayerStore } from '@/store/player';
 import { useLocale } from '@/providers/LocaleProvider';
 import { GuideTarget } from '@/components/tutorial/GuideTargets';
+import { errorMessage } from '@/lib/errors';
 
 export default function GarageContestScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const { locale, t } = useLocale();
   const player = usePlayerStore((state) => state.player);
   const contest = useCurrentGarageContest();
@@ -45,13 +46,13 @@ export default function GarageContestScreen() {
   const join = async () => {
     setError('');
     try { await joinContest({}); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Katılım tamamlanamadı.'); }
+    catch (reason) { setError(errorMessage(reason, 'Katılım tamamlanamadı. Lütfen tekrar dene.')); }
   };
 
   const castVote = async (entryId: string) => {
     setError('');
     try { await voteInContest({ entryId: entryId as any }); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Oy kullanılamadı.'); }
+    catch (reason) { setError(errorMessage(reason, 'Oy kullanılamadı. Lütfen tekrar dene.')); }
   };
 
   // Oy vermeden önce kuralların kabulü zorunlu. Kabul edilmemişse onay ekranı açılır.
@@ -80,17 +81,17 @@ export default function GarageContestScreen() {
         <Text style={styles.heroTitle}>{t('contest.heading')}</Text>
         <Text style={styles.heroText}>Oyuncular oy verir; hafta sonunda ilk 3 galeri ödül kazanır.</Text>
         <View style={styles.timer}>
-          <Text style={styles.timerLabel}>{locale === 'en' ? 'TIME REMAINING' : 'KALAN SÜRE'}</Text>
+          <Text style={styles.timerLabel}>KALAN SÜRE</Text>
           <Text style={styles.timerValue}>{formatCountdown(Date.parse(endsAt), now, locale)}</Text>
-          <Text style={styles.endTime}>{locale === 'en' ? 'Ends' : 'Bitiş'}: {formatDateTime(Date.parse(endsAt), locale)}</Text>
+          <Text style={styles.endTime}>Bitiş: {formatDateTime(Date.parse(endsAt), locale)}</Text>
         </View>
       </View>
-      <GuideTarget id="contest.rules"><Pressable accessibilityLabel="Oylama kurallarını aç" onPress={() => setRulesOpen(true)} style={styles.rulesButton}><AppIcon name="document" size={15} color={colors.brandBlue} /><Text style={styles.rulesButtonText}>Oylama Kuralları ve Ödül Koşulları</Text><AppIcon name="right" size={13} color={colors.subtle} /></Pressable></GuideTarget>
+      <Pressable accessibilityLabel="Oylama kurallarını aç" onPress={() => setRulesOpen(true)} style={styles.rulesButton}><AppIcon name="document" size={15} color={colors.brandBlue} /><Text style={styles.rulesButtonText}>Oylama Kuralları ve Ödül Koşulları</Text><AppIcon name="right" size={13} color={colors.subtle} /></Pressable>
 
       <View style={styles.previous}>
         <Text style={styles.previousLabel}>GEÇEN HAFTANIN BİRİNCİSİ</Text>
         <Text style={styles.previousName}>♛ {previousWinner?.galleryName ?? 'Henüz sonuçlanan hafta yok'}</Text>
-        <Text style={styles.previousMeta}>{previousWinner ? `${previousWinner.voteCount} oy · ${formatPrice(rewards[0]?.amount ?? 250_000)} ödül` : 'İlk oylama tamamlandığında otomatik yayınlanacak.'}</Text>
+        <Text style={styles.previousMeta}>{previousWinner ? `${previousWinner.voteCount} oy · ${formatPrice(rewards[0]?.amount ?? 1_000_000)} ödül` : 'İlk oylama tamamlandığında otomatik yayınlanacak.'}</Text>
       </View>
 
       {!joined ? <Pressable accessibilityLabel="Galeri oylamasına katıl" disabled={!player.gallery} onPress={join} style={[styles.joinButton, !player.gallery && styles.disabled]}><AppIcon name="rare" size={18} color={colors.ink} /><Text style={styles.joinText}>{player.gallery ? 'Galerimle Oylamaya Katıl' : 'Katılmak için önce galeri kur'}</Text></Pressable> : <View style={styles.joined}><AppIcon name="verified" size={17} color={colors.success} /><Text style={styles.joinedText}>Galerin bu haftaki oylamaya katılıyor.</Text></View>}
@@ -110,7 +111,7 @@ export default function GarageContestScreen() {
           <View style={styles.copy}>
             <Text style={styles.galleryName}>{entry.galleryName}</Text>
             <Text style={styles.playerName}>{entry.playerName}</Text>
-            <View style={styles.scoreRow}><Text style={styles.voteCount}>{entry.score} OY</Text>{reward ? <Text style={styles.prize}>{formatPrice(reward.amount)}</Text> : null}</View>
+            <View style={styles.scoreRow}><Text style={styles.voteCount}>{entry.score} OY</Text>{reward ? <Text style={styles.prize}>{formatPrice(reward.amount)} · {reward.xp} XP</Text> : null}</View>
             {!own ? <Pressable accessibilityLabel={`${entry.galleryName} için oy ver`} disabled={usedVote || !canVote} onPress={() => vote(entry.id)} style={[styles.voteButton, (usedVote || !canVote) && styles.voteDisabled, voted && styles.voted]}><Text style={[styles.voteText, voted && styles.votedText, !canVote && styles.voteTextDisabled]}>{!canVote ? 'SEVİYE 5 GEREKLİ' : voted ? 'OYUN VERİLDİ' : usedVote ? 'OY HAKKI KULLANILDI' : 'OY VER'}</Text></Pressable> : <Text style={styles.ownLabel}>SENİN GALERİN</Text>}
           </View>
         </View>;
@@ -119,7 +120,7 @@ export default function GarageContestScreen() {
 
       <View style={styles.rewards}>
         <Text style={styles.rewardsTitle}>Haftalık Ödüller</Text>
-        {rewards.map((reward) => <Text key={reward.rank} style={styles.reward}>{reward.rank}. galeri · {formatPrice(reward.amount)}</Text>)}
+        {rewards.map((reward) => <Text key={reward.rank} style={styles.reward}>{reward.rank}. galeri · {formatPrice(reward.amount)} · {reward.xp} XP</Text>)}
         <Text style={styles.reward}>♛ Birinciye Haftanın Galerisi rozeti ve ana sayfa görünürlüğü</Text>
         <Text style={styles.rewardNote}>Lig ve günlük pasif gelir yoktur. Ödüller yalnızca haftalık oylama sonunda verilir.</Text>
       </View>
@@ -131,7 +132,7 @@ export default function GarageContestScreen() {
           <Rule number="1" text="Katılım ücretsizdir; satın alma, reklam izleme veya gerçek para harcama şartı yoktur." />
           <Rule number="2" text="Seviye 5 ve üzeri oyuncular haftada bir oy kullanabilir; kendi galerisine oy veremez." />
           <Rule number="3" text="Sıralama geçerli oyuncu oylarına göre yapılır. Eşitlikte daha erken katılan galeri üstte yer alır." />
-          <Rule number="4" text="İlk üç galeri yalnızca oyun içi sanal para ve rozet kazanır; ödüllerin gerçek para karşılığı yoktur." />
+          <Rule number="4" text="İlk üç galeri yalnızca oyun içi sanal para, XP ve rozet kazanır; ödüllerin gerçek para karşılığı yoktur." />
           <Rule number="5" text="Hile, çoklu hesap veya oy manipülasyonu tespitinde oy ve ödül iptal edilebilir." />
           <Text style={styles.appleNotice}>Oy vererek yukarıdaki kuralları kabul etmiş olursun.</Text>
         </ScrollView>
@@ -147,7 +148,7 @@ export default function GarageContestScreen() {
           <Rule number="2" text="Aktif galerisi ve vitrinde en az bir aracı bulunan oyuncular, her takvim haftasında bir kez katılabilir." />
           <Rule number="3" text="Seviye 5 ve üzerindeki oyuncular haftada bir oy kullanabilir; kendi galerisine oy veremez." />
           <Rule number="4" text="Sıralama geçerli oyuncu oylarına göre yapılır. Eşitlikte daha erken katılan galeri üst sırada yer alır." />
-          <Rule number="5" text="İlk üç galeri yalnızca oyun içi sanal para ve görünürlük rozeti kazanır. Ödüllerin gerçek para karşılığı yoktur ve devredilemez." />
+          <Rule number="5" text="İlk üç galeri yalnızca oyun içi sanal para, XP ve görünürlük rozeti kazanır. Ödüllerin gerçek para karşılığı yoktur ve devredilemez." />
           <Rule number="6" text="Hile, çoklu hesap, oy manipülasyonu veya kötüye kullanım tespitinde katılım ve ödül iptal edilebilir." />
           <Rule number="7" text="Başlangıç ve bitiş zamanı ekrandaki sayaçta gösterilir; sonuçlar dönem bitiminde otomatik kesinleşir." />
           <Text style={styles.appleNotice}>Apple bu oylamanın sponsoru değildir; oylamayla hiçbir şekilde bağlantılı değildir.</Text>

@@ -22,6 +22,7 @@ export const BADGES: BadgeDef[] = [
   { id: 'gallery-founder', label: 'Galeri Sahibi', icon: 'building', description: 'Kendi galerini kur.' },
   { id: 'level-25', label: 'Uzman Tüccar', icon: 'star', description: 'Seviye 25’e ulaş.' },
   { id: 'level-50', label: 'Efsane', icon: 'crown', description: 'Seviye 50’ye ulaş.' },
+  { id: 'level-100', label: 'Efsane Galerici', icon: 'diamond', description: 'Seviye 100’e ulaş.' },
   { id: 'trusted-seller', label: 'Güvenilir Satıcı', icon: 'verified', description: '4.5+ itibar puanına ulaş.' },
   { id: 'well-known', label: 'Tanınan Satıcı', icon: 'megaphone', description: '10 takipçiye ulaş.' },
 ];

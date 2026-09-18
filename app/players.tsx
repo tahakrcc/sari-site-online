@@ -1,6 +1,7 @@
+import { useSafeRouter } from '@/lib/navigation';
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
-import { useRouter, type Href } from 'expo-router';
+import { type Href } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
@@ -14,7 +15,7 @@ import { colors, radius, spacing } from '@/constants/theme';
 import { usePlayerDirectoryState } from '@/hooks/api';
 
 export default function PlayersScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const directory = usePlayerDirectoryState();
   const [query, setQuery] = useState('');
   const players = useMemo(() => {

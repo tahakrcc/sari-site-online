@@ -5,10 +5,13 @@ import { Doc } from './_generated/dataModel';
 import { recordAdminAction, requireAdmin } from './lib/admin';
 import { assertAmount } from './lib/validate';
 import { rejectActiveOffers } from './lib/listingLifecycle';
-import { setListingStatus } from "./lib/aggregations";
+import { incrementMarketCount, setListingStatus } from "./lib/aggregations";
+import { adjustListingFavoriteCount, adjustSystemMetrics, insertVehicleWithMetrics } from './lib/metrics';
 import { synthesizeCondition } from './lib/inspection';
 import { createAdminUploadIntent, consumeAdminImages } from './uploadSecurity';
 import { createSystemListingFromModel } from './lib/systemGeneration';
+import { buildListingSearchTokens } from '../shared/search';
+import { enqueueListingReportCleanup } from './lib/listingReportCleanup';
 
 const SYSTEM = { type: 'system' as const, id: 'system-market', name: 'Sistem Pazarı' };
 
@@ -16,6 +19,16 @@ const SYSTEM = { type: 'system' as const, id: 'system-market', name: 'Sistem Paz
 // sorguyla yalnızca eksik galerileri alır; fotoğraf üretimi sunucuda taklit edilmez.
 export const systemListingsMissingPhotos = query({
   args: { includeComplete: v.optional(v.boolean()) },
+  returns: v.array(v.object({
+    kind: v.literal('vehicle'),
+    gameId: v.string(),
+    vehicleGameId: v.string(),
+    brand: v.string(),
+    model: v.string(),
+    color: v.string(),
+    category: v.string(),
+    model3d: v.optional(v.string()),
+  })),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const listings = await ctx.db
@@ -32,6 +45,7 @@ export const systemListingsMissingPhotos = query({
         model: listing.model,
         color: listing.color,
         category: listing.category ?? 'automobile',
+        model3d: listing.model3d,
       }));
     return saleTargets;
   },
@@ -191,7 +205,7 @@ export const createSystemVehicle = mutation({
     const category = draft.fuel === 'Elektrik' ? 'electric' : draft.bodyType === 'SUV' || draft.bodyType === 'Pickup' ? 'suv' : 'automobile';
     const categoryLabel = draft.fuel === 'Elektrik' ? 'Elektrikli Araçlar' : draft.bodyType === 'SUV' || draft.bodyType === 'Pickup' ? 'Arazi, SUV & Pickup' : 'Otomobil';
 
-    await ctx.db.insert('vehicles', {
+    await insertVehicleWithMetrics(ctx, {
       gameId: vehicleId,
       brand,
       model,
@@ -276,7 +290,13 @@ export const createSystemVehicle = mutation({
         specialName,
         postedAtLabel: 'Şimdi',
         publishedAt: now,
+        searchTokens: buildListingSearchTokens([
+          listingId, vehicleId, brand, model, trim, Number(draft.year), Number(draft.mileage),
+          draft.fuel, draft.transmission, draft.color, categoryLabel, draft.bodyType,
+          'Sistem Pazarı', SYSTEM.name, specialName,
+        ]),
       });
+      await incrementMarketCount(ctx, brand, model, 1, category, 'system');
     }
 
     return { vehicleId, listingId };
@@ -286,6 +306,7 @@ export const createSystemVehicle = mutation({
 // Admin moderasyon: herhangi bir satış ilanını kaldırır.
 export const forceRemoveListing = mutation({
   args: { gameId: v.string() },
+  returns: v.null(),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const l = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', args.gameId)).unique();
@@ -293,57 +314,60 @@ export const forceRemoveListing = mutation({
       await setListingStatus(ctx, l._id, 'closed');
       await rejectActiveOffers(ctx, l.gameId);
     }
-    // ilgili açık şikâyetleri kapat
-    const reports = await ctx.db.query('reports').withIndex('by_listing', (q) => q.eq('listingGameId', args.gameId)).collect();
-    for (const r of reports) if (r.status === 'open') await ctx.db.patch(r._id, { status: 'reviewed' });
+    // Şikâyet sayısı sınırsız büyüyebileceği için ana moderasyon transaction'ı
+    // yalnız kalıcı işi kuyruğa alır; 75'lik cursor partileri ayrı ilerler.
+    await enqueueListingReportCleanup(ctx, args.gameId);
+    return null;
   },
 });
 
-// Tüm SİSTEM ilanlarını (sellerType='system') kalıcı siler ve bu ilanlara bağlı
-// piyasa kayıtlarını (teklif, favori, fiyat alarmı, istatistik, şikâyet, mesaj)
-// temizler. Araçlar ve oyuncu ilanları korunur. Admin panelinden "sistem ilanlarını
-// sıfırla" düğmesiyle çağrılır (yalnızca admin). Katalogu yeniden üretmeden önce kullanılır.
+const PURGE_CHILD_BATCH = 10;
+
+// Sistem ilanı temizliği tek, sınırsız bir transaction yerine küçük ve tekrar
+// çalıştırılabilir partiler halinde ilerler. Başlangıç anından sonra oluşturulan
+// ilanlara dokunulmaz; böylece eşzamanlı ikmal işi sonsuz bir silme döngüsü yaratmaz.
 export const purgeSystemListings = mutation({
   args: {},
+  returns: v.object({ started: v.boolean() }),
   handler: async (ctx) => {
-    await requireAdmin(ctx);
-    const listings = await ctx.db
+    const admin = await requireAdmin(ctx);
+    const cutoffAt = Date.now();
+    await recordAdminAction(ctx, admin, { action: 'purge_system_listings', detail: `Partili temizlik başlatıldı: ${cutoffAt}` });
+    await ctx.scheduler.runAfter(0, internal.admin.purgeSystemListingsBatch, { cutoffAt, deletedListings: 0 });
+    return { started: true };
+  },
+});
+
+export const purgeSystemListingsBatch = internalMutation({
+  args: { cutoffAt: v.number(), deletedListings: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const listing = await ctx.db
       .query('listings')
-      .withIndex('by_status', (q) => q.eq('status', 'active'))
-      .collect();
-    // status filtresi olmayan kapalı sistem ilanlarını da al.
-    const closed = await ctx.db
-      .query('listings')
-      .withIndex('by_status', (q) => q.eq('status', 'closed'))
-      .collect();
-    const systemListings = [...listings, ...closed].filter((l) => l.sellerType === 'system');
+      .withIndex('by_sellerType_publishedAt', (q) => q.eq('sellerType', 'system').lte('publishedAt', args.cutoffAt))
+      .first();
+    if (!listing) return null;
 
-    const counts = { listings: 0, offers: 0, favorites: 0, priceAlerts: 0, listingStats: 0, reports: 0, messageThreads: 0 };
+    const gameId = listing.gameId;
+    const [offers, favorites, alerts, stats, reports] = await Promise.all([
+      ctx.db.query('offers').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).take(PURGE_CHILD_BATCH),
+      ctx.db.query('favorites').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).take(PURGE_CHILD_BATCH),
+      ctx.db.query('priceAlerts').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).take(PURGE_CHILD_BATCH),
+      ctx.db.query('listingStats').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).take(PURGE_CHILD_BATCH),
+      ctx.db.query('reports').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).take(PURGE_CHILD_BATCH),
+    ]);
+    const children = [...offers, ...favorites, ...alerts, ...stats, ...reports];
+    for (const favorite of favorites) await adjustListingFavoriteCount(ctx, favorite.listingGameId, -1);
+    for (const child of children) await ctx.db.delete(child._id);
 
-    for (const listing of systemListings) {
-      const gameId = listing.gameId;
-
-      const offers = await ctx.db.query('offers').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).collect();
-      for (const o of offers) { await ctx.db.delete(o._id); counts.offers += 1; }
-
-      const favorites = await ctx.db.query('favorites').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).collect();
-      for (const f of favorites) { await ctx.db.delete(f._id); counts.favorites += 1; }
-
-      const alerts = await ctx.db.query('priceAlerts').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).collect();
-      for (const a of alerts) { await ctx.db.delete(a._id); counts.priceAlerts += 1; }
-
-      const stats = await ctx.db.query('listingStats').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).collect();
-      for (const s of stats) { await ctx.db.delete(s._id); counts.listingStats += 1; }
-
-      const reports = await ctx.db.query('reports').withIndex('by_listing', (q) => q.eq('listingGameId', gameId)).collect();
-      for (const r of reports) { await ctx.db.delete(r._id); counts.reports += 1; }
-
-
-      await ctx.db.delete(listing._id);
-      counts.listings += 1;
-    }
-
-    return counts;
+    const childBatchMayRemain = [offers, favorites, alerts, stats, reports]
+      .some((rows) => rows.length === PURGE_CHILD_BATCH);
+    if (!childBatchMayRemain) await ctx.db.delete(listing._id);
+    await ctx.scheduler.runAfter(0, internal.admin.purgeSystemListingsBatch, {
+      cutoffAt: args.cutoffAt,
+      deletedListings: args.deletedListings + (childBatchMayRemain ? 0 : 1),
+    });
+    return null;
   },
 });
 
@@ -536,7 +560,13 @@ export const processBulkGenerationBatch = internalMutation({
       if (existing) {
         skipped += 1;
       } else {
-        const generated = await createSystemListingFromModel(ctx, model, Date.now(), year);
+        const generated = await createSystemListingFromModel(
+          ctx,
+          model,
+          Date.now(),
+          year,
+          yearIndex * job.targetPerYear + slotIndex,
+        );
         await ctx.db.insert('systemGenerationSlots', {
           slotKey,
           catalogId: model._id,
@@ -609,19 +639,34 @@ export const generateRandom = mutation({
     count: v.optional(v.number()),
     // Marka başına üretim: her marka için ayrı adet; o markanın modellerinden rastgele seçilir.
     perBrand: v.optional(v.array(v.object({ brand: v.string(), count: v.number() }))),
+    // Model başına üretim: katalog kaydı için kesin adet. Marka adetleriyle birlikte kullanılabilir.
+    perModel: v.optional(v.array(v.object({ catalogId: v.id('vehicleCatalog'), count: v.number() }))),
   },
   returns: v.object({ created: v.number(), kind: v.literal('vehicle-sale') }),
-  handler: async (ctx, { kind, count, perBrand }) => {
+  handler: async (ctx, { kind, count, perBrand, perModel }) => {
     await requireAdmin(ctx);
-    if (count !== undefined && perBrand !== undefined) throw new Error('Toplam adet ve marka başına adet aynı anda kullanılamaz.');
+    if (count !== undefined && (perBrand !== undefined || perModel !== undefined)) {
+      throw new Error('Toplam adet ile marka/model dağılımı aynı anda kullanılamaz.');
+    }
 
     // Üretilecek model listesini kur. Her yol kesin bir üst sınıra sahiptir;
     // katalog büyüse de tek mutation en fazla MAX_GENERATE ilan üretir.
-    const queue: { model: Doc<'vehicleCatalog'>, year?: number }[] = [];
+    const queue: { model: Doc<'vehicleCatalog'>, year?: number, photoSequence: number }[] = [];
+    const photoOccurrences = new Map<string, number>();
+    const photoStarts = new Map<string, number>();
+    const enqueue = (model: Doc<'vehicleCatalog'>) => {
+      const key = String(model._id);
+      const occurrence = photoOccurrences.get(key) ?? 0;
+      const photoCount = model.photos?.length ?? 0;
+      if (!photoStarts.has(key)) photoStarts.set(key, photoCount > 1 ? Math.floor(Math.random() * photoCount) : 0);
+      queue.push({ model, photoSequence: (photoStarts.get(key) ?? 0) + occurrence });
+      photoOccurrences.set(key, occurrence + 1);
+    };
+    let requestedTotal = 0;
+
     if (perBrand !== undefined) {
       if (perBrand.length < 1 || perBrand.length > 50) throw new Error('1–50 marka seçilmelidir.');
       const seenBrands = new Set<string>();
-      let requestedTotal = 0;
       for (const entry of perBrand) {
         const brand = cleanText(entry.brand, 'Marka');
         if (seenBrands.has(brand)) throw new Error(`Aynı marka birden fazla kez gönderilemez: ${brand}`);
@@ -637,28 +682,49 @@ export const generateRandom = mutation({
           .withIndex('by_brand', (q) => q.eq('brand', brand))
           .take(MAX_GENERATE);
         if (models.length === 0) throw new Error(`Katalogda marka bulunamadı: ${brand}`);
-        for (let i = 0; i < entry.count; i += 1) queue.push({ model: pick(models) });
+        for (let i = 0; i < entry.count; i += 1) enqueue(pick(models));
       }
-    } else {
+    }
+
+    if (perModel !== undefined) {
+      if (perModel.length < 1 || perModel.length > MAX_GENERATE) throw new Error(`1–${MAX_GENERATE} model seçilmelidir.`);
+      const seenModels = new Set<string>();
+      for (const entry of perModel) {
+        const key = String(entry.catalogId);
+        if (seenModels.has(key)) throw new Error('Aynı model birden fazla kez gönderilemez.');
+        seenModels.add(key);
+        if (!Number.isInteger(entry.count) || entry.count < 1 || entry.count > MAX_GENERATE) {
+          throw new Error(`Model adedi 1–${MAX_GENERATE} arasında tam sayı olmalıdır.`);
+        }
+        requestedTotal += entry.count;
+        if (requestedTotal > MAX_GENERATE) throw new Error(`Tek işlemde en fazla ${MAX_GENERATE} ilan üretilebilir.`);
+        const model = await ctx.db.get(entry.catalogId);
+        if (!model) throw new Error('Seçilen katalog modeli bulunamadı.');
+        for (let i = 0; i < entry.count; i += 1) enqueue(model);
+      }
+    }
+
+    if (perBrand === undefined && perModel === undefined) {
       if (!Number.isInteger(count) || (count ?? 0) < 1 || (count ?? 0) > MAX_GENERATE) {
         throw new Error(`Adet 1–${MAX_GENERATE} arasında tam sayı olmalıdır.`);
       }
       const requestedCount = count as number;
       const catalog = await ctx.db.query('vehicleCatalog').withIndex('by_createdAt').take(MAX_GENERATE);
       if (catalog.length === 0) throw new Error('Önce admin panelinden katalog modeli ekleyin (Marka / Model & 3D).');
-      for (let i = 0; i < requestedCount; i += 1) queue.push({ model: pick(catalog) });
+      for (let i = 0; i < requestedCount; i += 1) enqueue(pick(catalog));
     }
     if (queue.length === 0) throw new Error('Üretilecek ilan yok. Adet girin veya markalardan en az birini seçin.');
 
     const now = Date.now();
     const batch = queue.slice(0, MAX_GENERATE);
-    for (const q of batch) await createSystemListingFromModel(ctx, q.model, now, q.year);
+    for (const q of batch) await createSystemListingFromModel(ctx, q.model, now, q.year, q.photoSequence);
     return { created: batch.length, kind };
   },
 });
 
 export const updateCatalogYears = internalMutation({
   args: {},
+  returns: v.number(),
   handler: async (ctx) => {
     // Cannot require json here easily due to convex bundling limits sometimes,
     // so we'll just parse a hardcoded object or fetch it from a doc, but we can try require.

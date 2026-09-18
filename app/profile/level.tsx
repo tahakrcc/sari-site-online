@@ -1,6 +1,6 @@
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
-import { useRouter } from 'expo-router';
+import { useSafeRouter } from '@/lib/navigation';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
@@ -8,7 +8,8 @@ import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { PlayerAvatar } from '@/components/ui/PlayerAvatar';
 import { colors, spacing } from '@/constants/theme';
-import { levelProgressPercent, profileFrameUnlocks, xpRewards, xpRequiredForLevel } from '@/data/levels';
+import { advancedLevelMilestones, levelProgressPercent, profileFrameUnlocks, xpRewards, xpRequiredForLevel } from '@/data/levels';
+import { MAX_MARKET_VALUE_XP_BONUS } from '@/shared/progressionConfig';
 import { useSelectFrameMutation } from '@/hooks/api';
 import { usePlayerStore } from '@/store/player';
 import { PlayerXpReason, ProfileFrame } from '@/types/player';
@@ -24,8 +25,15 @@ const rewardRows: { reason: PlayerXpReason; label: string }[] = [
   { reason: 'achievement', label: 'Başarım tamamlama' },
 ];
 
+const xpRewardLabel = (reason: PlayerXpReason) => {
+  const base = xpRewards[reason];
+  return reason === 'purchase' || reason === 'sale'
+    ? `+${base}–${base + MAX_MARKET_VALUE_XP_BONUS} XP`
+    : `+${base} XP`;
+};
+
 export default function LevelScreen() {
-  const router = useRouter();
+  const router = useSafeRouter();
   const player = usePlayerStore((state) => state.player);
   const selectFrame = useSelectFrameMutation();
   const selectProfileFrame = (frame: ProfileFrame) => { selectFrame({ frame }).catch((error) => notifyActionError('Çerçeve seçilemedi', error)); };
@@ -46,8 +54,9 @@ export default function LevelScreen() {
 
         <GuideTarget id="profile.level.xpSources"><View><SectionTitle title="XP Kazanma Yolları" />
         <View style={styles.table}>
-          {rewardRows.map((reward, index) => <View key={reward.reason} style={[styles.rewardRow, index > 0 && styles.rowBorder]}><View style={styles.rewardIcon}><AppIcon name="verified" size={15} color={colors.brandBlue} /></View><Text style={styles.rewardLabel}>{reward.label}</Text><Text style={styles.rewardAmount}>+{xpRewards[reward.reason]} XP</Text></View>)}
+          {rewardRows.map((reward, index) => <View key={reward.reason} style={[styles.rewardRow, index > 0 && styles.rowBorder]}><View style={styles.rewardIcon}><AppIcon name="verified" size={15} color={colors.brandBlue} /></View><Text style={styles.rewardLabel}>{reward.label}</Text><Text style={styles.rewardAmount}>{xpRewardLabel(reward.reason)}</Text></View>)}
         </View></View></GuideTarget>
+        <Text style={styles.xpHint}>Araç alım ve satış XP’si, aracın sistem piyasa değerine göre yükselir ve işlem başına en fazla 100 ek XP verir.</Text>
 
         <SectionTitle title="Profil Çerçeveleri" />
         <View style={styles.frames}>
@@ -56,6 +65,11 @@ export default function LevelScreen() {
             const selected = player.profileFrame === unlock.frame;
             return <Pressable accessibilityLabel={`${unlock.label}${unlocked ? selected ? ' seçili' : ' seç' : ` Seviye ${unlock.level} kilitli`}`} key={unlock.frame} disabled={!unlocked} onPress={() => selectProfileFrame(unlock.frame)} style={[styles.frameRow, selected && styles.selectedFrame, !unlocked && styles.lockedFrame]}><PlayerAvatar style={player.avatarStyle} frame={unlock.frame} size={58} /><View style={styles.frameCopy}><Text style={styles.frameTitle}>{unlock.label}</Text><Text style={styles.frameMeta}>Seviye {unlock.level} itibarıyla açılır</Text></View>{selected ? <Text style={styles.selectedText}>KULLANILIYOR</Text> : <AppIcon name={unlocked ? 'right' : 'lock'} size={14} color={unlocked ? colors.brandBlue : colors.subtle} />}</Pressable>;
           })}
+        </View>
+
+        <SectionTitle title="İleri Seviye Hedefleri" />
+        <View style={styles.table}>
+          {advancedLevelMilestones.map((milestone, index) => <View key={milestone.level} style={[styles.rewardRow, index > 0 && styles.rowBorder]}><View style={styles.milestoneLevel}><Text style={styles.milestoneLevelText}>{milestone.level}</Text></View><Text style={styles.rewardLabel}>{milestone.label}</Text></View>)}
         </View>
 
         <SectionTitle title="Son XP Hareketleri" />
@@ -95,6 +109,9 @@ const styles = StyleSheet.create({
   rewardIcon: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#D5E2E9', backgroundColor: '#F5F9FB' },
   rewardLabel: { flex: 1, color: colors.text, fontSize: 9, fontWeight: '600', marginLeft: spacing.md },
   rewardAmount: { color: colors.success, fontSize: 9, fontWeight: '800' },
+  xpHint: { color: colors.muted, fontSize: 9, lineHeight: 15, marginTop: spacing.sm },
+  milestoneLevel: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue },
+  milestoneLevelText: { color: colors.surface, fontSize: 9, fontWeight: '900' },
   frames: { gap: spacing.sm },
   frameRow: { minHeight: 66, flexDirection: 'row', alignItems: 'center', padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   selectedFrame: { borderColor: colors.brandBlue, backgroundColor: '#F4F8FA' },

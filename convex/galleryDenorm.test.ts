@@ -93,6 +93,20 @@ async function insertListing(
 }
 
 describe('galeri bilgisinin ilana denormalizasyonu', () => {
+  it('galeri ve kişisel ilan haklarını seçilen yayın biçimine göre ayrı sayar', async () => {
+    const t = convexTest(schema, modules);
+    const seller = await createPlayer(t, 'HakTesti', { level: 20, gallery: { name: 'Hak Galeri' } });
+    await insertListing(t, seller.playerId, 'gallery-right-1', { listedByGalleryId: seller.playerId, galleryName: 'Hak Galeri' });
+    await insertListing(t, seller.playerId, 'gallery-right-2', { galleryName: 'Hak Galeri' });
+    await insertListing(t, seller.playerId, 'personal-right-1', { hideGallery: true });
+
+    const galleryPreview = await seller.client.query(api.listings.feePreview, { price: 1_000_000, withGallery: true });
+    const personalPreview = await seller.client.query(api.listings.feePreview, { price: 1_000_000, withGallery: false });
+
+    expect(galleryPreview).toMatchObject({ isGallery: true, usesGalleryQuota: true, activeCount: 2 });
+    expect(personalPreview).toMatchObject({ isGallery: true, usesGalleryQuota: false, activeCount: 1 });
+  });
+
   it('liste sorgusu galeri bilgisini ilandan okur, satıcı belgesinden değil', async () => {
     const t = convexTest(schema, modules);
     const seller = await createPlayer(t, 'Galerici', { level: 20, gallery: { name: 'Yıldız Galeri', plateText: '34 YG' } });
@@ -105,6 +119,7 @@ describe('galeri bilgisinin ilana denormalizasyonu', () => {
     const listings = await t.query(api.listings.listActive, {});
     expect(listings).toHaveLength(1);
     expect(listings[0].galleryName).toBe('Yıldız Galeri');
+    expect(listings[0].seller).toBe('Yıldız Galeri');
     expect(listings[0].galleryPlateText).toBe('34 YG');
     expect(listings[0].galleryTier).toBe(2);
 

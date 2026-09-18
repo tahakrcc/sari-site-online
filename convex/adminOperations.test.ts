@@ -19,8 +19,7 @@ async function fixture(t: ReturnType<typeof convexTest>) {
     const playerId = await ctx.db.insert('players', playerDoc(playerUserId, 'Target'));
     const adminPlayerId = await ctx.db.insert('players', playerDoc(adminUserId, 'Admin', 'admin'));
     const sessionId = await ctx.db.insert('authSessions', { userId: adminUserId, expirationTime: Date.now() + 100_000 });
-    await ctx.db.insert('adminMfaCredentials', { playerId: adminPlayerId, encryptedSecret: 'test', recoveryCodeHashes: [], enabledAt: 1, updatedAt: 1 });
-    await ctx.db.insert('adminMfaSessions', { playerId: adminPlayerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 100_000, method: 'totp' });
+    await ctx.db.insert('adminWebSessions', { playerId: adminPlayerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 100_000 });
     const catalogId = await ctx.db.insert('vehicleCatalog', {
       brand: 'Aurin', model: 'A4', model3d: 'aurin-a4', category: 'Otomobil', bodyType: 'Sedan', defaultFuel: 'Benzin', defaultTransmission: 'Otomatik',
       baseMarketValue: 1_500_000, yearsData: [{ year: 2025, marketValue: 1_700_000 }], createdAt: Date.now(),
@@ -36,7 +35,7 @@ describe('admin operations', () => {
     const args = { paginationOpts: { numItems: 10, cursor: null } };
     await expect(t.query(api.adminOperations.transactionsPaged, args)).rejects.toThrow();
     await expect(t.withIdentity({ subject: f.playerUserId }).query(api.adminOperations.transactionsPaged, args)).rejects.toThrow('admin');
-    await expect(t.withIdentity({ subject: f.adminUserId }).query(api.adminOperations.transactionsPaged, args)).rejects.toThrow('MFA');
+    await expect(t.withIdentity({ subject: f.adminUserId }).query(api.adminOperations.transactionsPaged, args)).rejects.toThrow('ACCESS');
   });
 
   it('paginates and filters newest transactions and disables tombstone profile links', async () => {
@@ -52,6 +51,25 @@ describe('admin operations', () => {
     expect(first.page[0].buyer).toEqual({ id: null, name: 'Hesap kaldırıldı' });
     const filtered = await admin.query(api.adminOperations.transactionsPaged, { paginationOpts: { numItems: 10, cursor: null }, buyerId: f.playerId });
     expect(filtered.page.map((row: { listingGameId: string }) => row.listingGameId)).toEqual(['L-OLD']);
+  });
+
+  it('lists verified App Store and Play Store purchases newest first for admins', async () => {
+    const t = convexTest(schema, modules);
+    const f = await fixture(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert('storePurchases', {
+        playerId: f.playerId, platform: 'ios', productId: 'coins75k', externalTransactionId: 'apple:old', tokenFingerprint: 'old-token',
+        coins: 75_000, bonusPromotionCount: 0, status: 'granted', verifiedAt: 10, serverFinalizationStatus: 'not_required',
+      });
+      await ctx.db.insert('storePurchases', {
+        playerId: f.playerId, platform: 'android', productId: 'coins2m', externalTransactionId: 'google:new', tokenFingerprint: 'new-token',
+        coins: 2_000_000, bonusPromotionCount: 2, status: 'granted', verifiedAt: 20, serverFinalizationStatus: 'failed', serverFinalizationAttempts: 2, serverFinalizationError: 'consume failed',
+      });
+    });
+    const admin = t.withIdentity({ subject: `${f.adminUserId}|${f.sessionId}` });
+    const result = await admin.query(api.adminOperations.storePurchasesPaged, { paginationOpts: { numItems: 10, cursor: null } });
+    expect(result.page.map((purchase: { productId: string }) => purchase.productId)).toEqual(['coins2m', 'coins75k']);
+    expect(result.page[0]).toMatchObject({ playerName: 'Target', username: 'target', platform: 'android', finalizationStatus: 'failed' });
   });
 
   it('adds once, notifies/audits, archives safely, and denies closed targets', async () => {
