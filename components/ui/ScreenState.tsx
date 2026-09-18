@@ -3,6 +3,7 @@ import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon, AppIconName } from './AppIcon';
 import { colors, controlSize, spacing, typography } from '@/constants/theme';
+import { useNetworkStatusOptional } from '@/providers/NetworkStatusProvider';
 
 type Props = {
   kind: 'loading' | 'empty' | 'error';
@@ -14,15 +15,23 @@ type Props = {
   compact?: boolean;
 };
 
+const OFFLINE_TITLE = 'Çevrimdışısın';
+const OFFLINE_DESCRIPTION = 'İnternet bağlantısı yok. Bağlanınca içerik otomatik yüklenecek.';
+
 export function ScreenState({ kind, title, description, icon, actionLabel, onAction, compact = false }: Props) {
-  const iconName = icon ?? (kind === 'error' ? 'warning' : 'info');
+  const { isOffline } = useNetworkStatusOptional();
+  // Çevrimdışıyken "yükleniyor" sonsuz dönen bir spinner olarak kalmasın: kullanıcıya
+  // neden beklediğini açıkça söyle. Bağlantı gelince sorgu reaktif olarak dolacağı için
+  // spinner'a gerek kalmadan içerik gelir. empty/error durumları olduğu gibi gösterilir.
+  const offlineLoading = kind === 'loading' && isOffline;
+  const iconName = offlineLoading ? 'warning' : icon ?? (kind === 'error' ? 'warning' : 'info');
   return (
     <View accessibilityRole="summary" style={[styles.container, compact && styles.compact]}>
-      {kind === 'loading'
+      {kind === 'loading' && !offlineLoading
         ? <ActivityIndicator size="small" color={colors.brandBlue} />
-        : <View style={[styles.icon, kind === 'error' && styles.errorIcon]}><AppIcon name={iconName} size={24} color={kind === 'error' ? colors.danger : colors.brandBlue} /></View>}
-      <Text style={styles.title}>{title}</Text>
-      {description ? <Text style={styles.description}>{description}</Text> : null}
+        : <View style={[styles.icon, (kind === 'error' || offlineLoading) && styles.errorIcon]}><AppIcon name={iconName} size={24} color={kind === 'error' || offlineLoading ? colors.danger : colors.brandBlue} /></View>}
+      <Text style={styles.title}>{offlineLoading ? OFFLINE_TITLE : title}</Text>
+      {offlineLoading ? <Text style={styles.description}>{OFFLINE_DESCRIPTION}</Text> : description ? <Text style={styles.description}>{description}</Text> : null}
       {actionLabel && onAction ? <Pressable accessibilityRole="button" onPress={onAction} style={({ pressed }) => [styles.action, pressed && styles.pressed]}><Text style={styles.actionText}>{actionLabel}</Text></Pressable> : null}
     </View>
   );

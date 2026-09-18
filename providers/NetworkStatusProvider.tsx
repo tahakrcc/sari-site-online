@@ -34,3 +34,10 @@ export function useNetworkStatus() {
   if (!value) throw new Error('useNetworkStatus must be used inside NetworkStatusProvider.');
   return value;
 }
+
+// Provider dışında da güvenle çağrılabilir (ör. test/izole bileşen). Sağlayıcı yoksa
+// 'unknown'/isOffline:false döner — çökmez, çevrimdışı davranışını tetiklemez.
+const OFFLINE_UNKNOWN: NetworkStatusContextValue = { status: 'unknown', isOffline: false };
+export function useNetworkStatusOptional(): NetworkStatusContextValue {
+  return useContext(NetworkStatusContext) ?? OFFLINE_UNKNOWN;
+}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
-import { useQuery, useMutation, usePaginatedQuery } from 'convex/react';
+import { useQuery, usePaginatedQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
+import { useOnlineMutation } from '@/hooks/useOnlineMutation';
 import { VehicleOffer } from '@/types/offer';
 
 const toVehicleOffer = (offer: any): VehicleOffer => ({
@@ -54,11 +55,12 @@ export function useMyOffersState() {
 }
 
 export function useOfferMutations() {
-  const submitOffer = useMutation(api.offers.submit);
-  const respondToOffer = useMutation(api.offers.respond);
-  const withdrawOffer = useMutation(api.offers.withdraw);
-  const notifyFundsReady = useMutation(api.offers.notifyFundsReady);
-  const completeAfterFunds = useMutation(api.offers.completeAfterFunds);
+  // Hepsi sunucu gerektirir; offline'ken anında OfflineError → ekran mesaj gösterir.
+  const submitOffer = useOnlineMutation(api.offers.submit);
+  const respondToOffer = useOnlineMutation(api.offers.respond);
+  const withdrawOffer = useOnlineMutation(api.offers.withdraw);
+  const notifyFundsReady = useOnlineMutation(api.offers.notifyFundsReady);
+  const completeAfterFunds = useOnlineMutation(api.offers.completeAfterFunds);
 
   return { submitOffer, respondToOffer, withdrawOffer, notifyFundsReady, completeAfterFunds };
 }

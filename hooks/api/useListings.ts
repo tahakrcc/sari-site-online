@@ -1,6 +1,7 @@
 import { useAction, useMutation, usePaginatedQuery, useQuery } from 'convex/react';
 
 import { api } from '@/convex/_generated/api';
+import { useOnlineMutation } from '@/hooks/useOnlineMutation';
 
 export function useMyListingsPaged(initialNumItems = 30) {
   const result = usePaginatedQuery(api.listings.minePaged, {}, { initialNumItems });
@@ -30,11 +31,12 @@ export function useAnyListing(gameId?: string) {
 }
 
 export function useListingMutations() {
-  const createListing = useMutation(api.listings.create);
-  const generateUploadUrl = useMutation(api.listings.generateUploadUrl);
+  // İlan ver/kapat/fiyat = ücret/varlık taşır → offline-korumalı (asılı kalmasın).
+  const createListing = useOnlineMutation(api.listings.create);
+  const generateUploadUrl = useOnlineMutation(api.listings.generateUploadUrl);
   const registerMediaUpload = useAction(api.imageProcessing.verifyListingImage);
-  const updateListingPrice = useMutation(api.listings.updatePrice);
-  const removeListing = useMutation(api.listings.remove);
+  const updateListingPrice = useOnlineMutation(api.listings.updatePrice);
+  const removeListing = useOnlineMutation(api.listings.remove);
   const setInspectionShared = useMutation(api.listings.setInspectionShared);
   return {
     createListing,

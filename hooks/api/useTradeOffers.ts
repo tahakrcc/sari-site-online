@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
-import { useMutation, usePaginatedQuery, useQuery } from 'convex/react';
+import { usePaginatedQuery, useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
+import { useOnlineMutation } from '@/hooks/useOnlineMutation';
 import type { TradeOffer, TradeVehicleCandidate } from '@/types/trade';
 
 function mapOffer(offer: any): TradeOffer {
@@ -80,7 +81,7 @@ export function useTradeVehicleCandidates(
 
 export function useTradeOfferMutations() {
   return {
-    submitTradeOffer: useMutation(api.tradeOffers.submit),
-    respondToTradeOffer: useMutation(api.tradeOffers.respond),
+    submitTradeOffer: useOnlineMutation(api.tradeOffers.submit),
+    respondToTradeOffer: useOnlineMutation(api.tradeOffers.respond),
   };
 }

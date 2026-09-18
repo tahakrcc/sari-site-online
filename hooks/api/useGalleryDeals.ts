@@ -1,6 +1,7 @@
-import { useMutation, usePaginatedQuery, useQuery } from 'convex/react';
+import { usePaginatedQuery, useQuery } from 'convex/react';
 
 import { api } from '@/convex/_generated/api';
+import { useOnlineMutation } from '@/hooks/useOnlineMutation';
 
 export function useIncomingGalleryDeals() {
   const result = usePaginatedQuery(api.galleryDeals.incomingPaged, {}, { initialNumItems: 30 });
@@ -23,7 +24,7 @@ export function useGalleryDeal(dealId?: string) {
 }
 
 export function useGalleryDealMutations() {
-  const requestToGallery = useMutation(api.galleryDeals.requestToGallery);
-  const respondToGalleryDeal = useMutation(api.galleryDeals.respond);
+  const requestToGallery = useOnlineMutation(api.galleryDeals.requestToGallery);
+  const respondToGalleryDeal = useOnlineMutation(api.galleryDeals.respond);
   return { requestToGallery, respondToGalleryDeal };
 }

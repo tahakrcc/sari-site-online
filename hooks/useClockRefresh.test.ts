@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { minuteKeyAt, utcDayKeyAt, utcWeekKeyAt } from './useClockRefresh';
+import { istanbulWeekKeyAt, minuteKeyAt, utcDayKeyAt, utcWeekKeyAt } from './useClockRefresh';
+import { istanbulWeekWindow } from '@/convex/lib/weeklyLeaderboard';
 
 describe('istemci takvim yenileme anahtarları', () => {
   it('UTC gece yarısında günlük anahtarı değiştirir', () => {
@@ -17,5 +18,12 @@ describe('istemci takvim yenileme anahtarları', () => {
   it('promosyon görünümü için dakika anahtarını ilerletir', () => {
     expect(minuteKeyAt(119_999)).toBe(1);
     expect(minuteKeyAt(120_000)).toBe(2);
+  });
+
+  it('İstanbul hafta anahtarı sunucu istanbulWeekWindow.weekKey ile birebir eşleşir', () => {
+    // Çeşitli anlar: hafta ortası, İstanbul pazartesi sınırı hemen öncesi/sonrası.
+    for (const ms of [Date.UTC(2026, 8, 19, 12, 0, 0), Date.UTC(2026, 8, 20, 20, 59, 0), Date.UTC(2026, 8, 20, 21, 1, 0)]) {
+      expect(istanbulWeekKeyAt(ms)).toBe(istanbulWeekWindow(ms).weekKey);
+    }
   });
 });
