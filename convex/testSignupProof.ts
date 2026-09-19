@@ -6,12 +6,13 @@ function base64Url(bytes: Uint8Array) {
   return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
 }
 
-export async function testSignupProof() {
-  const signupNonce = crypto.randomUUID();
+export async function testSignupProof(scope: 'signup' | 'signin' | 'admin-signin' | 'recovery' | 'recovery-regenerate' = 'signup') {
+  const authNonce = crypto.randomUUID();
   const payload = base64Url(new TextEncoder().encode(JSON.stringify({
-    v: 1,
+    v: 2,
     jti: crypto.randomUUID(),
-    nonce: signupNonce,
+    nonce: authNonce,
+    scope,
     exp: Date.now() + 5 * 60 * 1000,
   })));
   const key = await crypto.subtle.importKey(
@@ -22,5 +23,5 @@ export async function testSignupProof() {
     ['sign'],
   );
   const signature = base64Url(new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload))));
-  return { signupNonce, signupProof: `${payload}.${signature}` };
+  return { authNonce, authProof: `${payload}.${signature}` };
 }

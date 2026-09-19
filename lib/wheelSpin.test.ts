@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import { wheelSegmentTickDelays } from './wheelSpin';
+import {
+  WHEEL_PENDING_TURNS_PER_SECOND,
+  wheelPendingTargetDegrees,
+  wheelSegmentTickDelays,
+} from './wheelSpin';
+
+describe('wheel pending spin', () => {
+  it('starts at the same fast pace as the result animation', () => {
+    const start = 337.5;
+    const oneSecondTarget = wheelPendingTargetDegrees(start, 1_000);
+
+    expect((oneSecondTarget - start) / 360).toBe(WHEEL_PENDING_TURNS_PER_SECOND);
+    expect(WHEEL_PENDING_TURNS_PER_SECOND).toBeGreaterThanOrEqual(6);
+  });
+});
 
 describe('wheel segment sound timing', () => {
   it('schedules one sound for every segment boundary crossed by the pointer', () => {

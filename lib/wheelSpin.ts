@@ -1,8 +1,18 @@
 export const WHEEL_SPIN_DURATION_MS = 4_350;
 export const WHEEL_SPIN_EASING = [0.12, 0.62, 0.18, 1] as const;
+// Sunucu sonucu gelene kadarki doğrusal dönüş, ana ease-out animasyonunun
+// başlangıç hızına yakın olmalı; aksi halde çark önce yavaş, sonra ani hızlanır.
+export const WHEEL_PENDING_TURNS_PER_SECOND = 7;
 // Küçük bir çıkış gecikmesini telafi ederken ilk hızlı tıkları aynı ana
 // yığmayacak kadar düşük tut.
 export const WHEEL_TICK_AUDIO_LEAD_MS = 8;
+
+export function wheelPendingTargetDegrees(
+  fromDegrees: number,
+  durationMs = 60_000,
+) {
+  return fromDegrees + WHEEL_PENDING_TURNS_PER_SECOND * 360 * (durationMs / 1_000);
+}
 
 function cubicBezierCoordinate(t: number, firstControl: number, secondControl: number) {
   const inverse = 1 - t;

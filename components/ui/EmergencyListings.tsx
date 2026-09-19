@@ -16,8 +16,8 @@ function remainingLabel(milliseconds: number) {
   return `${seconds} sn`;
 }
 
-export function EmergencyListings() {
-  const rows = useQuery(api.emergencyListings.active);
+export function EmergencyListings({ enabled = true }: { enabled?: boolean }) {
+  const rows = useQuery(api.emergencyListings.active, enabled ? {} : 'skip');
   const now = useSecondNow();
   const router = useSafeRouter();
   const active = rows?.filter(row => (row.emergencyStartsAt ?? 0) <= now && (row.emergencyEndsAt ?? 0) > now);

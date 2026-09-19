@@ -110,6 +110,34 @@ const modelListItemValidator = v.object({
   optimization: v.optional(v.string()),
 });
 
+const legacyModelListItemValidator = v.object({
+  slug: v.string(),
+  url: v.union(v.string(), v.null()),
+  originalSize: v.optional(v.number()),
+  optimizedSize: v.optional(v.number()),
+  optimization: v.optional(v.string()),
+});
+
+// 1.0.2 mağaza paketi model URL'lerini toplu bekliyor. Yeni istemci yalnızca
+// gereken slug'ı `getSource` ile çeker; eski yüzey 500 kayıtla sınırlı tutulur.
+export const getAll = query({
+  args: {},
+  returns: v.array(legacyModelListItemValidator),
+  handler: async (ctx) => {
+    const rows = await ctx.db.query('vehicleModels').withIndex('by_slug').take(500);
+    return Promise.all(rows.map(async (row) => {
+      const url = await ctx.storage.getUrl(row.storageId);
+      return {
+        slug: row.slug,
+        url: url ? `${url}?ext=.glb` : null,
+        originalSize: row.originalSize,
+        optimizedSize: row.optimizedSize,
+        optimization: row.optimization,
+      };
+    }));
+  },
+});
+
 // Yönetim paneli için cursor tabanlı 3D model listesi. Mobil uygulama bütün
 // modelleri çekmek yerine aşağıdaki getSource sorgusuyla yalnız gereken modeli alır.
 export const listPaged = query({

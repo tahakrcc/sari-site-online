@@ -1,8 +1,9 @@
 import { EmergencyListings } from "@/components/ui/EmergencyListings";
 import { useSafeRouter } from "@/lib/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useIsFocused } from "expo-router";
 import { useMinuteNow } from "@/hooks/useClockRefresh";
 import { isListingPromoted } from "@/lib/promotion";
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
@@ -22,7 +23,7 @@ import { marketCategories } from "@/data/categories";
 import { formatPrice } from "@/data/mock";
 import { usePreviousGarageContestWinner } from "@/hooks/api";
 import { useMarketActivity } from "@/hooks/useMarketActivity";
-import { useMarketCategorySummary, usePromotedListings, useRecommendedListings, useScrapShowcaseListings } from "@/hooks/useMarketData";
+import { usePromotedListings, useRecommendedListings, useScrapShowcaseListings } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
 
 const categories = marketCategories.filter((category) => category.id !== "all");
@@ -46,24 +47,33 @@ const departments = [
 export default function HomeScreen() {
   const router = useSafeRouter();
   const insets = useSafeAreaInsets();
+  const isFocused = useIsFocused();
+  const [secondaryReady, setSecondaryReady] = useState(false);
+  useEffect(() => {
+    if (!isFocused) {
+      setSecondaryReady(false);
+      return;
+    }
+    const timer = setTimeout(() => setSecondaryReady(true), 250);
+    return () => clearTimeout(timer);
+  }, [isFocused]);
   const player = usePlayerStore((state) => state.player);
-  // Ana sayfanın tamamı için 100 büyük ilan belgesi okumak yerine yalnızca
-  // gerçekten gösterilecek promosyonları ve kategori dengeli örneklemi al.
-  const promotedListings = usePromotedListings();
-  const recommendedListings = useRecommendedListings(0).items;
-  const scrapShowcase = useScrapShowcaseListings();
-  const listings = [...new Map(
-    [...promotedListings, ...recommendedListings].map((listing) => [listing.id, listing]),
-  ).values()];
-  const marketCategorySummary = useMarketCategorySummary();
-  const marketActivity = useMarketActivity();
-  const previousGarageWinner = usePreviousGarageContestWinner();
-  const promotionNow = useMinuteNow();
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryDrawerOpen, setCategoryDrawerOpen] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
     { vehicle: true },
   );
+  // Ana sayfanın tamamı için 100 büyük ilan belgesi okumak yerine yalnızca
+  // gerçekten gösterilecek promosyonları ve kategori dengeli örneklemi al.
+  const promotedListings = usePromotedListings(isFocused);
+  const recommendedListings = useRecommendedListings(0, isFocused).items;
+  const scrapShowcase = useScrapShowcaseListings(isFocused && secondaryReady);
+  const listings = [...new Map(
+    [...promotedListings, ...recommendedListings].map((listing) => [listing.id, listing]),
+  ).values()];
+  const marketActivity = useMarketActivity(isFocused && secondaryReady);
+  const previousGarageWinner = usePreviousGarageContestWinner(isFocused && secondaryReady);
+  const promotionNow = useMinuteNow();
 
   const tickerItems = marketActivity.length
     ? marketActivity
@@ -101,15 +111,11 @@ export default function HomeScreen() {
       id: "vehicle",
       label: "Vasıta",
       monogram: "VA",
-      count: marketCategorySummary.total,
       allLabel: "Tüm Vasıta İlanları",
       allRoute: "/listings",
       items: categories.map((category) => ({
         id: category.id,
         label: category.label,
-        count: marketCategorySummary.categories
-          .filter((row) => (row.category ?? "automobile") === category.id)
-          .reduce((sum, row) => sum + row.count, 0),
         route: { pathname: "/listings", params: { category: category.id } },
       })),
     },
@@ -139,7 +145,7 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Yönetici duyurusu / yol haritası oylaması: her oyuncunun en üstünde. */}
-        <AnnouncementBanner />
+        <AnnouncementBanner enabled={isFocused} />
         <View style={styles.searchRow}>
           <Pressable
             accessibilityLabel="Sol kategori panelini aç"
@@ -186,7 +192,7 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        <EmergencyListings />
+        <EmergencyListings enabled={isFocused && secondaryReady} />
 
         <SectionHeading
           title="Öne Çıkan İlanlar"
@@ -358,7 +364,6 @@ export default function HomeScreen() {
                         </Text>
                       </View>
                       <Text style={styles.drawerGroupTitle}>{group.label}</Text>
-                      <Text style={styles.drawerGroupCount}>{group.count}</Text>
                       <AppIcon
                         name={expanded ? "down" : "right"}
                         size={15}
@@ -395,9 +400,6 @@ export default function HomeScreen() {
                           >
                             <Text style={styles.drawerItemText}>
                               {item.label}
-                            </Text>
-                            <Text style={styles.drawerItemCount}>
-                              {item.count}
                             </Text>
                           </Pressable>
                         ))}
@@ -729,11 +731,6 @@ const styles = StyleSheet.create({
     fontWeight: "900",
     marginLeft: spacing.md,
   },
-  drawerGroupCount: {
-    color: colors.subtle,
-    fontSize: 7,
-    marginRight: spacing.sm,
-  },
   drawerItems: {
     paddingBottom: spacing.sm,
     borderTopWidth: 1,
@@ -754,7 +751,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   drawerAllText: { color: colors.ink, fontWeight: "900" },
-  drawerItemCount: { color: colors.subtle, fontSize: 7 },
   intro: { padding: spacing.lg, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 8, minHeight: 64 },
   introText: { color: colors.muted, fontSize: 11, textAlign: 'center' as const },
 });

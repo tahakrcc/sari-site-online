@@ -12,8 +12,14 @@ function remoteIp(request) {
   return (forwarded?.split(',')[0] || firstHeader(request, 'x-real-ip') || '').trim().slice(0, 80);
 }
 
-function proofFor(nonce, secret) {
-  const payload = Buffer.from(JSON.stringify({ v: 1, jti: randomUUID(), nonce, exp: Date.now() + PROOF_TTL_MS }))
+const ALLOWED_SCOPES = new Set(['signup', 'signin', 'admin-signin', 'recovery', 'recovery-regenerate']);
+
+function turnstileAction(scope) {
+  return scope.replaceAll('-', '_');
+}
+
+function proofFor(nonce, scope, secret) {
+  const payload = Buffer.from(JSON.stringify({ v: 2, jti: randomUUID(), nonce, scope, exp: Date.now() + PROOF_TTL_MS }))
     .toString('base64url');
   const signature = createHmac('sha256', secret).update(payload).digest('base64url');
   return `${payload}.${signature}`;
@@ -37,10 +43,11 @@ export default async function handler(request, response) {
   const proofSecret = process.env.SIGNUP_PROOF_SECRET;
   const token = typeof request.body?.token === 'string' ? request.body.token : '';
   const nonce = typeof request.body?.nonce === 'string' ? request.body.nonce : '';
+  const scope = typeof request.body?.scope === 'string' ? request.body.scope : '';
   if (!turnstileSecret || !proofSecret || proofSecret.length < 32) {
     return response.status(503).json({ error: 'Kayıt doğrulaması yapılandırılmadı.' });
   }
-  if (!/^[a-f0-9-]{36}$/iu.test(nonce) || token.length < 20 || token.length > 4096) {
+  if (!ALLOWED_SCOPES.has(scope) || !/^[a-f0-9-]{36}$/iu.test(nonce) || token.length < 20 || token.length > 4096) {
     return response.status(400).json({ error: 'Geçersiz doğrulama isteği.' });
   }
 
@@ -52,8 +59,8 @@ export default async function handler(request, response) {
     body: form,
   });
   const verdict = await verification.json();
-  if (!verification.ok || verdict?.success !== true || verdict?.action !== 'signup' || verdict?.cdata !== nonce) {
+  if (!verification.ok || verdict?.success !== true || verdict?.action !== turnstileAction(scope) || verdict?.cdata !== nonce) {
     return response.status(403).json({ error: 'İnsan doğrulaması başarısız oldu.' });
   }
-  return response.status(200).json({ proof: proofFor(nonce, proofSecret) });
+  return response.status(200).json({ proof: proofFor(nonce, scope, proofSecret) });
 }

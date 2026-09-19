@@ -115,6 +115,7 @@ describe('admin vehicle catalog', () => {
       if (result.isDone) break;
     } while (catalogCursor);
     expect(catalogIds.size).toBe(521);
+    await expect(admin.query(api.catalog.list, {})).resolves.toHaveLength(500);
 
     let photoCursor: string | null = null;
     let photoRows = 0;
@@ -132,6 +133,7 @@ describe('admin vehicle catalog', () => {
       if (result.isDone) break;
     } while (photoCursor);
     expect(photoRows).toBe(521);
+    await expect(admin.query(api.catalog.listForPhotos, {})).resolves.toHaveLength(500);
 
     const catalogSearch = await admin.query(api.catalog.listPaged, {
       paginationOpts: { cursor: null, numItems: 20 },
@@ -156,6 +158,7 @@ describe('admin vehicle catalog', () => {
     } while (modelCursor);
     expect(slugs.size).toBe(521);
     expect(slugs.has('scale-model-520')).toBe(true);
+    await expect(t.query(api.vehicleModels.getAll, {})).resolves.toHaveLength(500);
 
     const modelSearch = await admin.query(api.vehicleModels.listPaged, {
       paginationOpts: { cursor: null, numItems: 20 },

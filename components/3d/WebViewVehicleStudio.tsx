@@ -32,7 +32,11 @@ function studioHtml(glbUrl: string, bg: string, cameraOrbit: string): string {
   camera-orbit="${safeOrbit}"
   touch-action="pan-y"
 ></model-viewer>
-<script>document.getElementById('mv').addEventListener('load',function(){window.ReactNativeWebView.postMessage('READY')});</script>
+<script>
+var mv=document.getElementById('mv');
+mv.addEventListener('load',function(){requestAnimationFrame(function(){requestAnimationFrame(function(){window.ReactNativeWebView.postMessage('READY')})})});
+mv.addEventListener('error',function(){window.ReactNativeWebView.postMessage('LOAD_ERROR')});
+</script>
 </body></html>`;
 }
 
@@ -42,17 +46,19 @@ type Props = {
   glbUrl?: string;
   onPhoto: (dataUri: string) => void;
   onReady?: () => void;
+  onError?: (message: string) => void;
   backgroundColor?: string;
   cameraOrbit?: string;
 };
 
 export const WebViewVehicleStudio = forwardRef<StudioHandle, Props>(
-  ({ glbUrl, onPhoto, onReady, backgroundColor = '#FFFFFF', cameraOrbit = '-35deg 78deg auto' }, ref) => {
+  ({ glbUrl, onPhoto, onReady, onError, backgroundColor = '#FFFFFF', cameraOrbit = '-35deg 78deg auto' }, ref) => {
     const webRef = useRef<WebView>(null);
     const html = useMemo(
       () => (glbUrl ? studioHtml(glbUrl, backgroundColor, cameraOrbit) : `<!doctype html><html><body style="margin:0;background:${backgroundColor}"></body></html>`),
       [glbUrl, backgroundColor, cameraOrbit],
     );
+    const source = useMemo(() => ({ html }), [html]);
 
     useImperativeHandle(ref, () => ({
       capture: () => {
@@ -68,13 +74,17 @@ export const WebViewVehicleStudio = forwardRef<StudioHandle, Props>(
       <WebView
         ref={webRef}
         originWhitelist={['about:blank']}
-        source={{ html }}
+        source={source}
         onShouldStartLoadWithRequest={({ url }) => isAllowedInlineNavigation(url)}
         onMessage={(e) => {
           const d = e.nativeEvent.data;
           if (d && d.startsWith('data:image')) onPhoto(d);
           else if (d === 'READY') onReady?.();
+          else if (d === 'LOAD_ERROR' || d?.startsWith('ERR:')) onError?.('3D araç yüklenemedi veya fotoğraf alınamadı. Tekrar deneyin.');
         }}
+        onError={() => onError?.('3D görünüm yüklenemedi. Bağlantını kontrol edip tekrar dene.')}
+        onHttpError={() => onError?.('3D sunucusuna ulaşılamadı. Tekrar dene.')}
+        onContentProcessDidTerminate={() => onError?.('3D görünüm kapandı. Tekrar dene.')}
         style={{ flex: 1, backgroundColor }}
         scrollEnabled={false}
         bounces={false}

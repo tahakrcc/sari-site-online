@@ -138,7 +138,7 @@ describe('vehicle ownership event source', () => {
 
   test('durable backfill resumes across pages and a completed retry stays idempotent', async () => {
     const t = convexTest(schema, modules);
-    await t.run(async (ctx) => {
+    const { playerId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert('users', {});
       const playerId = await ctx.db.insert('players', playerDocument(userId));
       for (let index = 0; index < 81; index += 1) {
@@ -150,15 +150,26 @@ describe('vehicle ownership event source', () => {
           }],
         });
       }
+      await ctx.db.insert('listings', {
+        gameId: 'BACKFILL-ACTIVE-LISTING',
+        vehicleGameId: 'BACKFILL-0',
+        brand: 'Aurin', model: 'Scale', trim: 'Base', year: 2025, mileage: 0,
+        price: 1_000_000, location: 'İstanbul', sellerType: 'player', sellerId: playerId,
+        sellerName: 'Özet Oyuncusu', sellerRating: 5, status: 'active', fuel: 'Benzin',
+        transmission: 'Otomatik', color: 'Siyah', postedAtLabel: 'Şimdi', publishedAt: Date.now(),
+      });
+      return { playerId };
     });
     await t.mutation(lifecycleStartRef, {});
     await t.finishAllScheduledFunctions(() => undefined);
     const first = await t.run(async (ctx) => ({
       events: await ctx.db.query('vehicleOwnershipEvents').take(200),
-      job: await ctx.db.query('vehicleLifecycleBackfillJobs').withIndex('by_key', (q) => q.eq('key', 'vehicle-lifecycle-v1')).unique(),
+      job: await ctx.db.query('vehicleLifecycleBackfillJobs').withIndex('by_key', (q) => q.eq('key', 'vehicle-lifecycle-v2')).unique(),
+      summary: await ctx.db.query('vehicleOwnershipSummaries').withIndex('by_playerId', (q) => q.eq('playerId', playerId)).unique(),
     }));
     expect(first.events).toHaveLength(81);
     expect(first.job).toMatchObject({ status: 'completed', processedVehicles: 81, insertedEvents: 81 });
+    expect(first.summary).toMatchObject({ activeListedCount: 1 });
     expect(new Set(first.events.map((event) => event.eventKey)).size).toBe(81);
 
     await t.mutation(lifecycleStartRef, {});

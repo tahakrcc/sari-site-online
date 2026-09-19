@@ -146,6 +146,7 @@ export async function toClientListing(
   catalogPhotoUrls?: string[],
   photoLimit = Number.POSITIVE_INFINITY,
   isFavorite?: boolean,
+  summaryOnly = false,
 ) {
   let photoUrls = l.mediaStorageIds
     ? ((await Promise.all(l.mediaStorageIds.slice(0, photoLimit).map((id) => ctx.storage.getUrl(id)))).filter(Boolean) as string[])
@@ -238,13 +239,13 @@ export async function toClientListing(
     bodyType: l.bodyType,
     model3d: l.model3d,
     usageLabel: l.usageLabel,
-    description: l.description,
+    description: summaryOnly ? undefined : l.description,
     rarity: l.rarity,
     specialName: l.specialName,
     serialNumber: l.serialNumber,
     mediaCount: l.mediaCount,
-    specifications: l.specifications,
-    sellerDeclaration,
+    specifications: summaryOnly ? undefined : l.specifications,
+    sellerDeclaration: summaryOnly ? undefined : sellerDeclaration,
     conditionSource: l.kind !== 'emergency' && generatedListing && sellerDeclaration ? ('system' as const) : sellerDeclaration ? ('seller' as const) : undefined,
     photoUrls,
     isFavorite,

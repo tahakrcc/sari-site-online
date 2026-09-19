@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Modal, StyleSheet, View, Pressable, Image, ScrollView, Platform } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { captureRefSafe as captureRef } from '@/lib/viewShot';
 import { ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { VehicleCanvas } from '../3d/VehicleCanvas';
+const VehicleCanvas = lazy(() => import('../3d/VehicleCanvas').then((module) => ({ default: module.VehicleCanvas })));
 import { WebViewVehicleStudio, type StudioHandle } from '../3d/WebViewVehicleStudio';
 import { WebViewGalleryViewer } from '../3d/WebViewGalleryViewer';
 import { vehicleModelSlug } from '@/data/catalog';
-import { useVehicleModelSource, useModelUrl } from '@/hooks/useVehicleModel';
+import { useModelUrl } from '@/hooks/useVehicleModel';
+import { useLoadTiming } from '@/hooks/useLoadTiming';
 import * as FileSystemLegacy from 'expo-file-system/legacy';
 import { AppIcon } from '../ui/AppIcon';
 import { colors, radius, spacing } from '@/constants/theme';
@@ -31,13 +32,23 @@ type Props = {
   galleryCustomizationIds?: string[];
 };
 
-export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, category, initialPhotos = [], maxPhotos = 4, brand, model, vehicleId, studioScene, galleryName, galleryMonogram, galleryTier = 1, galleryCustomizationIds = [] }: Props) {
+export function PhotoStudioModal(props: Props) {
+  return props.visible ? <PhotoStudioSession key={`${props.vehicleId}:${props.brand}:${props.model}:${props.studioScene}`} {...props} /> : null;
+}
+
+function PhotoStudioSession({ visible, onClose, onPhotosTaken, color, category, initialPhotos = [], maxPhotos = 4, brand, model, vehicleId, studioScene, galleryName, galleryMonogram, galleryTier = 1, galleryCustomizationIds = [] }: Props) {
   const [photos, setPhotos] = useState<string[]>(initialPhotos.slice(0, maxPhotos));
   const [capturing, setCapturing] = useState(false);
   const capturingRef = useRef(false);
   const canvasRef = useRef<View>(null);
   const studioRef = useRef<StudioHandle>(null);
   const isWeb = Platform.OS === 'web';
+  const [ready, setReady] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const captureTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; clearTimeout(captureTimer.current); }; }, []);
 
   useEffect(() => {
     if (visible) {
@@ -49,13 +60,23 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
 
   // 3D model kaynağı yalnızca modal açıkken çözülür (kapalıyken indirme yok).
   const slug = visible ? vehicleModelSlug(brand, model) : undefined;
-  const modelSource = useVehicleModelSource(isWeb ? slug : undefined); // web r3f (yerel dosya)
-  const remoteUrl = useModelUrl(!isWeb ? slug : undefined); // native WebView studio (Convex URL)
+  const remoteUrl = useModelUrl(slug);
   const noModel = visible && slug === undefined; // katalogda 3D modeli yok
-  const loadingModel = visible && !noModel && (isWeb ? modelSource === undefined : !remoteUrl);
+  const loadingModel = !noModel && !ready && !loadError;
+  useLoadTiming('studio.first-frame', loadingModel, !noModel, Boolean(loadError));
+  useEffect(() => {
+    if (ready || noModel || loadError) return;
+    const timer = setTimeout(() => setLoadError('3D araç yüklenemedi. Bağlantını kontrol edip tekrar dene.'), 30_000);
+    return () => clearTimeout(timer);
+  }, [ready, noModel, loadError, attempt]);
+  const handleLoadError = (message: string) => {
+    setLoadError(message); setReady(false);
+    capturingRef.current = false; setCapturing(false);
+    clearTimeout(captureTimer.current);
+  };
 
   const takePhoto = async () => {
-    if (capturingRef.current || photos.length >= maxPhotos) return;
+    if (!ready || loadError || capturingRef.current || photos.length >= maxPhotos) return;
 
     capturingRef.current = true;
     setCapturing(true);
@@ -64,8 +85,8 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
     if (!isWeb) {
       studioRef.current?.capture();
       // Yanıt gelmezse takılı kalmasın:
-      setTimeout(() => {
-        if (capturingRef.current) { capturingRef.current = false; setCapturing(false); }
+      captureTimer.current = setTimeout(() => {
+        if (capturingRef.current) handleLoadError('Fotoğraf alınamadı. Tekrar dene.');
       }, 6000);
       return;
     }
@@ -86,11 +107,13 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
 
   // Native WebView stüdyosundan gelen base64 foto'yu geçici dosyaya yazıp listeye ekler.
   const handleStudioPhoto = async (dataUri: string) => {
+    if (!capturingRef.current || !alive.current) return;
     try {
       const base64 = dataUri.split(',')[1];
       if (base64) {
         const fileUri = `${FileSystemLegacy.cacheDirectory}studio-${Date.now()}.jpg`;
         await FileSystemLegacy.writeAsStringAsync(fileUri, base64, { encoding: FileSystemLegacy.EncodingType.Base64 });
+        if (!alive.current) return;
         setPhotos((current) =>
           current.length >= maxPhotos ? current : [...current, fileUri].slice(0, maxPhotos),
         );
@@ -98,6 +121,7 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
     } catch (e) {
       console.error('Studio photo save failed', e);
     } finally {
+      clearTimeout(captureTimer.current);
       capturingRef.current = false;
       setCapturing(false);
     }
@@ -136,7 +160,11 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
             collapsable={false}
           >
             {isWeb ? (
+              <Suspense fallback={null}>
               <VehicleCanvas
+                key={attempt}
+                onReady={() => setReady(true)}
+                onError={() => handleLoadError('3D araç yüklenemedi. Tekrar dene.')}
                 brand={brand}
                 model={model}
                 vehicleId={vehicleId}
@@ -151,8 +179,12 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
                 galleryCustomizationIds={galleryCustomizationIds}
                 preserveDrawingBuffer
               />
+              </Suspense>
             ) : studioScene === 'showroom' ? (
               <WebViewGalleryViewer
+                key={attempt}
+                onReady={() => setReady(true)}
+                onError={handleLoadError}
                 ref={studioRef}
                 carUrls={remoteUrl ? [remoteUrl] : []}
                 galleryName={galleryName}
@@ -164,6 +196,9 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
               />
             ) : (
               <WebViewVehicleStudio
+                key={attempt}
+                onReady={() => setReady(true)}
+                onError={handleLoadError}
                 ref={studioRef}
                 glbUrl={remoteUrl}
                 onPhoto={handleStudioPhoto}
@@ -175,9 +210,13 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
           {loadingModel && (
             <View style={styles.studioLoading} pointerEvents="none">
               <ActivityIndicator color={colors.brandBlue} />
-              <Text style={styles.studioLoadingText}>3D model yükleniyor…</Text>
+              <Text accessibilityLiveRegion="polite" style={styles.studioLoadingText}>{remoteUrl ? '3D araç yükleniyor, sahne hazırlanıyor…' : '3D model bulunuyor…'}</Text>
             </View>
           )}
+          {loadError ? <View style={styles.studioLoading}>
+            <Text accessibilityRole="alert" style={styles.studioLoadingText}>{loadError}</Text>
+            <Pressable accessibilityRole="button" onPress={() => { setLoadError(''); setReady(false); setAttempt((value) => value + 1); }}><Text style={[styles.studioLoadingText, { color: colors.brandBlue, padding: 12 }]}>Tekrar dene</Text></Pressable>
+          </View> : null}
           {noModel && (
             <View style={styles.studioLoading} pointerEvents="none">
               <Text style={styles.studioLoadingText}>Bu araç için 3D model bulunmuyor.</Text>
@@ -193,8 +232,8 @@ export function PhotoStudioModal({ visible, onClose, onPhotosTaken, color, categ
             accessibilityRole="button"
             accessibilityLabel="Fotoğraf çek"
             onPress={takePhoto} 
-            disabled={capturing || photos.length >= maxPhotos}
-            style={[styles.shutterBtn, (capturing || photos.length >= maxPhotos) && styles.shutterBtnDisabled]}
+            disabled={!ready || Boolean(loadError) || capturing || photos.length >= maxPhotos}
+            style={[styles.shutterBtn, (!ready || Boolean(loadError) || capturing || photos.length >= maxPhotos) && styles.shutterBtnDisabled]}
           >
             <View style={styles.shutterInner} />
           </Pressable>

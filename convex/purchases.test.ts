@@ -129,4 +129,97 @@ describe('satın alma hazırlık kontrolü', () => {
     expect(state.listing?.status).toBe('active');
     expect(state.transactions).toHaveLength(0);
   });
+
+  test('aktif ilandaki galeri aracı garaj kapasitesini tüketmez', async () => {
+    const t = convexTest(schema, modules);
+    const data = await t.run(async (ctx) => {
+      const buyerUserId = await ctx.db.insert('users', {});
+      const buyerId = await ctx.db.insert('players', {
+        ...playerDefaults,
+        userId: buyerUserId,
+        displayName: 'İlanlı Galeri',
+        username: 'ilanli_galeri',
+        gallery: {
+          id: 'gallery-listed', name: 'İlanlı Galeri', slug: 'ilanli-galeri',
+          description: '', foundedAt: Date.now(), theme: 'classic',
+        },
+        createdAt: Date.now(),
+      });
+      for (let index = 0; index < 12; index += 1) {
+        await ctx.db.insert('vehicles', {
+          ...vehicle(`BUYER-${index}`, buyerId, 'İlanlı Galeri'),
+          ownershipSummaryVersion: 1,
+          garageCapacityVersion: 1,
+          availabilityVersion: 1,
+          availability: {
+            activeListingGameId: index === 0 ? 'BUYER-ACTIVE-LISTING' : undefined,
+            hasUnrepairedDamage: false,
+            partsOnly: false,
+            hasScrapHistory: false,
+            updatedAt: Date.now(),
+          },
+        });
+      }
+      await ctx.db.insert('vehicleOwnershipSummaries', {
+        playerId: buyerId,
+        activeOwnedCount: 12,
+        activeListedCount: 1,
+        updatedAt: Date.now(),
+      });
+
+      const sellerUserId = await ctx.db.insert('users', {});
+      const sellerId = await ctx.db.insert('players', {
+        ...playerDefaults,
+        userId: sellerUserId,
+        displayName: 'Satıcı',
+        username: 'ilanli_test_satici',
+        createdAt: Date.now(),
+      });
+      const vehicleGameId = 'LISTED-CAPACITY-SALE-VEHICLE';
+      const listingGameId = 'LISTED-CAPACITY-SALE-LISTING';
+      await ctx.db.insert('vehicles', {
+        ...vehicle(vehicleGameId, sellerId, 'Satıcı'),
+        ownershipSummaryVersion: 1,
+        garageCapacityVersion: 1,
+        availabilityVersion: 1,
+        availability: {
+          activeListingGameId: listingGameId,
+          hasUnrepairedDamage: false,
+          partsOnly: false,
+          hasScrapHistory: false,
+          updatedAt: Date.now(),
+        },
+      });
+      await ctx.db.insert('vehicleOwnershipSummaries', {
+        playerId: sellerId,
+        activeOwnedCount: 1,
+        activeListedCount: 1,
+        updatedAt: Date.now(),
+      });
+      await ctx.db.insert('listings', {
+        gameId: listingGameId,
+        vehicleGameId,
+        brand: 'Test', model: 'Araç', trim: 'Standart', year: 2025, mileage: 1_000,
+        price: 1_000_000, location: 'Adana', sellerType: 'player', sellerId,
+        sellerName: 'Satıcı', sellerRating: 5, status: 'active', fuel: 'Benzin',
+        transmission: 'Otomatik', color: 'Beyaz', postedAtLabel: 'Şimdi', publishedAt: Date.now(),
+      });
+      return { buyerUserId, buyerId, listingGameId };
+    });
+
+    const buyer = t.withIdentity({ subject: data.buyerUserId });
+    await expect(buyer.query(api.purchases.readiness, { listingGameId: data.listingGameId })).resolves.toMatchObject({
+      canPurchase: true,
+      reason: 'ready',
+      inventory: { used: 11, limit: 12, full: false },
+    });
+    await expect(buyer.mutation(api.purchases.purchaseListing, { listingGameId: data.listingGameId }))
+      .resolves.toMatchObject({ vehicleGameId: 'LISTED-CAPACITY-SALE-VEHICLE' });
+
+    const summary = await t.run((ctx) => ctx.db
+      .query('vehicleOwnershipSummaries')
+      .withIndex('by_playerId', (q) => q.eq('playerId', data.buyerId))
+      .unique());
+    expect(summary).toMatchObject({ activeOwnedCount: 13, activeListedCount: 1 });
+  });
 });

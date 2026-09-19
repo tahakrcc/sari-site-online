@@ -132,6 +132,39 @@ describe('hesap kurtarma', () => {
     expect(replay.ok).toBe(false);
   });
 
+  it('saldırganın yanlış denemelerinden sonra insan doğrulamasıyla doğru kurtarma kodunu kabul eder', async () => {
+    const t = convexTest(schema, modules);
+    const { client } = await signUp(t, 'kurtarma_kilitlenmez');
+    const issued = await client.action(api.accountRecovery.ensureCode, {});
+    if (!issued.ok) throw new Error('kod üretilemedi');
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const result = await t.action(api.accountRecovery.resetPasswordWithCode, {
+        username: 'kurtarma_kilitlenmez',
+        recoveryCode: 'ABCDE-FGHJK-MNPQR-STVWX',
+        newPassword: NEW_PASSWORD,
+      });
+      expect(result.ok).toBe(false);
+    }
+
+    const challenged = await t.action(api.accountRecovery.resetPasswordWithCode, {
+      username: 'kurtarma_kilitlenmez',
+      recoveryCode: issued.recoveryCode,
+      newPassword: NEW_PASSWORD,
+    });
+    expect(challenged).toMatchObject({ ok: false });
+    if (challenged.ok) throw new Error('doğrulama bekleniyordu');
+    expect(challenged.error).toContain('AUTH_CHALLENGE_REQUIRED');
+
+    const reset = await t.action(api.accountRecovery.resetPasswordWithCode, {
+      username: 'kurtarma_kilitlenmez',
+      recoveryCode: issued.recoveryCode,
+      newPassword: NEW_PASSWORD,
+      ...await testSignupProof('recovery'),
+    });
+    expect(reset.ok).toBe(true);
+  });
+
   it('yanlış kodu reddeder ve var olmayan kullanıcıyı sızdırmaz', async () => {
     const t = convexTest(schema, modules);
     const { client } = await signUp(t, 'kurtarma3');
@@ -182,10 +215,11 @@ describe('hesap kurtarma', () => {
     const { client } = await signUp(t, 'kurtarma6');
     await client.action(api.accountRecovery.ensureCode, {});
 
-    const guess = () => t.action(api.accountRecovery.resetPasswordWithCode, {
+    const guess = async () => t.action(api.accountRecovery.resetPasswordWithCode, {
       username: 'kurtarma6',
       recoveryCode: 'ABCDE-FGHJK-MNPQR-STVWX',
       newPassword: NEW_PASSWORD,
+      ...await testSignupProof('recovery'),
     });
     // Sabırlı bir saldırgan gecikmeyi bekleyip dakikalık pencereyi tazeleyebilir.
     const resetMinuteWindow = () => t.run(async (ctx) => {
@@ -247,6 +281,7 @@ describe('hesap kurtarma', () => {
         username: 'kurtarma7',
         recoveryCode: 'ABCDE-FGHJK-MNPQR-STVWX',
         newPassword: NEW_PASSWORD,
+        ...await testSignupProof('recovery'),
       });
       await t.run(async (ctx) => {
         const row = await ctx.db.query('authAttempts').withIndex('by_key', (q) => q.eq('key', 'recovery:kurtarma7')).unique();
@@ -258,16 +293,26 @@ describe('hesap kurtarma', () => {
     expect(notifications.some((row) => row.title.includes('kurtarma denemesi'))).toBe(true);
   });
 
-  it('mevcut şifreyle kod yenilenir, yanlış şifreyle yenilenmez', async () => {
+  it('yanlış şifre saldırısından sonra insan doğrulamasıyla kurtarma kodu yenilenir', async () => {
     const t = convexTest(schema, modules);
     const { client } = await signUp(t, 'kurtarma5');
     const issued = await client.action(api.accountRecovery.ensureCode, {});
     if (!issued.ok) throw new Error('kod üretilemedi');
 
-    const wrong = await client.action(api.accountRecovery.regenerate, { currentPassword: 'yanlisSifre123' });
-    expect(wrong.ok).toBe(false);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const wrong = await client.action(api.accountRecovery.regenerate, { currentPassword: 'yanlisSifre123' });
+      expect(wrong.ok).toBe(false);
+    }
 
-    const renewed = await client.action(api.accountRecovery.regenerate, { currentPassword: PASSWORD });
+    const challenged = await client.action(api.accountRecovery.regenerate, { currentPassword: PASSWORD });
+    expect(challenged).toMatchObject({ ok: false });
+    if (challenged.ok) throw new Error('doğrulama bekleniyordu');
+    expect(challenged.error).toContain('AUTH_CHALLENGE_REQUIRED');
+
+    const renewed = await client.action(api.accountRecovery.regenerate, {
+      currentPassword: PASSWORD,
+      ...await testSignupProof('recovery-regenerate'),
+    });
     expect(renewed.ok).toBe(true);
     if (!renewed.ok) throw new Error('yenilenemedi');
     expect(renewed.recoveryCode).not.toBe(issued.recoveryCode);

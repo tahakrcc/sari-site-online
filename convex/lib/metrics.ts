@@ -208,6 +208,7 @@ export async function insertVehicleWithMetrics(
     ...vehicle,
     searchText: vehicleSearchText(vehicle),
     ownershipSummaryVersion: 1,
+    garageCapacityVersion: 1,
     ownershipEventsVersion: initial ? 1 : undefined,
     availabilityVersion: 1,
     availability: {
@@ -266,6 +267,28 @@ async function adjustActiveOwnedVehicleCount(
   }
 }
 
+export async function adjustActiveListedVehicleCount(
+  ctx: MutationCtx,
+  playerId: Id<'players'>,
+  delta: -1 | 0 | 1,
+): Promise<void> {
+  const existing = await ctx.db
+    .query('vehicleOwnershipSummaries')
+    .withIndex('by_playerId', (q) => q.eq('playerId', playerId))
+    .unique();
+  const activeListedCount = Math.max(0, (existing?.activeListedCount ?? 0) + delta);
+  if (existing) {
+    await ctx.db.patch(existing._id, { activeListedCount, updatedAt: Date.now() });
+  } else {
+    await ctx.db.insert('vehicleOwnershipSummaries', {
+      playerId,
+      activeOwnedCount: 0,
+      activeListedCount,
+      updatedAt: Date.now(),
+    });
+  }
+}
+
 /**
  * Updates the per-player active ownership summary for an existing vehicle.
  * Call in the same mutation as the corresponding vehicle patch. Unmarked
@@ -274,16 +297,36 @@ async function adjustActiveOwnedVehicleCount(
  */
 export async function recordVehicleOwnershipChange(
   ctx: MutationCtx,
-  previous: Pick<Doc<'vehicles'>, 'ownerType' | 'ownerId' | 'deletionArchiveState' | 'ownershipSummaryVersion'>,
-  next: VehicleOwnershipState,
+  previous: Pick<Doc<'vehicles'>,
+    'ownerType' | 'ownerId' | 'deletionArchiveState' | 'ownershipSummaryVersion'
+    | 'garageCapacityVersion' | 'availability'
+  >,
+  next: VehicleOwnershipState & Partial<Pick<Doc<'vehicles'>, 'availability'>>,
 ): Promise<void> {
   const previousOwner = previous.ownershipSummaryVersion === 1 && activeVehicleOwner(previous)
     ? previous.ownerId as Id<'players'>
     : null;
   const nextOwner = activeVehicleOwner(next) ? next.ownerId as Id<'players'> : null;
-  if (previousOwner === nextOwner) return;
-  if (previousOwner) await adjustActiveOwnedVehicleCount(ctx, previousOwner, -1);
-  if (nextOwner) await adjustActiveOwnedVehicleCount(ctx, nextOwner, 1);
+  if (previousOwner !== nextOwner) {
+    if (previousOwner) await adjustActiveOwnedVehicleCount(ctx, previousOwner, -1);
+    if (nextOwner) await adjustActiveOwnedVehicleCount(ctx, nextOwner, 1);
+  }
+
+  const nextAvailability = next.availability ?? previous.availability;
+  const previousListedOwner = previous.garageCapacityVersion === 1
+    && activeVehicleOwner(previous)
+    && Boolean(previous.availability?.activeListingGameId)
+    ? previous.ownerId as Id<'players'>
+    : null;
+  const nextListedOwner = previous.garageCapacityVersion === 1
+    && activeVehicleOwner(next)
+    && Boolean(nextAvailability?.activeListingGameId)
+    ? next.ownerId as Id<'players'>
+    : null;
+  if (previousListedOwner !== nextListedOwner) {
+    if (previousListedOwner) await adjustActiveListedVehicleCount(ctx, previousListedOwner, -1);
+    if (nextListedOwner) await adjustActiveListedVehicleCount(ctx, nextListedOwner, 1);
+  }
 }
 
 export async function recordVehicleOwnerTypeChange(

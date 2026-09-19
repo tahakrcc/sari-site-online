@@ -144,6 +144,25 @@ export const browsePaged = query({
   },
 });
 
+// 1.0.2 mağaza istemcisinin sayfalama öncesi sözleşmesi. Yeni istemci
+// `browsePaged` kullanır; eski istemci için sonuç en güncel 100 kayıtla sınırlı.
+export const browse = query({
+  args: {},
+  returns: v.array(buyRequestClientValidator),
+  handler: async (ctx) => {
+    const me = await currentPlayer(ctx);
+    const items = await ctx.db
+      .query('buyRequests')
+      .withIndex('by_status', (q) => q.eq('status', 'active'))
+      .order('desc')
+      .take(100);
+    const blockedIds = me
+      ? await blockedPlayerIds(ctx, me._id, items.map((request) => request.galleryOwnerId))
+      : new Set<string>();
+    return items.filter((request) => !blockedIds.has(request.galleryOwnerId)).map(toClient);
+  },
+});
+
 // Galeriye araç önerme formu URL'den gelen bütçe ve galeri bilgisine güvenmez;
 // aktif talebin güncel şartlarını doğrudan sunucudan okur.
 export const getActive = query({

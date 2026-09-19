@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
-import { usePathname } from 'expo-router';
+import { useIsFocused, usePathname } from 'expo-router';
 import { isRouteActive, useSafeRouter } from '@/lib/navigation';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
@@ -73,12 +73,15 @@ export function MarketHeader({ title = 'Sarı Araba', subtitle = "Türkiye'nin g
 function MarketHeaderActions({ profilePlayerId, profileLabel, title, dense }: Pick<Props, 'profilePlayerId' | 'profileLabel'> & { title: string; dense: boolean }) {
   const router = useSafeRouter();
   const pathname = usePathname();
+  const isFocused = useIsFocused();
   const navigateTo = (path: any) => router.push(path);
 
-  const unreadNotificationCount = useUnreadNotificationCount();
-  const dailyReward = useDailyReward();
-  const weeklyMissions = useWeeklyMissions();
-  const dailyWheel = useDailyWheel();
+  // Sekmeler geçmişlerini koruduğu için görünmeyen ekranların başlıkları da
+  // bağlı kalır. Yalnız odaktaki başlık canlı sayaçları dinlesin.
+  const unreadNotificationCount = useUnreadNotificationCount(isFocused);
+  const dailyReward = useDailyReward(isFocused);
+  const weeklyMissions = useWeeklyMissions(isFocused);
+  const dailyWheel = useDailyWheel(isFocused);
   const availableRewardCount = (dailyReward?.canClaim ? 1 : 0)
     + (dailyWheel?.canSpin ? 1 : 0)
     + (weeklyMissions?.missions.filter((mission) => mission.completed && !mission.claimed).length ?? 0);

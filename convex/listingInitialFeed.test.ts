@@ -20,6 +20,9 @@ describe('ilan ilk ekran performansı', () => {
       await ctx.db.insert('listings', listing(listingGameId, {
         mediaStorageIds: [firstPhoto, secondPhoto],
       }));
+      const row = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', listingGameId)).unique();
+      await ctx.db.patch(row!._id, { description: 'Detail only', specifications: [{ group: 'Teknik', label: 'Motor', value: '1.6' }],
+        sellerDeclaration: { description: 'Beyan', bodyParts: {}, damageRecordClaim: 0, airbagClaim: 'original' } });
       await ctx.db.insert('favorites', {
         playerId,
         listingGameId,
@@ -39,9 +42,15 @@ describe('ilan ilk ekran performansı', () => {
     expect(page.page).toHaveLength(1);
     expect(page.page[0]?.photoUrls).toHaveLength(1);
     expect(page.page[0]?.isFavorite).toBe(true);
+    expect(page.page[0]?.description).toBeUndefined();
+    expect(page.page[0]?.specifications).toBeUndefined();
+    expect(page.page[0]?.sellerDeclaration).toBeUndefined();
 
     const detail = await viewer.query(api.listings.get, { gameId: listingGameId });
     expect(detail?.photoUrls).toHaveLength(2);
+    expect(detail?.description).toBe('Detail only');
+    expect(detail?.specifications).toHaveLength(1);
+    expect(detail?.sellerDeclaration?.description).toBe('Beyan');
   });
 
   it('ilk ekran yardımcı havuzlarını güvenli küçük sınırlar içinde tutar', async () => {

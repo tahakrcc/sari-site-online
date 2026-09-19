@@ -9,6 +9,12 @@ import { env, internalQuery } from './_generated/server';
 import { passwordPolicyError } from '../shared/passwordPolicy';
 import { canSkipSignupProof } from '../shared/signupEnvironment';
 import { normalizeUsername, usernamePolicyError } from '../shared/usernamePolicy';
+import {
+  AUTH_CHALLENGE_REQUIRED,
+  INVALID_AUTH_PROOF,
+  INVALID_SIGNUP_PROOF,
+  verifiedAuthProof,
+} from './lib/authProof';
 import { isSystemUsername } from './lib/systemAccounts';
 
 // Password sağlayıcısı kimliği içeride `email` alanında saklar. Bu alan
@@ -18,8 +24,7 @@ const PROVIDER = 'password';
 // Kimlik yüzeylerinin pencere başına deneme sınırları.
 const SIGN_IN_MAX_PER_MINUTE = 8;
 const SIGN_UP_MAX_PER_MINUTE = 4;
-const SIGNUP_PROOF_MAX_AGE_MS = 10 * 60 * 1000;
-const INVALID_SIGNUP_PROOF = 'Kayıt güvenlik doğrulaması geçersiz veya süresi dolmuş.';
+const CHALLENGE_AFTER_FAILURES = 3;
 // İnsan doğrulaması birincil kontroldür. Bu çok yüksek ortak tavanlar yalnızca
 // doğrulama sağlayıcısındaki olağanüstü bir kötüye kullanım dalgasına karşı
 // acil sigortadır; normal trafik veya birkaç saldırgan isteği kaydı kapatamaz.
@@ -51,46 +56,6 @@ function requirePassword(params: Partial<Record<string, unknown>>, key = 'passwo
   return value;
 }
 
-function decodeBase64Url(value: string) {
-  const base64 = value.replace(/-/gu, '+').replace(/_/gu, '/').padEnd(Math.ceil(value.length / 4) * 4, '=');
-  const binary = atob(base64);
-  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
-}
-
-async function verifiedSignupProof(params: Partial<Record<string, unknown>>) {
-  const proof = typeof params.signupProof === 'string' ? params.signupProof : '';
-  const nonce = typeof params.signupNonce === 'string' ? params.signupNonce : '';
-  const secret = env.SIGNUP_PROOF_SECRET;
-  if (!secret || secret.length < 32 || !/^[a-f0-9-]{36}$/iu.test(nonce)) throw new Error(INVALID_SIGNUP_PROOF);
-  const parts = proof.split('.');
-  if (parts.length !== 2 || parts.some((part) => !/^[A-Za-z0-9_-]+$/u.test(part))) throw new Error(INVALID_SIGNUP_PROOF);
-
-  try {
-    const key = await crypto.subtle.importKey(
-      'raw',
-      new TextEncoder().encode(secret),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['verify'],
-    );
-    const validSignature = await crypto.subtle.verify(
-      'HMAC',
-      key,
-      decodeBase64Url(parts[1]),
-      new TextEncoder().encode(parts[0]),
-    );
-    if (!validSignature) throw new Error(INVALID_SIGNUP_PROOF);
-    const payload = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[0]))) as Record<string, unknown>;
-    const now = Date.now();
-    if (payload.v !== 1 || typeof payload.jti !== 'string' || !/^[a-f0-9-]{36}$/iu.test(payload.jti)
-      || payload.nonce !== nonce || typeof payload.exp !== 'number' || payload.exp <= now
-      || payload.exp > now + SIGNUP_PROOF_MAX_AGE_MS) throw new Error(INVALID_SIGNUP_PROOF);
-    return { proofId: payload.jti, expiresAt: payload.exp };
-  } catch {
-    throw new Error(INVALID_SIGNUP_PROOF);
-  }
-}
-
 // Kendi kimlik doğrulama sağlayıcımız. Hazır `Password` sağlayıcısı yerine
 // `ConvexCredentials` kullanılır; çünkü kaba kuvvet koruması yalnızca burada,
 // doğrulamanın yapıldığı noktada uygulanabilir. Şifre özetleme yöntemi
@@ -113,13 +78,12 @@ const PasswordWithThrottle = ConvexCredentials({
 
       const skipProof = canSkipSignupProof(env.LOCAL_SIGNUP_WITHOUT_PROOF, env.CONVEX_CLOUD_URL);
       if (!skipProof) {
-        const signupProof = await verifiedSignupProof(params);
-        const proofGate = await ctx.runMutation(internal.authGuard.beginAttempt, {
-          key: `signup-proof:${signupProof.proofId}`,
-          maxPerWindow: 1,
-          windowMs: Math.max(1, signupProof.expiresAt - Date.now()),
+        const signupProof = await verifiedAuthProof(params, 'signup');
+        const consumed: boolean = await ctx.runMutation(internal.authGuard.consumeAuthProof, {
+          proofId: signupProof.proofId,
+          expiresAt: signupProof.expiresAt,
         });
-        if (!proofGate.allowed) throw new Error(INVALID_SIGNUP_PROOF);
+        if (!consumed) throw new Error(INVALID_SIGNUP_PROOF);
       }
 
       for (const window of GLOBAL_SIGN_UP_WINDOWS) {
@@ -151,8 +115,17 @@ const PasswordWithThrottle = ConvexCredentials({
       const username = requireUsername(params);
       const password = requirePassword(params);
       const key = `signin:${username}`;
-      const gate = await ctx.runMutation(internal.authGuard.beginAttempt, { key, maxPerWindow: SIGN_IN_MAX_PER_MINUTE });
-      if (!gate.allowed) throw new Error(throttleMessage(gate.retryAfterMs));
+      const challengeRequired: boolean = await ctx.runQuery(internal.authGuard.challengeRequired, {
+        key,
+        afterFailures: CHALLENGE_AFTER_FAILURES,
+      });
+      const skipChallenge = canSkipSignupProof(env.LOCAL_SIGNUP_WITHOUT_PROOF, env.CONVEX_CLOUD_URL);
+      if (challengeRequired && !skipChallenge) {
+        if (typeof params.authProof !== 'string') throw new Error(AUTH_CHALLENGE_REQUIRED);
+        const authProof = await verifiedAuthProof(params, 'signin');
+        const consumed: boolean = await ctx.runMutation(internal.authGuard.consumeAuthProof, authProof);
+        if (!consumed) throw new Error(INVALID_AUTH_PROOF);
+      }
 
       let retrieved: Awaited<ReturnType<typeof retrieveAccount>> | null = null;
       try {
@@ -164,6 +137,10 @@ const PasswordWithThrottle = ConvexCredentials({
         retrieved = null;
       }
       if (retrieved === null) {
+        // Kullanıcı adı bazlı sayaç doğru şifreyi asla engellemez. Aksi hâlde
+        // saldırgan yalnız kullanıcı adını bilerek hesabı uzaktan kilitleyebilir.
+        const gate = await ctx.runMutation(internal.authGuard.beginAttempt, { key, maxPerWindow: SIGN_IN_MAX_PER_MINUTE });
+        if (!gate.allowed) throw new Error(throttleMessage(gate.retryAfterMs));
         const failure = await ctx.runMutation(internal.authGuard.recordFailure, { key });
         throw new Error(failure.retryAfterMs > 0 ? throttleMessage(failure.retryAfterMs) : INVALID_CREDENTIALS);
       }
@@ -202,8 +179,17 @@ const AdminPortalCredentials = ConvexCredentials({
     const expectedUsername = env.ADMIN_PORTAL_USERNAME;
     const passwordHash = env.ADMIN_PORTAL_PASSWORD_HASH;
     const key = `admin-portal:${username}`;
-    const gate = await ctx.runMutation(internal.authGuard.beginAttempt, { key, maxPerWindow: SIGN_IN_MAX_PER_MINUTE });
-    if (!gate.allowed) throw new Error(throttleMessage(gate.retryAfterMs));
+    const challengeRequired: boolean = await ctx.runQuery(internal.authGuard.challengeRequired, {
+      key,
+      afterFailures: CHALLENGE_AFTER_FAILURES,
+    });
+    const skipChallenge = canSkipSignupProof(env.LOCAL_SIGNUP_WITHOUT_PROOF, env.CONVEX_CLOUD_URL);
+    if (challengeRequired && !skipChallenge) {
+      if (typeof params.authProof !== 'string') throw new Error(AUTH_CHALLENGE_REQUIRED);
+      const authProof = await verifiedAuthProof(params, 'admin-signin');
+      const consumed: boolean = await ctx.runMutation(internal.authGuard.consumeAuthProof, authProof);
+      if (!consumed) throw new Error(INVALID_AUTH_PROOF);
+    }
 
     let valid = false;
     if (expectedUsername && passwordHash && username === normalizeUsername(expectedUsername)) {
@@ -214,6 +200,8 @@ const AdminPortalCredentials = ConvexCredentials({
       }
     }
     if (!valid) {
+      const gate = await ctx.runMutation(internal.authGuard.beginAttempt, { key, maxPerWindow: SIGN_IN_MAX_PER_MINUTE });
+      if (!gate.allowed) throw new Error(throttleMessage(gate.retryAfterMs));
       const failure = await ctx.runMutation(internal.authGuard.recordFailure, { key });
       throw new Error(failure.retryAfterMs > 0 ? throttleMessage(failure.retryAfterMs) : INVALID_CREDENTIALS);
     }

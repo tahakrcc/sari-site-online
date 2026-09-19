@@ -32,7 +32,8 @@ export const VehiclePhoto = memo(function VehiclePhoto({ photoUrls, compact = fa
           contentFit={resizeMode}
           cachePolicy="memory-disk"
           recyclingKey={uri}
-          transition={120}
+          priority={compact ? 'high' : 'normal'}
+          transition={compact ? 0 : 80}
           style={styles.image}
         />
       ) : (

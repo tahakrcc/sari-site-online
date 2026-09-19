@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useQuery, usePaginatedQuery } from 'convex/react';
+import { useQuery, usePaginatedQuery, useConvexAuth } from 'convex/react';
+import { usePlayerStore } from '@/store/player';
+import { QuerySnapshot } from '@/lib/querySnapshot';
+import { useLoadTiming } from '@/hooks/useLoadTiming';
 
 import { api } from '@/convex/_generated/api';
 import { BodyConditionMap, Listing, SellerVehicleDeclaration } from '@/types/market';
@@ -13,10 +16,10 @@ const legacyMarketApi = __DEV__ && process.env.EXPO_PUBLIC_LEGACY_MARKET_API ===
 export type ListingSortMode = 'recommended' | 'newest' | 'priceLow' | 'priceHigh';
 type ListingFilters = { minPrice?: number; maxPrice?: number; category?: string; brands?: string[]; models?: string[]; locationQuery?: string; sort?: ListingSortMode };
 
-function useLegacyMarketListings(filters: ListingFilters = {}) {
+function useLegacyMarketListings(filters: ListingFilters = {}, enabled = true) {
   const page = usePaginatedQuery(
     api.listings.listActivePaged,
-    legacyMarketApi ? filters : 'skip',
+    legacyMarketApi && enabled ? filters : 'skip',
     { initialNumItems: 100 },
   );
   useEffect(() => {
@@ -38,27 +41,31 @@ export function useAllListingsState() {
   return { items: (listings ?? []) as unknown as Listing[], isLoading: listings === undefined };
 }
 
-export function usePromotedListingsState() {
-  const listings = useQuery(api.listings.listActivePromoted, legacyMarketApi ? 'skip' : {});
-  const legacy = useLegacyMarketListings();
+export function usePromotedListingsState(enabled = true) {
+  const listings = useQuery(api.listings.listActivePromoted, legacyMarketApi || !enabled ? 'skip' : {});
+  useLoadTiming('feed.promoted', listings === undefined, enabled && !legacyMarketApi);
+  const legacy = useLegacyMarketListings({}, enabled);
+  const lastItems = useRef<Listing[]>([]);
   if (legacyMarketApi) {
     return {
       items: (legacy.results as unknown as Listing[]).filter((listing) => isListingPromoted(listing)),
       isLoading: legacy.status === 'LoadingFirstPage',
     };
   }
+  if (listings !== undefined) lastItems.current = listings as unknown as Listing[];
   return {
-    items: (listings ?? []) as unknown as Listing[],
-    isLoading: listings === undefined,
+    items: listings === undefined ? lastItems.current : listings as unknown as Listing[],
+    isLoading: enabled && listings === undefined,
   };
 }
 
-export function usePromotedListings(): Listing[] {
-  return usePromotedListingsState().items;
+export function usePromotedListings(enabled = true): Listing[] {
+  return usePromotedListingsState(enabled).items;
 }
 
-export function useRecommendedListings(seed: number) {
-  const listings = useQuery(api.listings.listActiveRecommended, legacyMarketApi ? 'skip' : { seed });
+export function useRecommendedListings(seed: number, enabled = true) {
+  const listings = useQuery(api.listings.listActiveRecommended, legacyMarketApi || !enabled ? 'skip' : { seed });
+  useLoadTiming('feed.recommended', listings === undefined, enabled && !legacyMarketApi);
   const lastItems = useRef<Listing[]>([]);
   if (listings !== undefined) {
     lastItems.current = listings as unknown as Listing[];
@@ -67,27 +74,29 @@ export function useRecommendedListings(seed: number) {
     // Yeni rastgele akış hazırlanırken mevcut listeyi koru. Böylece aşağı çekerek
     // yenilemede ilanlar boşalıp tekrar dolmaz; sonuç hazır olduğunda tek seferde değişir.
     items: listings === undefined ? lastItems.current : listings as unknown as Listing[],
-    isLoading: !legacyMarketApi && listings === undefined,
+    isLoading: enabled && !legacyMarketApi && listings === undefined,
   };
 }
 
-export function useScrapShowcaseListings(): Listing[] {
-  const listings = useQuery(api.listings.listActiveScrapShowcase, legacyMarketApi ? 'skip' : {});
-  const legacy = useLegacyMarketListings({ category: 'scrap' });
+export function useScrapShowcaseListings(enabled = true): Listing[] {
+  const listings = useQuery(api.listings.listActiveScrapShowcase, legacyMarketApi || !enabled ? 'skip' : {});
+  const legacy = useLegacyMarketListings({ category: 'scrap' }, enabled);
+  const lastItems = useRef<Listing[]>([]);
+  if (listings !== undefined) lastItems.current = listings as unknown as Listing[];
   return legacyMarketApi
     ? (legacy.results as unknown as Listing[]).slice(0, 8)
-    : (listings ?? []) as unknown as Listing[];
+    : listings === undefined ? lastItems.current : listings as unknown as Listing[];
 }
 
-export function useGlobalSearchListings(query: string) {
+export function useGlobalSearchListings(query: string, enabled = true) {
   const trimmed = query.trim();
-  const listings = useQuery(api.listings.searchGlobal, trimmed ? { query: trimmed } : 'skip');
-  return { items: (listings ?? []) as unknown as Listing[], isLoading: Boolean(trimmed) && listings === undefined };
+  const listings = useQuery(api.listings.searchGlobal, enabled && trimmed ? { query: trimmed } : 'skip');
+  return { items: (listings ?? []) as unknown as Listing[], isLoading: enabled && Boolean(trimmed) && listings === undefined };
 }
 
 // Aktif ilanların toplam sayısı (başlık sayacı için).
-export function useActiveListingsCount() {
-  return useQuery(api.listings.activeCount);
+export function useActiveListingsCount(enabled = true) {
+  return useQuery(api.listings.activeCount, enabled ? {} : 'skip');
 }
 
 export function useFilteredListingsCount(
@@ -103,15 +112,27 @@ export function useFilteredListingsCount(
 // Sonsuz kaydırmalı aktif ilan akışı (ölçek: sayfa sayfa yükler, 250 sınırı yok).
 export function usePaginatedListings(
   filters: ListingFilters = {},
-  initialNumItems = 25
+  initialNumItems = 25,
+  enabled = true,
 ) {
+  const playerId = usePlayerStore((state) => state.player.id);
+  const { isAuthenticated } = useConvexAuth();
+  const cache = useRef(new QuerySnapshot<Listing[]>());
+  cache.current.selectScope(isAuthenticated ? playerId : '');
+  const key = JSON.stringify(filters);
   const { results, status, loadMore } = usePaginatedQuery(
     api.listings.listActivePaged,
-    filters,
+    enabled ? filters : 'skip',
     { initialNumItems },
   );
+  const loading = status === 'LoadingFirstPage';
+  if (enabled && isAuthenticated && !loading) cache.current.set(key, results as unknown as Listing[]);
+  const items = loading || !enabled
+    ? (isAuthenticated ? cache.current.get(key) ?? [] : [])
+    : results as unknown as Listing[];
+  useLoadTiming('listings.first-page', loading, enabled);
   return {
-    items: results as unknown as Listing[],
+    items,
     status,
     loadMore,
     isLoadingFirst: status === 'LoadingFirstPage',
@@ -274,6 +295,6 @@ export function useMarketAggregations(enabled: boolean = true) {
 
 // Ana sayfa için ucuz kategori özeti: marka/model satırlarını taramadan yalnız
 // kategori başına sayaçları okur.
-export function useMarketCategorySummary() {
-  return useQuery(api.listings.marketCategorySummary, {}) ?? { total: 0, categories: [] };
+export function useMarketCategorySummary(enabled = true) {
+  return useQuery(api.listings.marketCategorySummary, enabled ? {} : 'skip') ?? { total: 0, categories: [] };
 }

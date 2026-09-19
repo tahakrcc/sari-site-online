@@ -1,7 +1,7 @@
-import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, lazy, Suspense, ReactNode, useContext, useEffect, useRef, useState } from 'react';
 
 import { useDailyWheel } from '@/hooks/api';
-import { DailyPrizeWheel } from '@/components/rewards/DailyPrizeWheel';
+const DailyPrizeWheel = lazy(() => import('@/components/rewards/DailyPrizeWheel').then((module) => ({ default: module.DailyPrizeWheel })));
 
 type DailyWheelModalContextValue = {
   openWheel: () => void;
@@ -24,7 +24,8 @@ export function DailyWheelProvider({ children }: { children: ReactNode }) {
   return (
     <DailyWheelModalContext.Provider value={{ openWheel: () => setVisible(true) }}>
       {children}
-      {wheel ? (
+      {wheel && visible ? (
+        <Suspense fallback={null}>
         <DailyPrizeWheel
           visible={visible}
           onClose={() => setVisible(false)}
@@ -33,6 +34,7 @@ export function DailyWheelProvider({ children }: { children: ReactNode }) {
           lastRewardIndex={wheel.lastRewardIndex}
           nextSpinAt={wheel.nextSpinAt}
         />
+        </Suspense>
       ) : null}
     </DailyWheelModalContext.Provider>
   );

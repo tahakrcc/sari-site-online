@@ -12,8 +12,8 @@ export function useMyNotificationsState() {
   };
 }
 
-export function useUnreadNotificationCount() {
-  return useQuery(api.notifications.unreadSummary, {})?.unreadCount ?? 0;
+export function useUnreadNotificationCount(enabled = true) {
+  return useQuery(api.notifications.unreadSummary, enabled ? {} : 'skip')?.unreadCount ?? 0;
 }
 
 export function useNotificationMutations() {

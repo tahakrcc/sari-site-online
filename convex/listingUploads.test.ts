@@ -40,6 +40,38 @@ async function createPlayer(t: ReturnType<typeof convexTest>, suffix: string) {
 }
 
 describe('listing media uploads', () => {
+  it('recovers a committed publish response without another listing or fee; rejects cross-account replay', async () => {
+    const t = convexTest(schema, modules);
+    const owner = await createPlayer(t, 'RetryOwner');
+    const attacker = await createPlayer(t, 'RetryAttacker');
+    const storageId = await t.run(async (ctx) => {
+      await ctx.db.insert('listingSellerStatsState', { key: 'global', ready: true, updatedAt: Date.now() });
+      await ctx.db.insert('listingSellerStats', { sellerId: owner.playerId, activePersonalCount: 3, activeGalleryCount: 0, activeConsignmentCount: 0, updatedAt: Date.now() });
+      await ctx.db.insert('vehicles', {
+        gameId: 'retry-car', brand: 'Test', model: 'Car', trim: 'Base', year: 2026, mileage: 0,
+        color: 'black', colorName: 'Siyah', fuel: 'Benzin', transmission: 'Otomatik', marketValue: 100_000,
+        lastSalePrice: 100_000, rarity: 'standard', ownerType: 'player', ownerId: owner.playerId,
+        ownerName: 'RetryOwner', ownershipHistory: [], createdAt: 1,
+      });
+      const id = await ctx.storage.store(new Blob(['verified'], { type: 'image/jpeg' }));
+      await ctx.db.insert('listingMediaUploads', { playerId: owner.playerId, storageId: id, contentType: 'image/jpeg', size: 8, createdAt: Date.now() });
+      return id;
+    });
+    const args = { requestId: 'test-publish-request-0001', vehicleGameId: 'retry-car', title: 'Test Car', price: 100_000, location: 'İstanbul', mediaStorageIds: [storageId] };
+    const first = await owner.client.mutation(api.listings.create, args);
+    const balanceAfter = await t.run(async (ctx) => (await ctx.db.get(owner.playerId))!.balance);
+    expect(balanceAfter).toBeLessThan(1_000_000);
+    expect(await owner.client.mutation(api.listings.create, args)).toBe(first);
+    await t.run(async (ctx) => {
+      expect(await ctx.db.query('listings').withIndex('by_vehicle_status', (q) => q.eq('vehicleGameId', 'retry-car').eq('status', 'active')).take(5)).toHaveLength(1);
+      expect((await ctx.db.get(owner.playerId))!.balance).toBe(balanceAfter);
+      const counts = await ctx.db.query('listingSellerStats').withIndex('by_seller', (q) => q.eq('sellerId', owner.playerId)).unique();
+      expect(counts?.activePersonalCount).toBe(4);
+    });
+    await expect(attacker.client.mutation(api.listings.create, args)).rejects.toThrow();
+    await expect(owner.client.mutation(api.listings.create, { ...args, requestId: 'different-request-0001' })).rejects.toThrow();
+    await expect(owner.client.mutation(api.listings.create, { ...args, mediaStorageIds: [storageId, storageId] })).rejects.toThrow('birden fazla');
+  });
   it('accepts supported images within the size limit', () => {
     expect(imageMetadataValidationError({ contentType: 'image/jpeg', size: 1_024 })).toBeNull();
     expect(imageMetadataValidationError({ contentType: 'image/png', size: 5 * 1024 * 1024 })).toBeNull();

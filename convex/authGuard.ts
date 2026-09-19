@@ -2,7 +2,7 @@ import { v } from 'convex/values';
 
 import { makeFunctionReference } from 'convex/server';
 
-import { internalMutation } from './_generated/server';
+import { internalMutation, internalQuery } from './_generated/server';
 
 // Kendini planlayan iş, üretilen `internal` API'sine bağlanırsa Convex tiplerinde
 // döngüsel çıkarım oluşur; referans elle kurulur.
@@ -41,6 +41,43 @@ export function backoffDelayMs(failures: number, maxDelayMs: number = BACKOFF_MA
 const attemptResult = v.object({
   allowed: v.boolean(),
   retryAfterMs: v.number(),
+});
+
+// İmzalı insan doğrulama kanıtını atomik olarak tüketir. Convex mutation'ları
+// seri hale getirildiği için eşzamanlı iki istekten yalnızca biri insert eder.
+export const consumeAuthProof = internalMutation({
+  args: { proofId: v.string(), expiresAt: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    if (args.expiresAt <= now) return false;
+    const existing = await ctx.db
+      .query('consumedAuthProofs')
+      .withIndex('by_proofId', (q) => q.eq('proofId', args.proofId))
+      .unique();
+    if (existing) return false;
+    await ctx.db.insert('consumedAuthProofs', {
+      proofId: args.proofId,
+      expiresAt: args.expiresAt,
+      consumedAt: now,
+    });
+    return true;
+  },
+});
+
+export const challengeRequired = internalQuery({
+  args: { key: v.string(), afterFailures: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query('authAttempts')
+      .withIndex('by_key', (q) => q.eq('key', args.key))
+      .unique();
+    return Boolean(existing && (
+      existing.failures >= args.afterFailures
+      || existing.nextAttemptAt > Date.now()
+    ));
+  },
 });
 
 // Denemeye izin verilip verilmediğini söyler ve pencere sayacını ilerletir.
@@ -155,8 +192,14 @@ export const cleanupExpired = internalMutation({
       .take(200);
     for (const row of limits) await ctx.db.delete(row._id);
 
-    const deleted = attempts.length + limits.length;
-    const isDone = attempts.length < 200 && limits.length < 200;
+    const proofs = await ctx.db
+      .query('consumedAuthProofs')
+      .withIndex('by_expiresAt', (q) => q.lt('expiresAt', Date.now()))
+      .take(200);
+    for (const row of proofs) await ctx.db.delete(row._id);
+
+    const deleted = attempts.length + limits.length + proofs.length;
+    const isDone = attempts.length < 200 && limits.length < 200 && proofs.length < 200;
     if (!isDone) await ctx.scheduler.runAfter(0, cleanupRef, {});
     return { deleted, isDone };
   },

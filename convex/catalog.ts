@@ -95,6 +95,42 @@ export const listPaged = query({
   },
 });
 
+// Eski 1.0.2 mobil admin ekranının toplu katalog sözleşmesi. Web admin artık
+// `listPaged` kullanır; bu yüzey yetki kontrolünü ve eski 500 kayıt sınırını korur.
+export const list = query({
+  args: {},
+  returns: v.array(catalogListItemValidator),
+  handler: async (ctx) => {
+    await assertAdmin(ctx);
+    const [rows, modelFiles] = await Promise.all([
+      ctx.db.query('vehicleCatalog').withIndex('by_brand_and_model').take(500),
+      ctx.db.query('vehicleModels').withIndex('by_slug').take(500),
+    ]);
+    const filesBySlug = new Map(modelFiles.map((file) => [file.slug, file]));
+    return Promise.all(rows.map(async (row) => {
+      const modelFile = filesBySlug.get(row.model3d);
+      return {
+        id: row._id,
+        brand: row.brand,
+        model: row.model,
+        model3d: row.model3d,
+        category: row.category,
+        bodyType: row.bodyType,
+        defaultFuel: row.defaultFuel,
+        defaultTransmission: row.defaultTransmission,
+        baseMarketValue: row.baseMarketValue,
+        photos: await Promise.all((row.photos ?? []).map(async (id) => ({ id, url: await ctx.storage.getUrl(id) }))),
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        modelUrl: modelFile ? await ctx.storage.getUrl(modelFile.storageId) : null,
+        originalSize: modelFile?.originalSize,
+        optimizedSize: modelFile?.optimizedSize,
+        optimization: modelFile?.optimization,
+      };
+    }));
+  },
+});
+
 // Modele fotoğraf ekle (storage'a önce vehicleModels.adminGenerateUploadUrl ile yüklenir).
 export const addPhoto = mutation({
   args: { id: v.id('vehicleCatalog'), storageId: v.id('_storage') },
@@ -175,6 +211,24 @@ export const listForPhotosPaged = query({
         photoCount: r.photos?.length ?? 0,
       }));
     return { ...result, page };
+  },
+});
+
+export const listForPhotos = query({
+  args: { onlyMissing: v.optional(v.boolean()) },
+  returns: v.array(catalogPhotoItemValidator),
+  handler: async (ctx, args) => {
+    await assertAdmin(ctx);
+    const rows = await ctx.db.query('vehicleCatalog').withIndex('by_brand_and_model').take(500);
+    return rows
+      .filter((row) => (args.onlyMissing ? (row.photos?.length ?? 0) === 0 : true))
+      .map((row) => ({
+        id: row._id,
+        brand: row.brand,
+        model: row.model,
+        model3d: row.model3d,
+        photoCount: row.photos?.length ?? 0,
+      }));
   },
 });
 

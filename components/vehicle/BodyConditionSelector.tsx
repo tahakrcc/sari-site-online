@@ -2,7 +2,7 @@ import { memo, useState } from 'react';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
-import Svg, { Circle, G, Path, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, G, Path } from 'react-native-svg';
 
 import { AppIcon } from '@/components/ui/AppIcon';
 import { colors, radius, spacing } from '@/constants/theme';
@@ -45,7 +45,7 @@ const CAR_DIAGRAM_PARTS: readonly DiagramPart[] = [
   },
   {
     id: 'roof',
-    path: 'M 122 155 Q 180 145 238 155 Q 248 245 238 335 Q 180 345 122 335 Q 112 245 122 155 Z',
+    path: 'M 122 155 Q 180 145 238 155 Q 248 245 238 335 Q 180 345 122 335 Q 112 245 122 155 Z M 132 160 Q 180 150 228 160 L 220 210 Q 180 201 140 210 Z M 140 271 Q 180 280 220 271 L 228 326 Q 180 336 132 326 Z',
     labelX: 180,
     labelY: 245,
   },
@@ -83,7 +83,7 @@ const CAR_DIAGRAM_PARTS: readonly DiagramPart[] = [
   },
   {
     id: 'left_rear_fender',
-    path: 'M 116 345 L 40 345 L 42 350 A 25 25 0 0 0 42 390 L 60 415 L 124 415 Z',
+    path: 'M 124 345 L 115 400 Q 125 407 114 415 L 40 415 L 45 405 A 25 25 0 0 0 45 355 L 60 345 Z',
     labelX: 85,
     labelY: 385,
   },
@@ -109,7 +109,7 @@ const CAR_DIAGRAM_PARTS: readonly DiagramPart[] = [
   },
   {
     id: 'right_rear_fender',
-    path: 'M 244 345 L 320 345 L 318 350 A 25 25 0 0 1 318 390 L 300 415 L 236 415 Z',
+    path: 'M 236 345 L 245 400 Q 235 407 246 415 L 320 415 L 315 405 A 25 25 0 0 1 315 355 L 300 345 Z',
     labelX: 275,
     labelY: 385,
   },
@@ -119,8 +119,8 @@ const CAR_DIAGRAM_PARTS: readonly DiagramPart[] = [
 const CAR_WHEEL_DISKS = [
   { cx: 55, cy: 110, r: 22 },  // Sol Ön Tekerlek
   { cx: 305, cy: 110, r: 22 }, // Sağ Ön Tekerlek
-  { cx: 55, cy: 360, r: 22 },  // Sol Arka Tekerlek
-  { cx: 305, cy: 360, r: 22 }, // Sağ Arka Tekerlek
+  { cx: 55, cy: 380, r: 22 },  // Sol Arka Tekerlek
+  { cx: 305, cy: 380, r: 22 }, // Sağ Arka Tekerlek
 ] as const;
 
 type VehiclePartShapeProps = {
@@ -222,21 +222,6 @@ export function BodyConditionSelector({
 
   return (
     <View style={styles.container}>
-      {/* Sahibinden Başlık Çubuğu */}
-      <View style={styles.headerBar}>
-        <Text style={styles.headerTitle}>Boyalı veya Değişen Parça</Text>
-      </View>
-
-      {/* Üst Lejant Barı (Sahibinden Tarzı) */}
-      <View style={styles.legend}>
-        {visibleStatuses.map((status) => (
-          <View key={status} style={styles.legendItem}>
-            <View style={[styles.legendColor, { backgroundColor: bodyStatusMeta[status].color }]} />
-            <Text style={styles.legendText}>{bodyStatusMeta[status].label}</Text>
-          </View>
-        ))}
-      </View>
-
       {!readonly && (
         <Text style={styles.hint}>
           Durumunu değiştirmek istediğiniz parçaya dokunun.
@@ -277,26 +262,6 @@ export function BodyConditionSelector({
                 );
               })}
 
-              {/* 3. Harf Kısaltma Etiketleri (LB, B, D vb.) */}
-              {CAR_DIAGRAM_PARTS.map((part) => {
-                const status = value[part.id] ?? 'original';
-                if (status === 'original') return null;
-                return (
-                  <SvgText
-                    key={`${part.id}-label`}
-                    x={part.labelX}
-                    y={part.labelY + 4}
-                    fill="#FFFFFF"
-                    fontSize={13}
-                    fontWeight="900"
-                    textAnchor="middle"
-                    alignmentBaseline="middle"
-                    pointerEvents="none"
-                  >
-                    {bodyStatusMeta[status].short}
-                  </SvgText>
-                );
-              })}
             </Svg>
           </View>
         </View>
@@ -462,40 +427,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     overflow: 'hidden',
     marginTop: spacing.sm,
-  },
-  headerBar: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.xs,
-  },
-  headerTitle: {
-    color: colors.brandBlue,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  legend: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.md,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  legendColor: {
-    width: 14,
-    height: 14,
-    borderRadius: 2,
-  },
-  legendText: {
-    color: colors.text,
-    fontSize: 11,
-    fontWeight: '700',
   },
   hint: {
     color: colors.muted,

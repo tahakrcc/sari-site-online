@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useAuthActions } from '@convex-dev/auth/react';
+import { obtainAdminAuthVerification } from '../authProof';
 // Yönetim panelinin ayrı kimlik bilgileri Convex ortamında doğrulanır.
 export function Login() {
   const { signIn } = useAuthActions();
@@ -14,7 +15,15 @@ export function Login() {
     setError('');
     setBusy(true);
     try {
-      await signIn('admin-portal', { username: username.trim().toLowerCase(), password, flow: 'signIn' });
+      const identifier = username.trim().toLowerCase();
+      try {
+        await signIn('admin-portal', { username: identifier, password, flow: 'signIn' });
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause ?? '');
+        if (!message.includes('AUTH_CHALLENGE_REQUIRED')) throw cause;
+        const verification = await obtainAdminAuthVerification();
+        await signIn('admin-portal', { username: identifier, password, flow: 'signIn', ...verification });
+      }
     } catch {
       setError('Giriş başarısız. Kullanıcı adı veya şifreyi kontrol et.');
     } finally {

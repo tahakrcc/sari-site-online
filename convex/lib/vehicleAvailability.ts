@@ -1,6 +1,7 @@
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx } from '../_generated/server';
 import { galleryDealCancellationFee } from './galleryDealCancellation';
+import { adjustActiveListedVehicleCount } from './metrics';
 
 type AvailabilityOptions = {
   ignoreGalleryDealId?: Id<'galleryDeals'>;
@@ -70,7 +71,31 @@ async function patchAvailability(ctx: MutationCtx, vehicleGameId: string, patch:
 }
 
 export async function setVehicleListingAvailability(ctx: MutationCtx, vehicleGameId: string, listingGameId?: string) {
-  await patchAvailability(ctx, vehicleGameId, { activeListingGameId: listingGameId });
+  // İlan kapanırken araç hesap silme/arşivleme tarafından daha önce kaldırılmış
+  // olabilir. Eski davranış gibi ilan akışını durdurmadan sessizce çık.
+  const vehicle = await ctx.db.query('vehicles')
+    .withIndex('by_gameId', (q) => q.eq('gameId', vehicleGameId))
+    .unique();
+  if (!vehicle) return;
+  const { availability } = await ensureVehicleAvailability(ctx, vehicleGameId);
+  const wasListed = Boolean(availability.activeListingGameId);
+  const willBeListed = Boolean(listingGameId);
+  if (
+    vehicle.garageCapacityVersion === 1
+    && vehicle.ownerType === 'player'
+    && vehicle.deletionArchiveState === undefined
+    && wasListed !== willBeListed
+  ) {
+    await adjustActiveListedVehicleCount(
+      ctx,
+      vehicle.ownerId as Id<'players'>,
+      willBeListed ? 1 : -1,
+    );
+  }
+  await ctx.db.patch(vehicle._id, {
+    availabilityVersion: 1,
+    availability: { ...availability, activeListingGameId: listingGameId, updatedAt: Date.now() },
+  });
 }
 
 export async function setVehicleGalleryAvailability(

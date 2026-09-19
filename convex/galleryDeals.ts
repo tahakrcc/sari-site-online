@@ -9,7 +9,7 @@ import { settleDirectSale } from './lib/trade';
 import { availableBalance } from './lib/balance';
 import { assertAmount } from './lib/validate';
 import { checkRateLimit } from './lib/rateLimit';
-import { maxCommissionRate, inventorySlots, activeConsignmentLimit } from './lib/gallery';
+import { maxCommissionRate, activeConsignmentLimit } from './lib/gallery';
 import { ensureVehicleCondition } from './lib/inspection';
 import { buyRequestExpiry, vehicleMatchesRequest } from './buyRequests';
 import { assertVehicleAvailable, setVehicleGalleryAvailability, setVehicleListingAvailability } from './lib/vehicleAvailability';
@@ -451,10 +451,6 @@ async function executeDeal(ctx: MutationCtx, deal: Doc<'galleryDeals'>, finalPri
 
   if (deal.mode === 'outright') {
     if (availableBalance(gallery) < finalPrice) throw new Error('Galerinin kullanılabilir bakiyesi bu alım için yetersiz.');
-    // Faz 3: tier'a göre envanter slotu limiti.
-    const inventoryLimit = inventorySlots(gallery.level);
-    const owned = await ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', gallery._id)).take(inventoryLimit);
-    if (owned.length >= inventoryLimit) throw new Error(`Envanteriniz dolu (tier limiti ${inventoryLimit}). Önce araç satın.`);
     const seller = await ctx.db.get(deal.sellerId);
     await settleDirectSale(ctx, { buyer: gallery, seller, vehicle, price: finalPrice, source: 'direct' });
     return;

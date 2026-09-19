@@ -2,6 +2,8 @@ import { useSafeRouter } from '@/lib/navigation';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, View, useWindowDimensions } from 'react-native';
 import { useState } from 'react';
 import Constants from 'expo-constants';
+import * as Clipboard from 'expo-clipboard';
+import { performanceReport } from '@/lib/performance';
 import * as Notifications from 'expo-notifications';
 import { useAuthActions } from '@convex-dev/auth/react';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
@@ -189,6 +191,9 @@ export default function SettingsScreen() {
             onPress={() => router.push('/support' as never)}
           />
           <LinkRow icon="document" title="Yasal bilgiler" desc="Koşullar, Gizlilik / KVKK ve destek politikası." onPress={() => router.push('/legal')} last />
+          <LinkRow icon="chartUp" title="Hız raporunu kopyala" desc="Bu oturumdaki yükleme süreleri; hesap veya fotoğraf bilgisi içermez." onPress={() => {
+            void Clipboard.setStringAsync(performanceReport()).then(() => LocalizedAlert.alert('Rapor kopyalandı', 'Yükleme sürelerini destek mesajına yapıştırabilirsin.')).catch(() => LocalizedAlert.alert('Kopyalanamadı', 'Lütfen tekrar dene.'));
+          }} last />
         </View>
 
         <Text style={styles.sectionTitle}>HESAP İŞLEMLERİ</Text>

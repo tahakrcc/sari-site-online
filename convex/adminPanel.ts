@@ -239,6 +239,41 @@ export const playersPaged = query({
   },
 });
 
+// 1.0.2 mobil admin ekranı için bounded uyumluluk sorgusu. Yetki modeli
+// değişmez: geçerli ikinci-kod oturumu olmayan istemci `null` alır.
+export const players = query({
+  args: { search: v.optional(v.string()) },
+  returns: v.union(v.null(), v.array(adminPlayerRowValidator)),
+  handler: async (ctx, args) => {
+    const admin = await currentAdmin(ctx);
+    if (!admin) return null;
+    const term = args.search?.trim().toLocaleLowerCase('tr-TR') ?? '';
+    const rows = await ctx.db.query('players').order('desc').take(SCAN_LIMIT);
+    return rows
+      .filter((player) => !term || `${player.displayName} ${player.username} ${player.city} ${player.gallery?.name ?? ''}`.toLocaleLowerCase('tr-TR').includes(term))
+      .sort((left, right) => right.balance - left.balance)
+      .slice(0, 200)
+      .map((player) => ({
+        id: player._id,
+        displayName: player.displayName,
+        username: player.username,
+        city: player.city,
+        role: player.role,
+        balance: player.balance,
+        level: player.level,
+        levelTitle: player.levelTitle,
+        xp: player.xp,
+        galleryName: player.gallery?.name,
+        saleCount: player.saleCount,
+        purchaseCount: player.purchaseCount,
+        createdAt: player.createdAt,
+        bannedUntil: player.bannedUntil,
+        banReason: player.banReason,
+        banPermanent: player.banPermanent,
+      }));
+  },
+});
+
 // Tek oyuncunun tam dökümü: hesap, istatistik, envanter, ilanlar, son işlemler.
 export const playerDetail = query({
   args: { playerId: v.id('players') },
@@ -314,6 +349,26 @@ export const auditLogPaged = query({
       note: a.note,
       createdAt: a.createdAt,
     })) };
+  },
+});
+
+export const auditLog = query({
+  args: {},
+  returns: v.union(v.null(), v.array(auditRowValidator)),
+  handler: async (ctx) => {
+    const admin = await currentAdmin(ctx);
+    if (!admin) return null;
+    const actions = await ctx.db.query('adminActions').withIndex('by_created').order('desc').take(200);
+    return actions.map((action) => ({
+      id: action._id,
+      action: action.action,
+      adminName: action.adminName,
+      targetName: action.targetName,
+      amount: action.amount,
+      detail: action.detail,
+      note: action.note,
+      createdAt: action.createdAt,
+    }));
   },
 });
 

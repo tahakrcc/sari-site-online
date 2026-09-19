@@ -13,11 +13,14 @@ import {
   showcaseSlots,
 } from './lib/gallery';
 import { notifyGalleryFollowers } from './lib/galleryFollowers';
+import { enqueuePriceDropFanout } from './lib/notificationFanout';
+import { adjustGalleryInspectionSharedStats } from './lib/metrics';
+import { insertNotification } from './lib/commonCounters';
+import { galleryInventoryCapacity } from './lib/trade';
 
 const DAY = 24 * 60 * 60 * 1000;
 const DASHBOARD_LIMITS = {
   activeListings: 120,
-  ownedVehicles: 200,
   deals: 250,
   requests: 100,
   offers: 250,
@@ -64,9 +67,9 @@ export const overview = query({
     const gallery = await currentPlayer(ctx);
     if (!gallery?.gallery) return null;
     const now = Date.now();
-    const [activeListings, ownedVehicles, deals, requests, offers, sellerTransactions, consignmentTransactions] = await Promise.all([
+    const [activeListings, inventory, deals, requests, offers, sellerTransactions, consignmentTransactions] = await Promise.all([
       ctx.db.query('listings').withIndex('by_seller_status', (q) => q.eq('sellerId', gallery._id).eq('status', 'active')).take(DASHBOARD_LIMITS.activeListings),
-      ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', gallery._id)).take(DASHBOARD_LIMITS.ownedVehicles),
+      galleryInventoryCapacity(ctx, gallery),
       ctx.db.query('galleryDeals').withIndex('by_gallery_updatedAt', (q) => q.eq('galleryOwnerId', gallery._id)).order('desc').take(DASHBOARD_LIMITS.deals),
       ctx.db.query('buyRequests').withIndex('by_gallery_createdAt', (q) => q.eq('galleryOwnerId', gallery._id)).order('desc').take(DASHBOARD_LIMITS.requests),
       ctx.db.query('offers').withIndex('by_seller_updatedAt', (q) => q.eq('sellerId', gallery._id)).order('desc').take(DASHBOARD_LIMITS.offers),
@@ -166,8 +169,8 @@ export const overview = query({
         // Kapasite yalnızca seviye/tier ile artar; parayla slot satın alma kaldırıldı.
         // Mevcut (eskiden satın alınmış) ek slotlar korunur.
         inventory: {
-          used: ownedVehicles.length,
-          limit: inventorySlots(gallery.level) + (gallery.gallery.extraInventorySlots ?? 0),
+          used: inventory?.used ?? 0,
+          limit: inventory?.limit ?? inventorySlots(gallery.level) + (gallery.gallery.extraInventorySlots ?? 0),
         },
         consignment: {
           used: activeConsignments.length,
@@ -231,6 +234,67 @@ export const recordListingView = mutation({
     if (stats) await ctx.db.patch(stats._id, { viewCount: stats.viewCount + 1, recentViewerIds: [...(stats.recentViewerIds ?? []), viewer._id].slice(-500), lastViewedAt: now });
     else await ctx.db.insert('listingStats', { listingGameId: listing.gameId, viewCount: 1, recentViewerIds: [viewer._id], lastViewedAt: now });
     return null;
+  },
+});
+
+// 1.0.2 galeri ekranının toplu işlem sözleşmesi. En fazla 20 ilan işler ve
+// güncel sayaç/bildirim altyapısını kullanır.
+export const bulkManageListings = mutation({
+  args: {
+    listingGameIds: v.array(v.string()),
+    priceChangePercent: v.optional(v.number()),
+    inspectionShared: v.optional(v.boolean()),
+  },
+  returns: v.object({ updated: v.number() }),
+  handler: async (ctx, args) => {
+    const gallery = await requirePlayer(ctx);
+    if (!gallery.gallery) throw new Error('Bu işlem yalnızca galerilere açıktır.');
+    const ids = [...new Set(args.listingGameIds)].slice(0, 20);
+    if (!ids.length) throw new Error('En az bir ilan seçmelisiniz.');
+    const percent = args.priceChangePercent;
+    if (percent !== undefined && (!Number.isFinite(percent) || percent < -20 || percent > 20 || percent === 0)) {
+      throw new Error('Toplu fiyat değişimi -%20 ile +%20 arasında olmalıdır.');
+    }
+    if (percent === undefined && args.inspectionShared === undefined) throw new Error('Uygulanacak bir değişiklik seçmelisiniz.');
+
+    let updated = 0;
+    for (const gameId of ids) {
+      const listing = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', gameId)).unique();
+      if (!listing || listing.status !== 'active' || listing.sellerId !== gallery._id) continue;
+      const nextPrice = percent === undefined ? listing.price : Math.max(1, Math.round(listing.price * (1 + percent / 100)));
+      const nextInspectionShared = args.inspectionShared ?? Boolean(listing.inspectionShared);
+      if (nextInspectionShared !== Boolean(listing.inspectionShared)) {
+        await adjustGalleryInspectionSharedStats(ctx, listing, nextInspectionShared);
+      }
+      await ctx.db.patch(listing._id, { price: nextPrice, inspectionShared: nextInspectionShared });
+      if (nextPrice < listing.price) {
+        await enqueuePriceDropFanout(ctx, {
+          listingGameId: listing.gameId,
+          vehicleGameId: listing.vehicleGameId,
+          sellerId: gallery._id,
+          listingTitle: listing.title ?? `${listing.brand} ${listing.model} ${listing.trim}`,
+          oldPrice: listing.price,
+          newPrice: nextPrice,
+          galleryOwnerId: gallery._id,
+          galleryTitle: `${gallery.gallery.name} fiyat düşürdü`,
+          galleryMessage: `${listing.brand} ${listing.model} artık ${new Intl.NumberFormat('tr-TR').format(nextPrice)} ₺.`,
+        });
+      }
+      if (listing.consignedById && nextPrice !== listing.price) {
+        await insertNotification(ctx, {
+          playerId: listing.consignedById,
+          listingGameId: listing.gameId,
+          vehicleGameId: listing.vehicleGameId,
+          type: 'gallery_update',
+          title: 'Konsinye ilan fiyatı güncellendi',
+          message: `${listing.brand} ${listing.model} ilanı ${new Intl.NumberFormat('tr-TR').format(nextPrice)} ₺ olarak güncellendi.`,
+          read: false,
+          createdAt: Date.now(),
+        });
+      }
+      updated += 1;
+    }
+    return { updated };
   },
 });
 

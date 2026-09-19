@@ -7,7 +7,7 @@ import {
   retrieveAccount,
 } from '@convex-dev/auth/server';
 
-import { action, query } from './_generated/server';
+import { action, env, query } from './_generated/server';
 import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { passwordPolicyError } from '../shared/passwordPolicy';
@@ -20,6 +20,12 @@ import {
   recoveryCodeFormatError,
 } from '../shared/recoveryCode';
 import { isSystemUsername } from './lib/systemAccounts';
+import { canSkipSignupProof } from '../shared/signupEnvironment';
+import {
+  AUTH_CHALLENGE_REQUIRED,
+  INVALID_AUTH_PROOF,
+  verifiedAuthProof,
+} from './lib/authProof';
 
 // Hesap kurtarma. Projede e-posta sağlayıcısı yoktur; şifresini unutan oyuncunun
 // hesabını kurtarabilmesi için kayıt anında bir kez gösterilen, tek kullanımlık
@@ -41,6 +47,7 @@ const RECOVERY_WINDOWS = [
 ] as const;
 // Bu eşiği aşan başarısız denemede hesap sahibine uyarı bildirimi yazılır.
 const RECOVERY_ALERT_AFTER_FAILURES = 5;
+const RECOVERY_CHALLENGE_AFTER_FAILURES = 3;
 // Kullanıcı adının var olup olmadığını sızdırmayan tek mesaj.
 const INVALID_RECOVERY = 'Kullanıcı adı veya kurtarma kodu hatalı.';
 
@@ -106,7 +113,11 @@ export const ensureCode = action({
 
 // Kodunu kaybeden oyuncu, mevcut şifresini doğrulayarak yeni kod alır.
 export const regenerate = action({
-  args: { currentPassword: v.string() },
+  args: {
+    currentPassword: v.string(),
+    authNonce: v.optional(v.string()),
+    authProof: v.optional(v.string()),
+  },
   returns: v.union(
     v.object({ ok: v.literal(true), recoveryCode: v.string() }),
     v.object({ ok: v.literal(false), error: v.string() }),
@@ -117,8 +128,21 @@ export const regenerate = action({
     if (!identity) return { ok: false as const, error: 'Oturum bulunamadı.' };
 
     const key = `recovery-regenerate:${identity.username}`;
-    const gate: AttemptGate = await ctx.runMutation(internal.authGuard.beginAttempt, { key, maxPerWindow: RECOVERY_MAX_PER_MINUTE });
-    if (!gate.allowed) return { ok: false as const, error: throttleMessage(gate.retryAfterMs) };
+    const challengeRequired: boolean = await ctx.runQuery(internal.authGuard.challengeRequired, {
+      key,
+      afterFailures: RECOVERY_CHALLENGE_AFTER_FAILURES,
+    });
+    const skipChallenge = canSkipSignupProof(env.LOCAL_SIGNUP_WITHOUT_PROOF, env.CONVEX_CLOUD_URL);
+    if (challengeRequired && !skipChallenge) {
+      if (!args.authProof) return { ok: false as const, error: AUTH_CHALLENGE_REQUIRED };
+      try {
+        const authProof = await verifiedAuthProof(args, 'recovery-regenerate');
+        const consumed: boolean = await ctx.runMutation(internal.authGuard.consumeAuthProof, authProof);
+        if (!consumed) return { ok: false as const, error: INVALID_AUTH_PROOF };
+      } catch {
+        return { ok: false as const, error: INVALID_AUTH_PROOF };
+      }
+    }
 
     try {
       const retrieved = await retrieveAccount(ctx, {
@@ -127,6 +151,8 @@ export const regenerate = action({
       });
       if (retrieved === null) throw new Error('invalid');
     } catch {
+      const gate: AttemptGate = await ctx.runMutation(internal.authGuard.beginAttempt, { key, maxPerWindow: RECOVERY_MAX_PER_MINUTE });
+      if (!gate.allowed) return { ok: false as const, error: throttleMessage(gate.retryAfterMs) };
       const failure: AttemptFailure = await ctx.runMutation(internal.authGuard.recordFailure, { key });
       return {
         ok: false as const,
@@ -146,7 +172,13 @@ export const regenerate = action({
 // Başarılı olduğunda: şifre değişir, TÜM oturumlar kapatılır (hesap ele
 // geçirilmişse saldırgan da düşer) ve tek kullanımlık kodun yerine yenisi verilir.
 export const resetPasswordWithCode = action({
-  args: { username: v.string(), recoveryCode: v.string(), newPassword: v.string() },
+  args: {
+    username: v.string(),
+    recoveryCode: v.string(),
+    newPassword: v.string(),
+    authNonce: v.optional(v.string()),
+    authProof: v.optional(v.string()),
+  },
   returns: v.union(
     v.object({ ok: v.literal(true), recoveryCode: v.string() }),
     v.object({ ok: v.literal(false), error: v.string() }),
@@ -164,17 +196,35 @@ export const resetPasswordWithCode = action({
     if (policyError) return { ok: false as const, error: policyError };
 
     const key = `recovery:${username}`;
-    // Dakikalık, saatlik ve günlük tavanların hepsi ayrı ayrı geçilmelidir.
-    for (const window of RECOVERY_WINDOWS) {
-      const gate: AttemptGate = await ctx.runMutation(internal.authGuard.beginAttempt, {
-        key: `${key}${window.suffix}`,
-        maxPerWindow: window.max,
-        windowMs: window.windowMs,
-      });
-      if (!gate.allowed) return { ok: false as const, error: throttleMessage(gate.retryAfterMs) };
+    // Eşik aşıldığında insan doğrulamasını kullanıcı/veritabanı sorgularından ve
+    // özellikle pahalı Scrypt doğrulamasından önce isteriz. Böylece geçerli kod
+    // sahibi kilitlenmezken otomatik saldırgan sınırsız CPU işi üretemez.
+    const challengeRequired: boolean = await ctx.runQuery(internal.authGuard.challengeRequired, {
+      key,
+      afterFailures: RECOVERY_CHALLENGE_AFTER_FAILURES,
+    });
+    const skipChallenge = canSkipSignupProof(env.LOCAL_SIGNUP_WITHOUT_PROOF, env.CONVEX_CLOUD_URL);
+    if (challengeRequired && !skipChallenge) {
+      if (!args.authProof) return { ok: false as const, error: AUTH_CHALLENGE_REQUIRED };
+      try {
+        const authProof = await verifiedAuthProof(args, 'recovery');
+        const consumed: boolean = await ctx.runMutation(internal.authGuard.consumeAuthProof, authProof);
+        if (!consumed) return { ok: false as const, error: INVALID_AUTH_PROOF };
+      } catch {
+        return { ok: false as const, error: INVALID_AUTH_PROOF };
+      }
     }
-
     const fail = async (): Promise<RecoveryResult> => {
+      // Tavanlar yalnız başarısız bir kod doğrulandıktan sonra uygulanır. Geçerli
+      // kurtarma kodu saldırganın oluşturduğu sayaç yüzünden engellenemez.
+      for (const window of RECOVERY_WINDOWS) {
+        const gate: AttemptGate = await ctx.runMutation(internal.authGuard.beginAttempt, {
+          key: `${key}${window.suffix}`,
+          maxPerWindow: window.max,
+          windowMs: window.windowMs,
+        });
+        if (!gate.allowed) return { ok: false as const, error: throttleMessage(gate.retryAfterMs) };
+      }
       const failure: AttemptFailure = await ctx.runMutation(internal.authGuard.recordFailure, {
         key,
         maxDelayMs: RECOVERY_BACKOFF_MAX_MS,

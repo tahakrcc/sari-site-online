@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   AUTH_CONNECTION_MESSAGE,
+  authChallengeRequired,
   authRetryAfterSeconds,
   authRetryRemainingSeconds,
   recoveryErrorMessage,
@@ -31,6 +32,11 @@ describe('kayıt hata mesajları', () => {
 });
 
 describe('giriş ve hesap kurtarma hata mesajları', () => {
+  it('insan doğrulaması gereken giriş hatasını ayırt eder', () => {
+    expect(authChallengeRequired(new Error('AUTH_CHALLENGE_REQUIRED|İnsan doğrulaması gerekli.'))).toBe(true);
+    expect(authChallengeRequired(new Error('Kullanıcı adı veya şifre hatalı.'))).toBe(false);
+  });
+
   it('yanlış şifre, bağlantı ve bekleme durumlarını birbirinden ayırır', () => {
     expect(signinErrorMessage(new Error('Invalid credentials'))).toBe('Kullanıcı adı veya şifre hatalı.');
     expect(signinErrorMessage(new Error('WebSocket connection failed'))).toBe(AUTH_CONNECTION_MESSAGE);

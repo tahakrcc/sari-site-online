@@ -1,7 +1,7 @@
 import { useSafeRouter } from '@/lib/navigation';
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
-import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Modal, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, ScrollView, StyleSheet, View, ViewToken } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
@@ -12,7 +12,6 @@ import { AppIcon } from '@/components/ui/AppIcon';
 import { ListingCard } from '@/components/ui/ListingCard';
 import { usePreviousGarageContestWinner } from '@/hooks/api';
 import { MarketHeader } from '@/components/ui/MarketHeader';
-import { ScreenState } from '@/components/ui/ScreenState';
 import { colors, spacing } from '@/constants/theme';
 import { categoryMeta } from '@/data/categories';
 import { usePaginatedListings, useActiveListingsCount, useFilteredListingsCount, useMarketAggregations, useGlobalSearchListings, usePromotedListingsState, useRecommendedListings } from '@/hooks/useMarketData';
@@ -60,8 +59,9 @@ const queryFilters = (filters: ListingFilters) => ({
 export default function ListingsScreen() {
   const router = useSafeRouter();
   const insets = useSafeAreaInsets();
+  const isFocused = useIsFocused();
   const params = useLocalSearchParams<ListingRouteParams>();
-  const totalActive = useActiveListingsCount();
+  const totalActive = useActiveListingsCount(isFocused);
   const [initialSession] = useState(() => applyListingRouteParams(useListingSession.getState(), params));
   const [query, setQuery] = useState(initialSession.query);
   const deferredQuery = useDeferredValue(query);
@@ -142,12 +142,15 @@ export default function ListingsScreen() {
     clearConsumedRouteParams();
   }, [clearConsumedRouteParams, routeSignature]);
 
-  const listingFeed = usePaginatedListings({ ...queryFilters(filters), sort }, initialSession.initialNumItems);
-  const promotedFeed = usePromotedListingsState();
-  const recommendedFeed = useRecommendedListings(feedSeed);
-  const searchFeed = useGlobalSearchListings(deferredQuery);
   const isSearchActive = query.trim().length > 0;
   const isDefaultFeed = !isSearchActive && !hasListingFilters(filters) && sort === 'recommended';
+  const listingFeed = usePaginatedListings({ ...queryFilters(filters), sort }, initialSession.initialNumItems, isFocused && !isSearchActive);
+  // Sekme görünür değilken canlı vitrin aboneliklerini kapat; odaktayken mevcut
+  // sıralama davranışı değişmeden tüm akışlar birlikte güncellensin.
+  const secondaryFeedEnabled = isFocused;
+  const promotedFeed = usePromotedListingsState(secondaryFeedEnabled && !isSearchActive && sort === 'recommended');
+  const recommendedFeed = useRecommendedListings(feedSeed, secondaryFeedEnabled && isDefaultFeed);
+  const searchFeed = useGlobalSearchListings(deferredQuery, isFocused);
   const listings = useMemo(
     () => isSearchActive
       ? searchFeed.items
@@ -161,13 +164,13 @@ export default function ListingsScreen() {
   const filtersActive = hasListingFilters(filters);
   const draftFiltersActive = hasListingFilters(draft);
   const debouncedDraftFiltersActive = hasListingFilters(debouncedDraft);
-  const filteredTotal = useFilteredListingsCount(queryFilters(filters), filtersActive);
+  const filteredTotal = useFilteredListingsCount(queryFilters(filters), isFocused && filtersActive);
   // Taslak filtre sayacı yalnızca panel görünürken çalışır. Kapalı bir modal için
   // ikinci bir reaktif sorgu taşımak yoğun pazarda gereksiz yeniden çalışmalara yol açar.
-  const draftFilteredTotal = useFilteredListingsCount(queryFilters(debouncedDraft), filterOpen && debouncedDraftFiltersActive);
+  const draftFilteredTotal = useFilteredListingsCount(queryFilters(debouncedDraft), isFocused && filterOpen && debouncedDraftFiltersActive);
   // Marka/model kırılımı yalnız filtre paneli açıkken indirilir; kapalıyken
   // yoğun pazarda binlerce özet satırı boşuna okunmaz.
-  const marketAggregations = useMarketAggregations(filterOpen);
+  const marketAggregations = useMarketAggregations(isFocused && filterOpen);
 
   useEffect(() => {
     if (!filterOpen) return;
@@ -185,7 +188,7 @@ export default function ListingsScreen() {
   const promotionNow = useMinuteNow();
   // Haftalık şampiyon bir kez okunur; her karta prop geçilir (kart başına ayrı
   // Convex aboneliği açılmaz).
-  const championId = usePreviousGarageContestWinner()?.winnerPlayerId ?? null;
+  const championId = usePreviousGarageContestWinner(secondaryFeedEnabled)?.winnerPlayerId ?? null;
   const results = useMemo(
     () => orderListingFeed(filterListings(listings, filters, deferredQuery), sort, promotionNow, feedSeed),
     [deferredQuery, feedSeed, filters, listings, promotionNow, sort],
@@ -335,7 +338,6 @@ export default function ListingsScreen() {
   // İlk 12 normal ilan hazır olur olmaz ekran açılır. Küçük promosyon/öneri
   // havuzları arkadan birleşir; onların ağ gecikmesi ana ekranı bloke etmez.
   const isLoadingFirst = !isRefreshing && !isSearchActive && listingFeed.isLoadingFirst;
-  if (isLoadingFirst) return <View style={styles.screen}><MarketHeader title="İlanlar" compact /><ScreenState kind="loading" title="İlanlar yükleniyor" description="Piyasa verileri hazırlanıyor." /></View>;
 
   return <View style={styles.screen}>
     <MarketHeader title="İlanlar" compact />
@@ -345,7 +347,7 @@ export default function ListingsScreen() {
 
     <View style={styles.resultRow}><View><Text style={styles.resultTitle}>{activeCategory.label}</Text><Text style={styles.result}>{formatResultCount(isSearchActive ? results.length : (filtersActive ? filteredTotal : totalActive), results.length)} ilan bulundu</Text></View><Text style={styles.updated}>Canlı piyasa</Text></View>
     <View style={styles.columnHeader}><Text style={styles.columnListing}>İLAN BİLGİLERİ</Text><Text style={styles.columnPrice}>FİYAT / TARİH</Text></View>
-    <GuideTarget id="listings.results" style={styles.resultsGuide}><FlatList ref={listRef} data={results} keyExtractor={(item) => item.id} renderItem={({ item }) => <ListingCard listing={item} horizontal now={promotionNow} championId={championId} onPress={() => { useListingSession.getState().rememberScroll(scrollOffsetRef.current, anchorListingIdRef.current, anchorIndexRef.current); router.push(`/listing/${item.id}`); }} />} contentContainerStyle={styles.list} ItemSeparatorComponent={() => <View style={styles.separator} />} initialNumToRender={6} maxToRenderPerBatch={6} windowSize={5} maintainVisibleContentPosition={{ minIndexForVisible: 0 }} showsVerticalScrollIndicator={false} onScroll={handleListScroll} scrollEventThrottle={100} onViewableItemsChanged={onViewableItemsChanged} viewabilityConfig={viewabilityConfig} onScrollToIndexFailed={handleScrollToIndexFailed} refreshing={isRefreshing} onRefresh={refreshFeed} onEndReachedThreshold={0.6} onEndReached={() => { if (!isSearchActive && listingFeed.canLoadMore) listingFeed.loadMore(20); }} ListFooterComponent={!isSearchActive && listingFeed.isLoadingMore ? <View style={styles.footerLoad}><ActivityIndicator color={colors.brandBlue} /></View> : (!isSearchActive && listingFeed.canLoadMore) ? <Pressable accessibilityLabel="Sonraki sayfa" onPress={() => listingFeed.loadMore(20)} style={styles.loadMore}><Text style={styles.loadMoreText}>Sonraki sayfa ▾</Text></Pressable> : null} ListEmptyComponent={isSearchActive && searchFeed.isLoading ? <View style={styles.empty}><ActivityIndicator color={colors.brandBlue} /></View> : <View style={styles.empty}><Text style={styles.emptyTitle}>Bu ölçütlerde ilan bulunamadı.</Text><Text style={styles.emptyText}>Filtreleri değiştirerek yeniden arayın.</Text><Pressable accessibilityLabel="Filtreleri yeniden aç" onPress={openFilters} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Filtreleri Değiştir</Text></Pressable></View>} /></GuideTarget>
+    <GuideTarget id="listings.results" style={styles.resultsGuide}><FlatList ref={listRef} data={results} keyExtractor={(item) => item.id} renderItem={({ item }) => <ListingCard listing={item} horizontal now={promotionNow} championId={championId} onPress={() => { useListingSession.getState().rememberScroll(scrollOffsetRef.current, anchorListingIdRef.current, anchorIndexRef.current); router.push(`/listing/${item.id}`); }} />} contentContainerStyle={styles.list} ItemSeparatorComponent={() => <View style={styles.separator} />} initialNumToRender={6} maxToRenderPerBatch={6} windowSize={5} maintainVisibleContentPosition={{ minIndexForVisible: 0 }} showsVerticalScrollIndicator={false} onScroll={handleListScroll} scrollEventThrottle={100} onViewableItemsChanged={onViewableItemsChanged} viewabilityConfig={viewabilityConfig} onScrollToIndexFailed={handleScrollToIndexFailed} refreshing={isRefreshing} onRefresh={refreshFeed} onEndReachedThreshold={0.6} onEndReached={() => { if (!isSearchActive && listingFeed.canLoadMore) listingFeed.loadMore(20); }} ListFooterComponent={!isSearchActive && listingFeed.isLoadingMore ? <View style={styles.footerLoad}><ActivityIndicator color={colors.brandBlue} /></View> : (!isSearchActive && listingFeed.canLoadMore) ? <Pressable accessibilityLabel="Sonraki sayfa" onPress={() => listingFeed.loadMore(20)} style={styles.loadMore}><Text style={styles.loadMoreText}>Sonraki sayfa ▾</Text></Pressable> : null} ListEmptyComponent={isLoadingFirst || (isSearchActive && searchFeed.isLoading) ? <ListingSkeleton /> : <View style={styles.empty}><Text style={styles.emptyTitle}>Bu ölçütlerde ilan bulunamadı.</Text><Text style={styles.emptyText}>Filtreleri değiştirerek yeniden arayın.</Text><Pressable accessibilityLabel="Filtreleri yeniden aç" onPress={openFilters} style={styles.emptyButton}><Text style={styles.emptyButtonText}>Filtreleri Değiştir</Text></Pressable></View>} /></GuideTarget>
 
     {showScrollTop ? <Pressable accessibilityRole="button" accessibilityLabel="İlan listesinin en üstüne çık" onPress={scrollToTop} style={({ pressed }) => [styles.scrollTopButton, pressed && styles.scrollTopPressed]}><AppIcon name="up" size={20} color={colors.surface} /><Text style={styles.scrollTopText}>EN ÜSTE ÇIK</Text></Pressable> : null}
 
@@ -362,6 +364,15 @@ export default function ListingsScreen() {
         <View style={[styles.drawerFooter, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}><Pressable accessibilityLabel="Filtreleri temizle" onPress={clearFilters} style={styles.resetButton}><Text style={styles.resetText}>Temizle</Text></Pressable><Pressable accessibilityLabel="Filtreleri uygula ve ilanları göster" onPress={applyFilters} style={styles.showButton}><Text style={styles.showText}>{draftFiltersActive ? (draftFilteredTotal === undefined ? 'İlanlar sayılıyor…' : `${formatResultCount(draftFilteredTotal, 0)} İlanı Göster`) : `${formatResultCount(totalActive, results.length)} İlanı Göster`}</Text></Pressable></View>
       </KeyboardAvoidingView><Pressable accessibilityLabel="Filtre paneli dışını kapat" onPress={closeFilters} style={styles.scrim} /></View>
     </Modal>
+  </View>;
+}
+
+function ListingSkeleton() {
+  return <View accessibilityLabel="İlanlar yükleniyor" accessibilityRole="progressbar">
+    {[0, 1, 2, 3].map((row) => <View key={row} style={{ flexDirection: 'row', padding: 14, gap: 14, borderBottomWidth: 1, borderColor: colors.border }}>
+      <View style={{ width: 100, height: 76, borderRadius: 6, backgroundColor: colors.border }} />
+      <View style={{ flex: 1, gap: 12, paddingTop: 6 }}><View style={{ height: 12, width: '85%', backgroundColor: colors.border }} /><View style={{ height: 10, width: '55%', backgroundColor: colors.border }} /></View>
+    </View>)}
   </View>;
 }
 

@@ -192,7 +192,7 @@ export const listActive = query({
     const clientListings = await Promise.all(
       listings.map(async (l) => {
         const promoted = Boolean(l.featuredUntil && l.featuredUntil > now);
-        const client = await toClientListing(ctx, l, undefined, false, undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(l.gameId));
+        const client = await toClientListing(ctx, l, undefined, false, undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(l.gameId), true);
         return { ...client, featured: Boolean(client.featured) || promoted };
       })
     );
@@ -226,7 +226,7 @@ export const listActivePromoted = query({
     return await Promise.all(
       visible
         .map(async (listing) => ({
-          ...(await toClientListing(ctx, listing, undefined, false, listing.model3d ? catalogPhotos.get(listing.model3d) : undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(listing.gameId))),
+          ...(await toClientListing(ctx, listing, undefined, false, listing.model3d ? catalogPhotos.get(listing.model3d) : undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(listing.gameId), true)),
           featured: true,
         })),
     );
@@ -256,7 +256,7 @@ export const listActiveRecommended = query({
     const catalogPhotos = await resolveListingCatalogPhotos(ctx, visible, LIST_CARD_PHOTO_LIMIT);
     const favoriteIds = await favoriteListingIdsFor(ctx, viewer, visible.map((listing) => listing.gameId));
     return Promise.all(visible.map((listing) =>
-      toClientListing(ctx, listing, undefined, false, listing.model3d ? catalogPhotos.get(listing.model3d) : undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(listing.gameId))));
+      toClientListing(ctx, listing, undefined, false, listing.model3d ? catalogPhotos.get(listing.model3d) : undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(listing.gameId), true)));
   },
 });
 
@@ -278,7 +278,7 @@ export const listActiveScrapShowcase = query({
     const catalogPhotos = await resolveListingCatalogPhotos(ctx, visible, LIST_CARD_PHOTO_LIMIT);
     const favoriteIds = await favoriteListingIdsFor(ctx, viewer, visible.map((listing) => listing.gameId));
     return Promise.all(visible.map((listing) =>
-      toClientListing(ctx, listing, undefined, false, listing.model3d ? catalogPhotos.get(listing.model3d) : undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(listing.gameId))));
+      toClientListing(ctx, listing, undefined, false, listing.model3d ? catalogPhotos.get(listing.model3d) : undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(listing.gameId), true)));
   },
 });
 
@@ -321,7 +321,7 @@ export const searchGlobal = query({
     const exactMatch = exactRows.find((listing) => listing?.status === 'active' && !exactBlockedIds.has(listing.sellerId));
     if (exactMatch) {
       const favoriteIds = await favoriteListingIdsFor(ctx, viewer, [exactMatch.gameId]);
-      const client = await toClientListing(ctx, exactMatch, undefined, false, undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(exactMatch.gameId));
+      const client = await toClientListing(ctx, exactMatch, undefined, false, undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(exactMatch.gameId), true);
       return [{ ...client, featured: Boolean(client.featured) || Boolean(exactMatch.featuredUntil && exactMatch.featuredUntil > now) }];
     }
 
@@ -345,7 +345,7 @@ export const searchGlobal = query({
     return Promise.all(
       matching.map(async (l) => {
         const promoted = Boolean(l.featuredUntil && l.featuredUntil > now);
-        const client = await toClientListing(ctx, l, undefined, false, undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(l.gameId));
+        const client = await toClientListing(ctx, l, undefined, false, undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(l.gameId), true);
         return { ...client, featured: Boolean(client.featured) || promoted };
       })
     );
@@ -538,7 +538,7 @@ export const listActivePaged = query({
     const page = await Promise.all(
       visible.map(async (l) => {
         const promoted = Boolean(l.featuredUntil && l.featuredUntil > now);
-        const client = await toClientListing(ctx, l, undefined, false, l.model3d ? catalogPhotos.get(l.model3d) : undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(l.gameId));
+        const client = await toClientListing(ctx, l, undefined, false, l.model3d ? catalogPhotos.get(l.model3d) : undefined, LIST_CARD_PHOTO_LIMIT, favoriteIds.has(l.gameId), true);
         return { ...client, featured: Boolean(client.featured) || promoted };
       }),
     );
@@ -798,6 +798,23 @@ export const minePaged = query({
   },
 });
 
+// App Store'daki 1.0.2 istemcisi sayfalı uçtan önce bu sorguyu kullanıyordu.
+// Yeni istemci `minePaged` ile devam eder; uyumluluk yüzeyi eski 100 kayıtlık
+// davranışı korur ve sınırsız veri çekmez.
+export const mine = query({
+  args: {},
+  returns: v.array(clientListingValidator),
+  handler: async (ctx) => {
+    const player = await requirePlayer(ctx);
+    const listings = await ctx.db
+      .query('listings')
+      .withIndex('by_seller_status', (q) => q.eq('sellerId', player._id).eq('status', 'active'))
+      .order('desc')
+      .take(100);
+    return Promise.all(listings.map((listing) => toClientListing(ctx, listing)));
+  },
+});
+
 export const myActiveCounts = query({
   args: {},
   returns: v.object({ personal: v.number(), gallery: v.number(), consignment: v.number(), total: v.number() }),
@@ -841,6 +858,7 @@ export const generateUploadUrl = mutation({
 // Oyuncu sahip olduğu aracı ilana çıkarır.
 export const create = mutation({
   args: {
+    requestId: v.optional(v.string()),
     vehicleGameId: v.string(),
     title: v.optional(v.string()),
     price: v.number(),
@@ -862,6 +880,25 @@ export const create = mutation({
   returns: v.string(),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
+    if (args.requestId !== undefined && !/^[a-zA-Z0-9-]{16,80}$/.test(args.requestId)) {
+      throw new Error('Geçersiz yayınlama isteği.');
+    }
+    const mediaCount = args.mediaStorageIds?.length ?? 0;
+    if (mediaCount < MIN_MEDIA || mediaCount > MAX_MEDIA) {
+      throw new Error(`İlan için ${MIN_MEDIA}–${MAX_MEDIA} fotoğraf yüklenmelidir.`);
+    }
+    if (new Set(args.mediaStorageIds ?? []).size !== mediaCount) throw new Error('Aynı ilan fotoğrafı birden fazla kez kullanılamaz.');
+    const mediaUploads = await Promise.all((args.mediaStorageIds ?? []).map((storageId) => ctx.db
+      .query('listingMediaUploads').withIndex('by_storage', (q) => q.eq('storageId', storageId)).unique()));
+    // A lost response may be retried. The verified media claim is the atomic
+    // receipt: recover the original result without a second fee/counter update.
+    if (args.requestId) {
+      const first = mediaUploads[0];
+      if (first?.claimedListingGameId && mediaUploads.every((claim) => claim?.playerId === player._id
+        && claim.claimedRequestId === args.requestId && claim.claimedListingGameId === first.claimedListingGameId)) {
+        return first.claimedListingGameId;
+      }
+    }
     const vehicle = await ctx.db
       .query('vehicles')
       .withIndex('by_gameId', (q) => q.eq('gameId', args.vehicleGameId))
@@ -871,16 +908,6 @@ export const create = mutation({
     const title = (args.title?.trim() || `${vehicle.brand} ${vehicle.model} ${vehicle.trim}`).slice(0, 80);
     if (title.length < 3) throw new Error('İlan başlığı en az 3 karakter olmalıdır.');
     assertAmount(args.price, 'Satış fiyatı');
-    const mediaCount = args.mediaStorageIds?.length ?? 0;
-    if (mediaCount < MIN_MEDIA || mediaCount > MAX_MEDIA) {
-      throw new Error(`İlan için ${MIN_MEDIA}–${MAX_MEDIA} fotoğraf yüklenmelidir.`);
-    }
-    if (new Set(args.mediaStorageIds ?? []).size !== mediaCount) throw new Error('Aynı ilan fotoğrafı birden fazla kez kullanılamaz.');
-    const mediaUploads = await Promise.all(
-      (args.mediaStorageIds ?? []).map((storageId) =>
-        ctx.db.query('listingMediaUploads').withIndex('by_storage', (q) => q.eq('storageId', storageId)).unique(),
-      ),
-    );
     if (mediaUploads.some((upload) => !upload || upload.playerId !== player._id || upload.claimedAt)) {
       throw new Error('İlan fotoğraflarından biri doğrulanamadı veya daha önce kullanılmış.');
     }
@@ -982,7 +1009,8 @@ export const create = mutation({
     await setVehicleListingAvailability(ctx, vehicle.gameId, gameId);
     const claimedAt = Date.now();
     for (const upload of mediaUploads) {
-      if (upload) await ctx.db.patch(upload._id, { claimedAt, cleanupAt: undefined });
+      if (upload) await ctx.db.patch(upload._id, { claimedAt, cleanupAt: undefined,
+        claimedRequestId: args.requestId, claimedListingGameId: gameId });
     }
     // İlana verilen araç oyuncunun vitrinindeyse vitrinden çıkar (aynı araç hem
     // satılık hem vitrinde sergilenmesin).

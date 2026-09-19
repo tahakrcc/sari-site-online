@@ -41,6 +41,23 @@ export const isFavorite = query({
   },
 });
 
+// 1.0.2 istemcisi kartlardaki kalpleri tek toplu sorgudan dolduruyor. Yeni
+// istemci indeksli `isFavorite` sorgusunu kullanır; uyumluluk listesi bounded.
+export const myFavoriteListingIds = query({
+  args: {},
+  returns: v.array(v.string()),
+  handler: async (ctx) => {
+    const player = await currentPlayer(ctx);
+    if (!player) return [];
+    const favorites = await ctx.db
+      .query('favorites')
+      .withIndex('by_player_savedAt', (q) => q.eq('playerId', player._id))
+      .order('desc')
+      .take(1_000);
+    return favorites.map((favorite) => favorite.listingGameId);
+  },
+});
+
 async function favoriteListingDetails(ctx: QueryCtx, listingGameId: string) {
   const listing = await ctx.db
     .query('listings')

@@ -192,6 +192,44 @@ export const openContentReportsPaged = query({
   },
 });
 
+// 1.0.2 mobil admin ekranının birleşik, bounded şikâyet listesi.
+export const openReports = query({
+  args: {},
+  returns: v.array(openReportValidator),
+  handler: async (ctx) => {
+    try { await requireAdmin(ctx); } catch { return []; }
+    const [listingReports, contentReports] = await Promise.all([
+      ctx.db.query('reports').withIndex('by_status', (q) => q.eq('status', 'open')).order('desc').take(200),
+      ctx.db.query('contentReports').withIndex('by_status', (q) => q.eq('status', 'open')).order('desc').take(200),
+    ]);
+    const listings = await Promise.all(listingReports.map(async (report) => {
+      const listing = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', report.listingGameId)).unique();
+      return {
+        id: report._id,
+        kind: 'listing' as const,
+        route: `/listing/${report.listingGameId}`,
+        listingGameId: report.listingGameId,
+        reason: report.reason,
+        note: report.note,
+        createdAt: report.createdAt,
+        title: listing ? listing.title ?? `${listing.brand} ${listing.model} ${listing.trim}` : report.listingGameId,
+        listingActive: listing?.status === 'active',
+      };
+    }));
+    const content = contentReports.map((report) => ({
+      id: report._id,
+      kind: report.targetType,
+      route: report.targetType === 'gallery' ? `/gallery/${report.targetPlayerId}` : `/player/${report.targetPlayerId}`,
+      reason: report.reason,
+      note: report.note,
+      createdAt: report.createdAt,
+      title: report.targetLabel,
+      listingActive: false,
+    }));
+    return [...listings, ...content].sort((left, right) => right.createdAt - left.createdAt).slice(0, 200);
+  },
+});
+
 const RESOLUTION_ACTIONS = ['removed', 'warning', 'no_action'] as const;
 const actionLabel = (action: (typeof RESOLUTION_ACTIONS)[number]) =>
   action === 'removed' ? 'İçerik kaldırıldı' : action === 'warning' ? 'Uyarı verildi' : 'İşlem yapılmadı';

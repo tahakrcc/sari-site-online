@@ -4,25 +4,31 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>Sarı Araba — Kayıt doğrulaması</title>
+  <title>Sarı Araba — Güvenlik doğrulaması</title>
   <style>
     *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#eef1f4;color:#111820;font-family:system-ui,-apple-system,sans-serif}.card{width:min(100%,420px);padding:28px;border:1px solid #cbd2d8;border-top:6px solid #ffd21c;border-radius:16px;background:#fff;box-shadow:0 18px 45px #17212b1a}h1{margin:0;font-size:24px}p{color:#52616d;line-height:1.55}.status{min-height:24px;margin-top:18px;font-weight:700}.error{color:#a82020}#challenge{min-height:70px;margin-top:18px}
   </style>
 </head>
 <body>
   <main class="card">
-    <h1>Güvenli kayıt</h1>
-    <p>Hesabını oluşturmadan önce kısa bir insan doğrulaması yapıyoruz. Bu kontrol botların oyun kaynaklarını tüketmesini önler.</p>
+    <h1>Güvenlik doğrulaması</h1>
+    <p>Devam etmeden önce kısa bir insan doğrulaması yapıyoruz. Bu kontrol hesabını otomatik saldırılardan korur.</p>
     <div id="challenge" aria-label="İnsan doğrulaması"></div>
     <div id="status" class="status" role="status">Doğrulama hazırlanıyor…</div>
   </main>
   <script>
     (async function(){
       const status=document.getElementById('status');
-      const nonce=new URLSearchParams(location.search).get('nonce')||'';
-      const callback='sariaraba://signup-verified';
+      const params=new URLSearchParams(location.search);
+      const nonce=params.get('nonce')||'';
+      const legacySignup=!params.has('scope');
+      const scope=params.get('scope')||'signup';
+      const mode=params.get('mode')||'app';
+      const returnOrigin=params.get('returnOrigin')||'';
+      const allowedScopes=new Set(['signup','signin','admin-signin','recovery','recovery-regenerate']);
+      const callback=legacySignup?'sariaraba://signup-verified':'sariaraba://auth-verified';
       const fail=(message)=>{status.textContent=message;status.className='status error'};
-      if(!/^[a-f0-9-]{36}$/i.test(nonce)){fail('Doğrulama isteği geçersiz. Uygulamaya dönüp yeniden deneyin.');return}
+      if(!allowedScopes.has(scope)||!/^[a-f0-9-]{36}$/i.test(nonce)){fail('Doğrulama isteği geçersiz. Uygulamaya dönüp yeniden deneyin.');return}
       try{
         const configResponse=await fetch('/api/signup-proof',{headers:{accept:'application/json'}});
         const config=await configResponse.json();
@@ -32,15 +38,22 @@
         script.async=true;script.defer=true;
         script.onload=()=>window.turnstile.render('#challenge',{
           sitekey:config.siteKey,
-          action:'signup',
+          action:scope.replaceAll('-','_'),
           cData:nonce,
           callback:async(token)=>{
             status.textContent='Doğrulama tamamlanıyor…';
             try{
-              const response=await fetch('/api/signup-proof',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token,nonce})});
+              const response=await fetch('/api/signup-proof',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token,nonce,scope})});
               const result=await response.json();
               if(!response.ok||!result.proof)throw new Error(result.error||'Doğrulama tamamlanamadı.');
-              location.replace(callback+'?nonce='+encodeURIComponent(nonce)+'&proof='+encodeURIComponent(result.proof));
+              if(mode==='popup'&&window.opener&&returnOrigin){
+                window.opener.postMessage({type:'sariaraba-auth-proof',nonce,scope,proof:result.proof},returnOrigin);
+                window.close();
+                status.textContent='Doğrulama tamamlandı. Bu pencereyi kapatabilirsiniz.';
+              }else{
+                const scopeQuery=legacySignup?'':'&scope='+encodeURIComponent(scope);
+                location.replace(callback+'?nonce='+encodeURIComponent(nonce)+scopeQuery+'&proof='+encodeURIComponent(result.proof));
+              }
             }catch(error){fail(error&&error.message?error.message:'Doğrulama tamamlanamadı.');window.turnstile.reset()}
           },
           'error-callback':()=>fail('Doğrulama yüklenemedi. İnternet bağlantınızı kontrol edip yeniden deneyin.'),

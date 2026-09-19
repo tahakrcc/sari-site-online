@@ -1,10 +1,12 @@
 import { v } from 'convex/values';
 import { makeFunctionReference } from 'convex/server';
 import { internalMutation } from '../_generated/server';
+import type { Id } from '../_generated/dataModel';
 import { insertOwnershipEvent } from '../lib/vehicleOwnershipEvents';
 import { galleryDealCancellationFee } from '../lib/galleryDealCancellation';
+import { adjustActiveListedVehicleCount } from '../lib/metrics';
 
-const JOB_KEY = 'vehicle-lifecycle-v1';
+const JOB_KEY = 'vehicle-lifecycle-v2';
 const BATCH_SIZE = 40;
 const runRef = makeFunctionReference<'mutation', { cursor?: string }, { processed: number; insertedEvents: number; isDone: boolean }>(
   'migrations/backfillVehicleLifecycle:run',
@@ -55,7 +57,7 @@ export const run = internalMutation({
     let insertedEvents = 0;
     let newlyProcessed = 0;
     for (const vehicle of page.page) {
-      if (vehicle.ownershipEventsVersion !== 1 || vehicle.availabilityVersion !== 1) newlyProcessed += 1;
+      if (vehicle.ownershipEventsVersion !== 1 || vehicle.availabilityVersion !== 1 || vehicle.garageCapacityVersion !== 1) newlyProcessed += 1;
       for (const record of vehicle.ownershipHistory) {
         const eventKey = `${vehicle.gameId}:legacy:${record.id}`;
         const existing = await ctx.db
@@ -77,9 +79,21 @@ export const run = internalMutation({
       ]);
       const deal = pendingDeal ?? counteredDeal;
       const trade = pendingTrade ?? counteredTrade;
+      if (
+        vehicle.garageCapacityVersion !== 1
+        && vehicle.ownerType === 'player'
+        && vehicle.deletionArchiveState === undefined
+      ) {
+        await adjustActiveListedVehicleCount(
+          ctx,
+          vehicle.ownerId as Id<'players'>,
+          listing ? 1 : 0,
+        );
+      }
       await ctx.db.patch(vehicle._id, {
         ownershipEventsVersion: 1,
         availabilityVersion: 1,
+        garageCapacityVersion: 1,
         availability: {
           activeListingGameId: listing?.gameId,
           activeGalleryDealId: deal?._id,

@@ -1,6 +1,6 @@
 import { convexTest } from 'convex-test';
 import { Scrypt } from 'lucia';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import schema from './schema';
 import { api } from './_generated/api';
@@ -9,11 +9,16 @@ import { testSignupProof } from './testSignupProof';
 
 const PASSWORD = 'dogruSifre123!';
 
-async function attemptSignIn(t: ReturnType<typeof convexTest>, username: string, password: string) {
+async function attemptSignIn(
+  t: ReturnType<typeof convexTest>,
+  username: string,
+  password: string,
+  verification: Record<string, string> = {},
+) {
   try {
     await t.action(api.auth.signIn, {
       provider: 'password',
-      params: { username, password, flow: 'signIn' },
+      params: { username, password, flow: 'signIn', ...verification },
     });
     return { ok: true, error: '' };
   } catch (error) {
@@ -124,22 +129,80 @@ describe('giriş akışı', () => {
     expect(errors.some((message) => message.includes('Çok fazla deneme'))).toBe(true);
   });
 
-  it('hesap kilitlenmez: gecikme kaydı silinince doğru şifre hemen çalışır', async () => {
+  it('hesap kilitlenmez: saldırganın yanlış denemelerinden sonra doğru şifre hemen çalışır', async () => {
     const t = convexTest(schema, modules);
     await register(t, 'oyuncu_dort');
-    for (let attempt = 0; attempt < 5; attempt += 1) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
       await attemptSignIn(t, 'oyuncu_dort', 'yanlisSifre123');
     }
-    // Gecikme penceresi geçmiş gibi davran (testte saat ilerletilemez).
-    await t.run(async (ctx) => {
-      const row = await ctx.db.query('authAttempts').withIndex('by_key', (q) => q.eq('key', 'signin:oyuncu_dort')).unique();
-      if (row) await ctx.db.patch(row._id, { nextAttemptAt: 0, windowStart: Date.now() - 120_000, windowCount: 0 });
-    });
-    const success = await attemptSignIn(t, 'oyuncu_dort', PASSWORD);
+    const challenged = await attemptSignIn(t, 'oyuncu_dort', PASSWORD);
+    expect(challenged.ok).toBe(false);
+    expect(challenged.error).toContain('AUTH_CHALLENGE_REQUIRED');
+    const success = await attemptSignIn(t, 'oyuncu_dort', PASSWORD, await testSignupProof('signin'));
     expect(success.ok).toBe(true);
     // Başarılı giriş sayacı tamamen siler.
     const rows = await t.run((ctx) => ctx.db.query('authAttempts').collect());
     expect(rows.filter((row) => row.key === 'signin:oyuncu_dort')).toHaveLength(0);
+  });
+
+  it('admin portalı saldırganın yanlış denemeleriyle kilitlenmez', async () => {
+    const previousUsername = process.env.ADMIN_PORTAL_USERNAME;
+    const previousHash = process.env.ADMIN_PORTAL_PASSWORD_HASH;
+    process.env.ADMIN_PORTAL_USERNAME = 'portal_owner';
+    process.env.ADMIN_PORTAL_PASSWORD_HASH = await new Scrypt().hash(PASSWORD);
+    try {
+      const t = convexTest(schema, modules);
+      await t.run(async (ctx) => {
+        const userId = await ctx.db.insert('users', { email: 'portal_owner' });
+        await ctx.db.insert('players', {
+          userId,
+          role: 'owner',
+          displayName: 'Portal Owner',
+          username: 'portal_owner',
+          avatarInitials: 'PO',
+          city: 'İstanbul',
+          balance: 0,
+          xp: 0,
+          level: 1,
+          levelTitle: 'Owner',
+          reputationRating: 0,
+          reputationReviewCount: 0,
+          purchaseCount: 0,
+          saleCount: 0,
+          successfulSaleCount: 0,
+          totalTradeVolume: 0,
+          totalProfit: 0,
+          followerCount: 0,
+          followingPlayerIds: [],
+          achievements: [],
+          profileFrame: 'default',
+          unlockedProfileFrames: ['default'],
+          showcaseVehicleIds: [],
+          createdAt: Date.now(),
+        });
+      });
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await expect(t.action(api.auth.signIn, {
+          provider: 'admin-portal',
+          params: { username: 'portal_owner', password: 'yanlisSifre123', flow: 'signIn' },
+        })).rejects.toThrow();
+      }
+      await expect(t.action(api.auth.signIn, {
+        provider: 'admin-portal',
+        params: {
+          username: 'portal_owner',
+          password: PASSWORD,
+          flow: 'signIn',
+          ...await testSignupProof('admin-signin'),
+        },
+      })).resolves.toBeDefined();
+    } finally {
+      if (previousUsername === undefined) delete process.env.ADMIN_PORTAL_USERNAME;
+      else process.env.ADMIN_PORTAL_USERNAME = previousUsername;
+      if (previousHash === undefined) delete process.env.ADMIN_PORTAL_PASSWORD_HASH;
+      else process.env.ADMIN_PORTAL_PASSWORD_HASH = previousHash;
+    }
   });
 
   it('sistem kullanıcı adıyla kayıt açılamaz', async () => {
@@ -202,6 +265,47 @@ describe('giriş akışı', () => {
       provider: 'password',
       params: { username: 'kanit_tekrari', password: PASSWORD, flow: 'signUp', ...verification },
     })).rejects.toThrow('güvenlik doğrulaması');
+  });
+
+  it('kayıt kanıtı kalan TTL değişse bile yeniden kullanılamaz', async () => {
+    const initialNow = Date.now();
+    vi.useFakeTimers();
+    vi.setSystemTime(initialNow);
+    try {
+      const t = convexTest(schema, modules);
+      const verification = await testSignupProof();
+      await t.action(api.auth.signIn, {
+        provider: 'password',
+        params: { username: 'kanit_ilk', password: PASSWORD, flow: 'signUp', ...verification },
+      });
+
+      // Kanıt hâlâ geçerli, fakat ilk kullanımından sonra kalan TTL azaldı.
+      // Eski kayan-pencere uygulaması bu noktada aynı JTI'yi yeniden kabul ediyordu.
+      vi.setSystemTime(initialNow + 3 * 60 * 1000);
+      await expect(t.action(api.auth.signIn, {
+        provider: 'password',
+        params: { username: 'kanit_gecikmeli', password: PASSWORD, flow: 'signUp', ...verification },
+      })).rejects.toThrow('güvenlik doğrulaması');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('eşzamanlı kayıt kanıtı kullanımından yalnız biri başarılı olur', async () => {
+    const t = convexTest(schema, modules);
+    const verification = await testSignupProof();
+    const results = await Promise.allSettled([
+      t.action(api.auth.signIn, {
+        provider: 'password',
+        params: { username: 'kanit_yaris_bir', password: PASSWORD, flow: 'signUp', ...verification },
+      }),
+      t.action(api.auth.signIn, {
+        provider: 'password',
+        params: { username: 'kanit_yaris_iki', password: PASSWORD, flow: 'signUp', ...verification },
+      }),
+    ]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
   });
 
   it('doğru şifre sonrası uzaklaştırma nedenini gösterir ve süresi dolunca erişimi açar', async () => {

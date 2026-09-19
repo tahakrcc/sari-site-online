@@ -17,6 +17,8 @@ import { RecoveryCodeCard } from '@/components/auth/RecoveryCode';
 import { api } from '@/convex/_generated/api';
 import { normalizeUsername, usernameRegistrationError, displayNamePolicyError } from '@/shared/usernamePolicy';
 import { errorMessage } from '@/lib/errors';
+import { authChallengeRequired } from '@/lib/authMessages';
+import { obtainAuthVerification } from '@/lib/signupVerification';
 import { KeyboardSafeForm } from '@/components/ui/keyboard-safe-layout';
 
 export default function EditProfileScreen() {
@@ -172,7 +174,11 @@ function RecoveryCodeSection() {
     if (!current) { setError('Mevcut şifreni gir.'); return; }
     setBusy(true);
     try {
-      const result = await regenerate({ currentPassword: current });
+      let result = await regenerate({ currentPassword: current });
+      if (!result.ok && authChallengeRequired(result.error)) {
+        const verification = await obtainAuthVerification('recovery-regenerate');
+        result = await regenerate({ currentPassword: current, ...verification });
+      }
       if (!result.ok) { setError(result.error); return; }
       setCurrent('');
       setCode(result.recoveryCode);

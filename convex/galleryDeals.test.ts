@@ -339,4 +339,49 @@ describe('galeri anlaşması iptal komisyonu', () => {
     expect(result.gallery?.balance).toBe(1_000_000);
     expect(result.deal).toMatchObject({ status: 'cancelled', cancellationFeePaid: 0 });
   });
+
+  it('aktif ilandaki araç kapasiteden düşünce galeri doğrudan araç alabilir', async () => {
+    const fixture = await setup(0, 'outright-listed-capacity');
+    await fixture.t.run(async (ctx) => {
+      for (let index = 0; index < 24; index += 1) {
+        await ctx.db.insert('vehicles', {
+          gameId: `GALLERY-CAPACITY-${index}`,
+          brand: 'Auron', model: 'G1', trim: 'Prime', year: 2025, mileage: 0,
+          color: 'black', colorName: 'Siyah', fuel: 'Benzin', transmission: 'Otomatik',
+          marketValue: 100_000, lastSalePrice: 100_000, rarity: 'standard',
+          ownerType: 'player', ownerId: fixture.gallery.playerId,
+          ownerName: 'Galeri-outright-listed-capacity', ownershipHistory: [],
+          ownershipSummaryVersion: 1, garageCapacityVersion: 1,
+          availabilityVersion: 1,
+          availability: {
+            activeListingGameId: index === 0 ? 'GALLERY-CAPACITY-LISTING' : undefined,
+            hasUnrepairedDamage: false, partsOnly: false, hasScrapHistory: false,
+            updatedAt: Date.now(),
+          },
+          createdAt: Date.now(),
+        });
+      }
+      await ctx.db.insert('vehicleOwnershipSummaries', {
+        playerId: fixture.gallery.playerId,
+        activeOwnedCount: 24,
+        activeListedCount: 1,
+        updatedAt: Date.now(),
+      });
+    });
+    const dealId = await fixture.seller.client.mutation(api.galleryDeals.requestToGallery, {
+      vehicleGameId: fixture.vehicleGameId,
+      galleryOwnerId: fixture.gallery.playerId,
+      mode: 'outright',
+      price: 500_000,
+    });
+
+    await expect(fixture.gallery.client.mutation(api.galleryDeals.respond, { dealId, action: 'accept' }))
+      .resolves.toBeNull();
+    const result = await fixture.t.run(async (ctx) => ({
+      vehicle: await ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', fixture.vehicleGameId)).unique(),
+      summary: await ctx.db.query('vehicleOwnershipSummaries').withIndex('by_playerId', (q) => q.eq('playerId', fixture.gallery.playerId)).unique(),
+    }));
+    expect(result.vehicle?.ownerId).toBe(fixture.gallery.playerId);
+    expect(result.summary).toMatchObject({ activeOwnedCount: 25, activeListedCount: 1 });
+  });
 });

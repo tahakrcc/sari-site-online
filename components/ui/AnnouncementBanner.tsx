@@ -10,8 +10,8 @@ import { useActiveAnnouncements, useAnnouncementMutations } from '@/hooks/api';
 // Ana sayfanın en üstündeki duyuru / yol haritası oylaması.
 // Anket varsayılan olarak KAPALI kompakt şerittir; oy vermemişlerde açık başlar
 // (oylamaya teşvik), oy vermişlerde kapalı. Tek oy hakkı — onaylı, sonra değişmez.
-export function AnnouncementBanner() {
-  const announcements = useActiveAnnouncements();
+export function AnnouncementBanner({ enabled = true }: { enabled?: boolean }) {
+  const announcements = useActiveAnnouncements(enabled);
   const { voteAnnouncement } = useAnnouncementMutations();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<string[]>([]);

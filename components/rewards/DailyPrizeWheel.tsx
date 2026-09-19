@@ -22,7 +22,7 @@ import { useSecondNow } from '@/hooks/useClockRefresh';
 import { notifyActionError } from '@/lib/errors';
 import { haptics } from '@/lib/haptics';
 import { sfx } from '@/lib/sound';
-import { WHEEL_SPIN_DURATION_MS, WHEEL_SPIN_EASING } from '@/lib/wheelSpin';
+import { WHEEL_SPIN_DURATION_MS, WHEEL_SPIN_EASING, wheelPendingTargetDegrees } from '@/lib/wheelSpin';
 import { useSettings } from '@/store/settings';
 
 type Reward = { kind: 'cash' | 'xp'; amount: number; label: string; chancePercent: number };
@@ -145,7 +145,7 @@ export function DailyPrizeWheel({ visible, onClose, canSpin, rewards, lastReward
     // Ödül sunucuda belirlenmeye devam eder; bu hareket yalnızca bekleme
     // geri bildirimidir ve sonucu önceden ima etmez.
     const pendingStart = rotation.get();
-    const pendingTarget = reducedMotion ? pendingStart + 45 : pendingStart + 100 * 360;
+    const pendingTarget = reducedMotion ? pendingStart + 45 : wheelPendingTargetDegrees(pendingStart);
     currentRotation.current = pendingTarget;
     rotation.set(withTiming(pendingTarget, {
       duration: reducedMotion ? 600 : 60_000,

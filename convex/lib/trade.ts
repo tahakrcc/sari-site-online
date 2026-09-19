@@ -49,6 +49,16 @@ export async function notifyLevelUp(ctx: MutationCtx, playerId: Id<'players'>, l
 export async function galleryInventoryCapacity(ctx: QueryCtx | MutationCtx, buyer: Doc<'players'>) {
   if (!buyer.gallery) return null;
   const limit = inventorySlots(buyer.level) + (buyer.gallery.extraInventorySlots ?? 0);
+  const summary = await ctx.db
+    .query('vehicleOwnershipSummaries')
+    .withIndex('by_playerId', (q) => q.eq('playerId', buyer._id))
+    .unique();
+  if (summary?.activeListedCount !== undefined) {
+    const used = Math.max(0, summary.activeOwnedCount - summary.activeListedCount);
+    return { used, limit, full: used >= limit };
+  }
+  // Canlı migration tamamlanana kadar güvenli tarafta kal: eski özetler aktif
+  // ilanları ayıramadığı için mevcut davranışla kapasiteyi eksik göstermeyiz.
   const owned = await ctx.db.query('vehicles').withIndex('by_owner', (q) => q.eq('ownerId', buyer._id)).take(limit + 1);
   return { used: owned.length, limit, full: owned.length >= limit };
 }

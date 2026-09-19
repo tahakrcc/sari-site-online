@@ -149,6 +149,37 @@ export const myThreadsPaged = query({
   },
 });
 
+// Eski mağaza sürümleri sayfalı endpoint'ten önce bu iki sorguyu kullanıyordu.
+// Bunları kaldırmak aktif cihazlarda "public function bulunamadı" hatasına yol
+// açar. Sonuçları sınırlı tutup güncel yetki ve görünürlük kurallarıyla üretiriz.
+export const getAllThreads = query({
+  args: {},
+  returns: v.array(supportThreadSummaryValidator),
+  handler: async (ctx) => {
+    try { await requireSupportAdmin(ctx); } catch { return []; }
+    const threads = await ctx.db.query('supportThreads').withIndex('by_updatedAt').order('desc').take(100);
+    return await Promise.all(threads.map((thread) => threadSummary(ctx, thread, 'admin')));
+  },
+});
+
+export const getMyThreads = query({
+  args: {},
+  returns: v.array(supportThreadSummaryValidator),
+  handler: async (ctx) => {
+    const player = await currentPlayer(ctx);
+    if (!player) return [];
+    const threads = await ctx.db.query('supportThreads')
+      .withIndex('by_player', (q) => q.eq('playerId', player._id))
+      .order('desc')
+      .take(100);
+    return await Promise.all(
+      threads
+        .filter((thread) => thread.hiddenForPlayerAt === undefined)
+        .map((thread) => threadSummary(ctx, thread, 'player')),
+    );
+  },
+});
+
 export const getThread = query({
   args: { threadId: v.id('supportThreads') },
   returns: v.union(v.null(), supportThreadClientValidator),

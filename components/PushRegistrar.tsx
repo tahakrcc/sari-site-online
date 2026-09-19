@@ -31,7 +31,7 @@ export function PushRegistrar() {
     // Expo Go push token'ı (uzak bildirim) desteklemez; token kaydını atla.
     if (Constants.executionEnvironment === 'storeClient') return;
     let cancelled = false;
-    (async () => {
+    const timer = setTimeout(() => { void (async () => {
       try {
         const existing = await Notifications.getPermissionsAsync();
         if (existing.status !== 'granted') return;
@@ -43,9 +43,10 @@ export function PushRegistrar() {
       } catch (error) {
         logBackgroundError('push-register', error);
       }
-    })();
+    })(); }, 1_000);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [notificationsEnabled, register]);
 

@@ -77,7 +77,11 @@ describe('cursor pagination scale guards', () => {
     }));
     expect(vehicleIds).toHaveLength(1_001);
     expect(new Set(vehicleIds).size).toBe(1_001);
+    // Eski mağaza sürümü için endpoint varlığını koruruz; yeni istemci bunun
+    // sınırlı sonucuna güvenmez ve yukarıdaki sayfalı sorguyu kullanır.
+    expect(await player.query(api.vehicles.myVehicleIds, {})).toHaveLength(1_000);
     expect(favorites).toHaveLength(1_001);
+    expect(await player.query(api.watchlist.myFavoriteListingIds, {})).toHaveLength(1_000);
   });
 
   test('1.001 engel kaydı rehber sorgusunu tüm engel geçmişini okumaya zorlamaz', async () => {
@@ -185,6 +189,10 @@ describe('cursor pagination scale guards', () => {
     }));
     expect(notifications).toHaveLength(521);
     expect(new Set(notifications.map((item) => item.id)).size).toBe(521);
+    const legacyNotifications = await player.query(api.notifications.mine, {});
+    expect(legacyNotifications).toHaveLength(100);
+    expect(legacyNotifications[0]?.title).toBe('Bildirim 520');
+    expect(legacyNotifications[99]?.title).toBe('Bildirim 421');
     const unreadState = await collectPages((cursor) => player.query(api.notifications.unreadStatePaged, {
       paginationOpts: { cursor, numItems: 83 },
     }));
@@ -267,6 +275,7 @@ describe('cursor pagination scale guards', () => {
       paginationOpts: { cursor, numItems: 71 },
     }));
     expect(requests).toHaveLength(521);
+    expect(await t.query(api.buyRequests.browse, {})).toHaveLength(100);
 
     const player = t.withIdentity({ subject: userId });
     const threads = await collectPages((cursor) => player.query(api.support.myThreadsPaged, {

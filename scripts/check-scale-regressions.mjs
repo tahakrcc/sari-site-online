@@ -21,15 +21,9 @@ const checks = [
   ['app/gallery/[id].tsx', /useAllVehicles/, 'galeri vitrininde tüm araç envanterini çekme'],
   ['convex/transactions.ts', /export const mine = query/, 'işlem geçmişinin sayfasız eski sorgusu'],
   ['convex/watchlist.ts', /export const my(?:Favorites|Alerts) = query/, 'takip listesinin sayfasız eski sorgusu'],
-  ['convex/watchlist.ts', /export const myFavoriteListingIds = query/, 'favori kalp durumu ilk 500 kayıtla kesiliyor'],
-  ['convex/notifications.ts', /export const mine = query/, 'bildirim geçmişinin sayfasız eski sorgusu'],
   ['hooks/api/useNotifications.ts', /usePaginatedQuery\(api\.notifications\.unreadStatePaged/, 'bildirim rozeti bütün geçmişi istemcide sayfalıyor'],
   ['app/(tabs)/_layout.tsx', /useMyOffersState|useMyTradeOffersState|useMyThreads|useSupportThreads/, 'alt sekme rozeti mesaj merkezi listelerine abone oluyor'],
-  ['convex/buyRequests.ts', /export const browse = query/, 'alım taleplerinin sayfasız eski sorgusu'],
-  ['convex/support.ts', /export const get(?:All|My)Threads = query/, 'destek taleplerinin sayfasız eski sorgusu'],
-  ['convex/adminPanel.ts', /export const (?:players|auditLog) = query/, 'admin oyuncu veya denetim listesinin sayfasız eski sorgusu'],
   ['convex/adminAccess.ts', /export const loginEvents = query/, 'admin giriş kayıtlarının sayfasız eski sorgusu'],
-  ['convex/reports.ts', /export const openReports = query/, 'moderasyon listesinin sayfasız eski sorgusu'],
   ['convex/galleryDeals.ts', /export const (?:incoming|mine) = query/, 'galeri anlaşmalarının sayfasız eski sorgusu'],
   ['convex/vehicles.ts', /export const myVehicleEvents = query/, 'araç olaylarının sayfasız eski sorgusu'],
   ['convex/vehicles.ts', /export const (?:list|mine) = query/, 'tüm araç envanterini döndüren eski sorgu'],
@@ -44,16 +38,12 @@ const checks = [
   ['convex/adminPanel.ts', /(?:banPlayer|restoreBanSuspendedListings)[\s\S]{0,1400}\.take\((?:100|200)\)/, 'ban veya ban kaldırma yalnız ilk ilan grubunu işliyor'],
   ['convex/adminPanel.ts', /deletePlayer[\s\S]{0,1600}query\('pushTokenRegistrations'\)[\s\S]{0,200}\.take\(100\)/, 'admin hesap silme yalnız ilk 100 cihaz kaydını temizliyor'],
   ['convex/players.ts', /requestAccountDeletion[\s\S]{0,1600}query\('pushTokenRegistrations'\)[\s\S]{0,200}\.take\(100\)/, 'oyuncu hesap silme talebi yalnız ilk 100 cihaz kaydını temizliyor'],
-  ['convex/catalog.ts', /export const (?:list|listForPhotos) = query/, 'araç katalogu sayfasız eski sorgu kullanıyor'],
-  ['convex/catalog.ts', /query\('(?:vehicleCatalog|vehicleModels)'\)\.take\(500\)/, 'araç katalogu veya 3D model listesi ilk 500 kayıtta kesiliyor'],
-  ['convex/vehicleModels.ts', /export const getAll = query/, '3D model listesi sayfasız eski sorgu kullanıyor'],
-  ['convex/vehicleModels.ts', /query\('vehicleModels'\)\.take\(500\)/, '3D model listesi ilk 500 kayıtta kesiliyor'],
   ['convex/lib/blocks.ts', /query\('playerBlocks'\)[\s\S]{0,220}\.collect\(\)/, 'oyuncu listesi bütün engel geçmişini topluyor'],
   ['convex/players.ts', /withIndex\('by_owner_rarity'[\s\S]{0,300}\.take\(200\)/, 'avatar kilidi ilk 200 nadir araçla kesiliyor'],
   ['convex/players.ts', /query\('vehicles'\)\.withIndex\('by_owner'[\s\S]{0,160}\.collect\(\)/, 'avatar kilidi bütün garajı okuyor'],
   ['convex/players.ts', /query\('authVerifiers'\)\.take\(500\)/, 'hesap silme yalnız ilk 500 auth verifier kaydını tarıyor'],
   ['convex/players.ts', /phase === 'reviewsReviewer'[\s\S]{0,1000}query\('reviews'\)[\s\S]{0,200}\.take\(500\)/, 'hesap silme yorum özetini ilk 500 yorumla hesaplıyor'],
-  ['convex/vehicles.ts', /export const myVehicleIds = query|myVehicleIdsPaged[\s\S]{0,500}\.take\(/, 'oyuncu araç kimlikleri sabit sınırla kesiliyor'],
+  ['convex/vehicles.ts', /myVehicleIdsPaged[\s\S]{0,500}\.take\(/, 'sayfalı oyuncu araç kimlikleri sabit sınırla kesiliyor'],
   ['components/auth/AuthGate.tsx', /myVehicleIdsPaged|usePaginatedQuery/, 'uygulama kökü araç kimliklerini sayfalıyor'],
 ];
 
@@ -86,6 +76,11 @@ const requiredChecks = [
   ['convex/watchlist.ts', /export const myAlertsPaged = query/, 'fiyat alarmları sayfalı değil'],
   ['convex/watchlist.ts', /export const isFavorite = query/, 'favori kalp durumu birleşik indeksle tekil okunmuyor'],
   ['convex/notifications.ts', /export const minePaged = query/, 'bildirim geçmişi sayfalı değil'],
+  ['convex/notifications.ts', /export const mine = query\([\s\S]{0,700}\.take\(100\)/, '1.0.2 bildirim uyumluluk sorgusu güvenli 100 kayıt sınırında değil'],
+  ['convex/listings.ts', /export const mine = query\([\s\S]{0,700}\.take\(100\)/, '1.0.2 ilan uyumluluk sorgusu güvenli 100 kayıt sınırında değil'],
+  ['convex/buyRequests.ts', /export const browse = query\([\s\S]{0,900}\.take\(100\)/, '1.0.2 alım talebi uyumluluk sorgusu güvenli 100 kayıt sınırında değil'],
+  ['convex/watchlist.ts', /export const myFavoriteListingIds = query\([\s\S]{0,700}\.take\(1_000\)/, '1.0.2 favori kimliği uyumluluk sorgusu güvenli 1.000 kayıt sınırında değil'],
+  ['convex/vehicleModels.ts', /export const getAll = query\([\s\S]{0,700}\.take\(500\)/, '1.0.2 model uyumluluk sorgusu güvenli 500 kayıt sınırında değil'],
   ['convex/notifications.ts', /export const unreadSummary = query/, 'okunmamış bildirim rozeti O(1) özete bağlı değil'],
   ['convex/messageCenter.ts', /export const summary = query/, 'mesaj merkezi tek özet sorgusu sunmuyor'],
   ['hooks/api/useNotifications.ts', /useQuery\(api\.notifications\.unreadSummary/, 'bildirim rozeti O(1) sunucu özetini kullanmıyor'],
@@ -146,20 +141,40 @@ const requiredChecks = [
   ['convex/schema.ts', /contestScoreBackfillJobs: defineTable/, 'yarışma oy sayacı geçişinin kalıcı iş tablosu yok'],
   ['convex/garageContest.ts', /export const processScoreBackfill = internalMutation/, 'yarışma oyları cursor tabanlı iş ile sayılmıyor'],
   ['convex/crons.ts', /garageContest\.backfillScores/, 'yarışma oy sayacı backfill cron\'u bağlı değil'],
-  // Kimlik yüzeyleri oturum gerektirmediği için tek koruma hız sınırıdır.
+  // Kimlik yüzeyleri: başarısız deneme sayacı + tek kullanımlık insan kanıtı.
   ['convex/auth.ts', /internal\.authGuard\.beginAttempt/, 'giriş akışında kaba kuvvet koruması yok'],
   ['convex/auth.ts', /internal\.authGuard\.recordFailure/, 'başarısız giriş sayılmıyor'],
-  ['convex/authAvailability.ts', /internal\.authGuard\.beginAttempt/, 'kullanıcı adı sorgusu sınırsız (enumeration)'],
+  ['convex/auth.ts', /internal\.authGuard\.consumeAuthProof/, 'insan doğrulama kanıtı tek kullanımlık değil'],
+  ['convex/authGuard.ts', /export const challengeRequired = internalQuery/, 'riskli girişler insan doğrulaması istemiyor'],
+  ['convex/schema.ts', /consumedAuthProofs: defineTable/, 'tüketilen insan doğrulama kanıtları kalıcı tutulmuyor'],
   ['convex/accountRecovery.ts', /internal\.authGuard\.beginAttempt/, 'hesap kurtarma denemeleri sınırsız'],
+  ['convex/accountRecovery.ts', /internal\.authGuard\.challengeRequired/, 'hesap kurtarma Scrypt öncesi insan doğrulaması istemiyor'],
+  ['convex/accountRecovery.ts', /internal\.authGuard\.consumeAuthProof/, 'hesap kurtarma insan doğrulama kanıtı tek kullanımlık değil'],
   ['convex/accountRecovery.ts', /invalidateSessions/, 'kurtarma sonrası oturumlar kapatılmıyor'],
   ['convex/accountRecovery.ts', /RECOVERY_WINDOWS/, 'kurtarma kodu denemeleri katmanlı tavana bağlı değil'],
+  ['convex/authAvailability.ts', /available: valid/, 'eski kayıt endpointi güvenli geriye uyumluluk davranışını kaybetmiş'],
+  ['convex/support.ts', /export const getMyThreads = query\([\s\S]{0,700}\.take\(100\)/, 'eski mobil destek sorgusu kaldırılmış veya sınırsız bırakılmış'],
+  ['convex/support.ts', /export const getAllThreads = query\([\s\S]{0,500}\.take\(100\)/, 'eski yönetici destek sorgusu kaldırılmış veya sınırsız bırakılmış'],
+  ['site/kayit-dogrula.html', /sariaraba:\/\/signup-verified/, 'eski uygulamaların kayıt doğrulama dönüş adresi korunmuyor'],
   ['convex/accountRecovery.ts', /notifyFailedAttempts/, 'başarısız kurtarma denemesi hesap sahibine bildirilmiyor'],
   ['convex/crons.ts', /internal\.authGuard\.cleanupExpired/, 'kimlik sayaç tabloları temizlenmiyor'],
   ['convex/catalog.ts', /export const listPaged = query/, 'araç katalogu cursor ile sayfalanmıyor'],
   ['convex/catalog.ts', /export const listForPhotosPaged = query/, 'fotoğraf katalogu cursor ile sayfalanmıyor'],
   ['convex/vehicleModels.ts', /export const listPaged = query/, '3D model yönetim listesi cursor ile sayfalanmıyor'],
   ['convex/vehicleModels.ts', /export const getSource = query/, 'mobil istemci tek 3D model kaynağını alamıyor'],
+  ['convex/catalog.ts', /export const list = query/, '1.0.2 admin katalog uyumluluk sorgusu yok'],
+  ['convex/catalog.ts', /export const listForPhotos = query/, '1.0.2 admin fotoğraf katalog uyumluluk sorgusu yok'],
+  ['convex/adminPanel.ts', /export const players = query/, '1.0.2 admin oyuncu uyumluluk sorgusu yok'],
+  ['convex/adminPanel.ts', /export const auditLog = query/, '1.0.2 admin denetim uyumluluk sorgusu yok'],
+  ['convex/reports.ts', /export const openReports = query/, '1.0.2 admin şikâyet uyumluluk sorgusu yok'],
+  ['convex/galleryDashboard.ts', /export const bulkManageListings = mutation/, '1.0.2 galeri toplu işlem uyumluluk mutationı yok'],
+  ['convex/adminMfa.ts', /export const status = query[\s\S]*isPrivileged: false/, 'eski mobil admin erişimi güvenli biçimde kapatılmamış'],
+  ['convex/adminMfa.ts', /export const beginEnrollment = action/, 'eski mobil MFA kurulum çağrısı güvenli uyumluluk yüzeyine bağlı değil'],
+  ['convex/adminMfa.ts', /export const confirmEnrollment = action/, 'eski mobil MFA onay çağrısı güvenli uyumluluk yüzeyine bağlı değil'],
+  ['convex/adminMfa.ts', /export const verifyChallenge = action/, 'eski mobil MFA doğrulama çağrısı güvenli uyumluluk yüzeyine bağlı değil'],
+  ['convex/adminMfa.ts', /export const setRole = action/, 'eski mobil rol çağrısı güvenli uyumluluk yüzeyine bağlı değil'],
   ['convex/vehicles.ts', /export const myVehicleIdsPaged = query/, 'oyuncu araç kimlikleri cursor ile sayfalanmıyor'],
+  ['convex/vehicles.ts', /export const myVehicleIds = query\([\s\S]{0,700}\.take\(1_000\)/, 'eski mobil araç kimliği sorgusu kaldırılmış veya sınırsız bırakılmış'],
   ['convex/schema.ts', /vehicleOwnershipSummaries: defineTable/, 'oyuncu garaj özeti materyalize değil'],
   ['convex/players.ts', /ownedVehicleCount/, 'oyuncu açılış profili garaj özetini döndürmüyor'],
   ['convex/vehicles.ts', /export const isOwnedByMe = query/, 'tek araç sahiplik kontrolü hedefli sorgu kullanmıyor'],
@@ -262,6 +277,11 @@ const intentionalBoundedQueries = new Map([
   ['take250:convex/adminOperations.ts:vehicleCatalog', 1], // Admin seçim listesindeki geçici katalog tavanı.
   ['take1000:convex/emergencyListings.ts:vehicleCatalog', 2], // Acil ilan katalog seçiminin geçici tavanı.
   ['take1000:convex/admin.ts:vehicles', 1], // Koleksiyon üretimi şemada en fazla 999 adetle sınırlı.
+  ['take1000:convex/vehicles.ts:vehicles', 1], // Mağazadaki 1.0.2 istemcisinin geriye uyumluluk sorgusu; yeni istemci sayfalı yolu kullanır.
+  ['take1000:convex/watchlist.ts:favorites', 1], // 1.0.2 favori kalpleri; yeni istemci hedefli indeks sorgusu kullanır.
+  ['take500:convex/catalog.ts:vehicleCatalog', 2], // Yalnız eski mobil admin uyumluluğu; yeni admin cursor kullanır.
+  ['take500:convex/catalog.ts:vehicleModels', 1], // Eski mobil admin katalog eşlemesi.
+  ['take500:convex/vehicleModels.ts:vehicleModels', 1], // 1.0.2 model önbelleği; yeni istemci tek slug çeker.
   ['take5000:convex/listings.ts:marketAggregations', 2], // Paket 6'da aggregate/cursor yapısına taşınacak.
   ['take5001:convex/listings.ts:listings', 7], // Paket 6'da filtre sayaçlarıyla kaldırılacak.
   ['take250:convex/players.ts:listings', 1], // Galeri güven puanı fallback'i.

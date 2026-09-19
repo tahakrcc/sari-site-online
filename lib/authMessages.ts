@@ -32,6 +32,10 @@ export function authRetryRemainingSeconds(retryUntil: number, now: number = Date
   return Math.ceil((retryUntil - now) / 1000);
 }
 
+export function authChallengeRequired(error: unknown): boolean {
+  return rawMessage(error).includes('AUTH_CHALLENGE_REQUIRED');
+}
+
 export function signupErrorMessage(error: unknown): string {
   const raw = rawMessage(error);
   const safe = safeServerMessage(raw);

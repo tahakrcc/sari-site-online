@@ -66,6 +66,9 @@ describe('destek mesaj sınırı ve kapatma akışı', () => {
     const admin = t.withIdentity({ subject: `${adminUserId}|${adminSessionId}` });
     const threadId = await player.mutation(api.support.ensureThread, {});
 
+    expect((await player.query(api.support.getMyThreads, {})).map((item) => item.id)).toContain(threadId);
+    expect((await admin.query(api.support.getAllThreads, {})).map((item) => item.id)).toContain(threadId);
+
     await admin.mutation(api.support.closeThread, { threadId });
     expect((await player.query(api.support.getThread, { threadId }))?.status).toBe('closed');
     await expect(player.mutation(api.support.sendMessage, { threadId, text: 'Kapalıyken mesaj' })).rejects.toThrow('kapatıldı');
@@ -73,7 +76,9 @@ describe('destek mesaj sınırı ve kapatma akışı', () => {
 
     expect(await player.query(api.support.getThread, { threadId })).toBeNull();
     expect((await player.query(api.support.myThreadsPaged, { paginationOpts: { cursor: null, numItems: 20 } })).page).toHaveLength(0);
+    expect(await player.query(api.support.getMyThreads, {})).toHaveLength(0);
     expect((await admin.query(api.support.allThreadsPaged, { paginationOpts: { cursor: null, numItems: 20 } })).page.map((item) => item.id)).toContain(threadId);
+    expect((await admin.query(api.support.getAllThreads, {})).map((item) => item.id)).toContain(threadId);
     expect((await admin.query(api.support.getThread, { threadId }))?.status).toBe('closed');
   });
 

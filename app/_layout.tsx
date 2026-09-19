@@ -18,7 +18,6 @@ import { AppAlertHost } from '@/components/ui/AppAlertHost';
 import { AppErrorBoundary } from '@/components/ui/AppErrorBoundary';
 import { InspectionWatcher } from '@/components/InspectionWatcher';
 import { PushRegistrar } from '@/components/PushRegistrar';
-import { OperationalReporter } from '@/components/OperationalReporter';
 
 import { OfflineNotice } from '@/components/OfflineNotice';
 import { GuideTargetProvider } from '@/components/tutorial/GuideTargets';
@@ -112,7 +111,6 @@ export default function RootLayout() {
             </Stack>
             <InspectionWatcher />
             <PushRegistrar />
-            <OperationalReporter />
 
             <GuideOverlay />
           </AuthGate>

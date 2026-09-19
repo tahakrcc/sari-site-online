@@ -2,7 +2,7 @@ import { useSafeRouter } from '@/lib/navigation';
 import { ReactNode, useState, useEffect, useRef } from 'react';
 import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View, Animated } from 'react-native';
 import { usePathname } from 'expo-router';
-import { useConvex, useConvexAuth, useConvexConnectionState } from 'convex/react';
+import { useConvexAuth, useConvexConnectionState } from 'convex/react';
 import { useAuthActions } from '@convex-dev/auth/react';
 
 import { api } from '@/convex/_generated/api';
@@ -20,9 +20,10 @@ import { useRestoreAccountMutation } from '@/hooks/api';
 import { ForgotPasswordScreen, RecoveryCodeGate } from '@/components/auth/RecoveryCode';
 import * as SecureStore from 'expo-secure-store';
 import { DailyWheelProvider } from '@/components/rewards/DailyWheelProvider';
-import { obtainSignupVerification } from '@/lib/signupVerification';
+import { obtainAuthVerification, obtainSignupVerification } from '@/lib/signupVerification';
 import {
   AUTH_CONNECTION_MESSAGE,
+  authChallengeRequired,
   authRetryAfterSeconds,
   authRetryRemainingSeconds,
   signinErrorMessage,
@@ -37,6 +38,7 @@ import {
 import { useNetworkStatus } from '@/providers/NetworkStatusProvider';
 import { resolveAuthGateMode } from '@/lib/authGatePolicy';
 import { resetPlayerStore } from '@/store/player';
+import { useLoadTiming } from '@/hooks/useLoadTiming';
 
 const SUSPENSION_NOTICE_KEY = 'sari-araba-account-suspension';
 type SuspensionNotice = { permanent: boolean; bannedUntil?: number; reason: string };
@@ -63,6 +65,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const connection = useConvexConnectionState();
   const { status: networkStatus } = useNetworkStatus();
   const wasAuthenticated = useRef(false);
+  useLoadTiming('startup.auth', isLoading);
 
   if (isAuthenticated) wasAuthenticated.current = true;
   if (!isLoading && !isAuthenticated && connection.isWebSocketConnected && networkStatus !== 'offline') {
@@ -134,6 +137,7 @@ function Splash({ label }: { label: string }) {
 // Girişten sonra oyuncu profili yoksa oluşturma adımını gösterir.
 function ProfileGate({ children }: { children: ReactNode }) {
   const latestMe = useMe();
+  useLoadTiming('startup.profile', latestMe === undefined);
   const lastLoadedMe = useRef<Exclude<typeof latestMe, undefined> | undefined>(undefined);
   if (latestMe !== undefined) lastLoadedMe.current = latestMe;
   const me = latestMe === undefined ? lastLoadedMe.current : latestMe;
@@ -147,7 +151,7 @@ function ProfileGate({ children }: { children: ReactNode }) {
   // Kurtarma kodu olmayan oyuncuya kod üretilir ve onaylatılır: e-posta
   // sağlayıcısı olmadığı için şifresini unutanın tek dönüş yolu budur.
   return (
-    <RecoveryCodeGate>
+    <RecoveryCodeGate key={me.id}>
       <PlayerSync me={me}>
         <DailyWheelProvider>{children}</DailyWheelProvider>
       </PlayerSync>
@@ -157,7 +161,6 @@ function ProfileGate({ children }: { children: ReactNode }) {
 
 function SignInScreen() {
   const { signIn } = useAuthActions();
-  const convex = useConvex();
   const connection = useConvexConnectionState();
   const [forgotOpen, setForgotOpen] = useState(false);
   const [flow, setFlow] = useState<'signIn' | 'signUp'>('signIn');
@@ -232,21 +235,16 @@ function SignInScreen() {
     setBusy(true);
     try {
       if (flow === 'signUp') {
-        const availability = await convex.mutation(api.authAvailability.isUsernameAvailable, {
-          username: identifier,
-        });
-        if (!availability.ok) {
-          setError(availability.error);
-          return;
-        }
-        if (!availability.available) {
-          setError('Bu kullanıcı adı zaten alınmış. Başka bir kullanıcı adı seç.');
-          return;
-        }
         const verification = await obtainSignupVerification();
         await signIn('password', { username: identifier, password, flow, ...verification });
       } else {
-        await signIn('password', { username: identifier, password, flow });
+        try {
+          await signIn('password', { username: identifier, password, flow });
+        } catch (cause) {
+          if (!authChallengeRequired(cause)) throw cause;
+          const verification = await obtainAuthVerification('signin');
+          await signIn('password', { username: identifier, password, flow, ...verification });
+        }
       }
     } catch (cause) {
       const suspension = suspensionFromError(cause);
@@ -276,6 +274,7 @@ function SignInScreen() {
       ref={formRef}
       containerStyle={styles.authFlex}
       contentContainerStyle={[styles.authScreenScroll, compact && styles.authScreenScrollCompact]}
+      mode="layout"
     >
       <BrandHeaderLogo height={compact ? 48 : 64} style={styles.brandLogo} />
       <Text style={[styles.authEyebrow, signUp && styles.authEyebrowSignup]}>

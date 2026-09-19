@@ -51,13 +51,12 @@ const LocaleContext = createContext<LocaleContextValue | null>(null);
 export function LocaleProvider({ children }: { children: ReactNode }) {
   // Uygulama yalnızca Türkçe. Dil seçimi kaldırıldı; her zaman 'tr'.
   const [locale] = useState<AppLocale>('tr');
-  const [ready, setReady] = useState(false);
+  const ready = true; // Tek dil sabit; diskten okunacak bir tercih yok.
   const hasChosenLanguage = true;
 
   useEffect(() => {
     // Eski dil tercihini Türkçe'ye sabitle.
     AsyncStorage.setItem(STORAGE_KEY, 'tr').catch((error) => logBackgroundError('locale-persist', error));
-    setReady(true);
   }, []);
 
   const selectLocale = useCallback(async (_next: AppLocale) => {

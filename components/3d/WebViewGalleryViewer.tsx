@@ -187,6 +187,8 @@ if (cust.includes('annex')){
 // --- vitrin araçları (bina önünde, z=2) ---
 const loader = new GLTFLoader();
 const spacing = 4.5; const cars = D.cars || []; const total = cars.length || 1;
+let carsLoaded = 0;
+function reportReady(){ requestAnimationFrame(function(){renderer.render(scene,camera);if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage('READY');}); }
 const showcaseFootprint = total === 1 ? 6.4 : total === 2 ? 5.2 : 4.4;
 cars.forEach((url,i)=>{
   loader.load(url, (gltf)=>{
@@ -211,7 +213,9 @@ cars.forEach((url,i)=>{
     const xPos = (i-(total-1)/2)*spacing;
     model.position.set(xPos-center.x*scale, -b.min.y*scale, (D.focusCar ? 1 : 2)-center.z*scale);
     scene.add(model);
-  }, undefined, ()=>{});
+    carsLoaded += 1;
+    if(carsLoaded === cars.length) reportReady();
+  }, undefined, ()=>{ window.__report('3D araç yüklenemedi. Tekrar deneyin.'); });
 });
 
 function resize(){ renderer.setSize(window.innerWidth,window.innerHeight); camera.aspect=window.innerWidth/window.innerHeight; camera.updateProjectionMatrix(); }
@@ -219,7 +223,7 @@ window.addEventListener('resize', resize);
 function animate(){ requestAnimationFrame(animate); controls.update(); renderer.render(scene,camera); }
 window.__capture=function(){ renderer.render(scene,camera); return renderer.domElement.toDataURL('image/jpeg',0.88); };
 animate();
-requestAnimationFrame(function(){if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage('READY');});
+if(!cars.length && !D.focusCar) reportReady();
 } catch(e){ window.__report((e&&e.message)||e); }
 </script>
 </body></html>`;
@@ -227,10 +231,13 @@ requestAnimationFrame(function(){if(window.ReactNativeWebView)window.ReactNative
 
 export const WebViewGalleryViewer = forwardRef<StudioHandle, Props>(function WebViewGalleryViewer({ carUrls, galleryName = 'Galeri', monogram = 'SA', tier = 1, customizationIds = [], backgroundColor = '#0e1013', onPhoto, onReady, onError, focusCar = false }, ref) {
   const webRef = useRef<WebView>(null);
+  const carsKey = JSON.stringify(carUrls.filter(Boolean));
+  const customizationKey = JSON.stringify(customizationIds);
   const html = useMemo(
-    () => buildHtml(carUrls.filter(Boolean), galleryName, monogram, tier, customizationIds, backgroundColor, focusCar),
-    [carUrls, galleryName, monogram, tier, customizationIds, backgroundColor, focusCar],
+    () => buildHtml(JSON.parse(carsKey), galleryName, monogram, tier, JSON.parse(customizationKey), backgroundColor, focusCar),
+    [carsKey, galleryName, monogram, tier, customizationKey, backgroundColor, focusCar],
   );
+  const source = useMemo(() => ({ html }), [html]);
   useImperativeHandle(ref, () => ({
     capture: () => webRef.current?.injectJavaScript(
       "(function(){try{var data=window.__capture&&window.__capture();if(data)window.ReactNativeWebView.postMessage(data);else window.ReactNativeWebView.postMessage('ERR:no-capture');}catch(e){window.ReactNativeWebView.postMessage('ERR:'+e);}})();true;",
@@ -240,7 +247,7 @@ export const WebViewGalleryViewer = forwardRef<StudioHandle, Props>(function Web
     <WebView
       ref={webRef}
       originWhitelist={['about:blank']}
-      source={{ html }}
+      source={source}
       onShouldStartLoadWithRequest={({ url }) => isAllowedInlineNavigation(url)}
       onMessage={(event) => {
         const data = event.nativeEvent.data;

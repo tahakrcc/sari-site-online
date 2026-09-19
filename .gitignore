@@ -26,6 +26,18 @@ expo-env.d.ts
 npm-debug.*
 yarn-debug.*
 yarn-error.*
+/error_logs.txt
+/logs.txt
+/logs_latest.txt
+/prod_logs.txt
+/ts_errors.log
+
+# Tek seferlik katalog ve yama çıktıları
+/catalog_current.json
+/catalog_dump.json
+/catalog_output.json
+/catalog_prices.json
+/scratch_ads.patch
 
 # macOS
 .DS_Store

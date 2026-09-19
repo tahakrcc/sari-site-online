@@ -2,7 +2,7 @@ import { useSafeRouter } from '@/lib/navigation';
 import { runtimeLocaleTag } from "@/lib/runtimeLocale";
 
 import { useLocalSearchParams } from "expo-router";
-import { memo, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -32,11 +32,14 @@ import {
 import { usePlayerStore } from "@/store/player";
 import { BodyPartStatus, createOriginalBodyCondition } from "@/types/market";
 import { Vehicle } from "@/types/vehicle";
-import { PhotoStudioModal } from "@/components/vehicle/PhotoStudioModal";
+const PhotoStudioModal = lazy(() => import('@/components/vehicle/PhotoStudioModal').then((module) => ({ default: module.PhotoStudioModal })));
 import { Id } from "@/convex/_generated/dataModel";
 import { useListingFeePreview, useListingMutations } from "@/hooks/api";
 import { GuideTarget } from "@/components/tutorial/GuideTargets";
 import { prepareListingImage } from "@/lib/listingImage";
+import { ListingUploadPipeline } from '@/lib/listingUploadPipeline';
+import { timeOperation } from '@/lib/performance';
+import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
 // expo-file-system v57'de uploadAsync/UploadType ana modülden çağrılınca runtime'da
 // exception fırlatıyor; ikili (binary) yükleme için legacy API kullanılır.
@@ -172,6 +175,34 @@ export default function CreateScreen() {
   const [vehicleListOpen, setVehicleListOpen] = useState(false);
   const [withGallery, setWithGallery] = useState(true);
   const [publishing, setPublishing] = useState(false);
+  const publishingRef = useRef(false);
+  const publishRequest = useRef<{ signature: string; id: string } | undefined>(undefined);
+  const [publishStage, setPublishStage] = useState('');
+  const [publishError, setPublishError] = useState('');
+  const uploadCalls = useRef({ generateUploadUrl, registerMediaUpload });
+  uploadCalls.current = { generateUploadUrl, registerMediaUpload };
+  const uploadPipeline = useMemo(() => new ListingUploadPipeline<Id<'_storage'>>({
+    prepare: (uri) => timeOperation('listing.image.prepare', () => prepareListingImage(uri)),
+    upload: async (prepared) => {
+      const { uploadUrl, token } = await uploadCalls.current.generateUploadUrl({});
+      const response = await timeOperation('listing.image.upload', () => FileSystem.uploadAsync(uploadUrl, prepared.uri, {
+        httpMethod: 'POST', uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+        headers: { 'Content-Type': prepared.contentType },
+      }));
+      if (response.status < 200 || response.status >= 300) throw new Error('Fotoğraf yüklenemedi. Lütfen tekrar deneyin.');
+      const body: unknown = JSON.parse(response.body);
+      if (!body || typeof body !== 'object' || !('storageId' in body) || typeof body.storageId !== 'string' || !body.storageId) {
+        throw new Error('Fotoğraf yükleme yanıtı geçersiz. Lütfen tekrar deneyin.');
+      }
+      const storageId = body.storageId as Id<'_storage'>;
+      await timeOperation('listing.image.verify', () => uploadCalls.current.registerMediaUpload({ token, storageId }));
+      return storageId;
+    },
+  }), [player.id, selectedVehicleId]);
+  useEffect(() => {
+    // Only local preparation: no bandwidth used by an abandoned draft.
+    if (!publishing) void uploadPipeline.warm(photos).catch(() => undefined);
+  }, [photos, uploadPipeline, publishing]);
   const [appliedDefaultsFor, setAppliedDefaultsFor] = useState("");
   const declarationDefaults = useMyVehicleDeclarationDefaults(
     selectedVehicleId || undefined,
@@ -271,7 +302,7 @@ export default function CreateScreen() {
   };
 
   const publish = () => {
-    if (!selectedVehicle || !valid || publishing) return;
+    if (!selectedVehicle || !valid || publishingRef.current) return;
     if (!isAdmin && usesGalleryQuota && feePreview?.atLimit) {
       Alert.alert(
         "Galeri kapasiten dolu",
@@ -302,34 +333,19 @@ export default function CreateScreen() {
   };
 
   const doPublish = async () => {
-    if (!selectedVehicle || !valid || publishing) return;
+    if (!selectedVehicle || !valid || publishingRef.current) return;
+    publishingRef.current = true;
     setPublishing(true);
+    setPublishError('');
+    setPublishStage('Fotoğraflar hazırlanıyor…');
     try {
-      // 1. Upload photos first
-      const mediaStorageIds: Id<"_storage">[] = [];
-      if (photos.length > 0) {
-        for (const uri of photos) {
-          const { uploadUrl, token } = await generateUploadUrl({});
-          const prepared = await prepareListingImage(uri);
-          
-          const response = await FileSystem.uploadAsync(uploadUrl, prepared.uri, {
-            httpMethod: 'POST',
-            uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-            headers: { 'Content-Type': prepared.contentType },
-          });
-          
-          if (response.status < 200 || response.status >= 300) {
-            throw new Error("Fotoğraf yüklenemedi. Lütfen tekrar deneyin.");
-          }
-          
-          const { storageId } = JSON.parse(response.body);
-          await registerMediaUpload({ token, storageId });
-          mediaStorageIds.push(storageId);
-        }
-      }
+      const mediaStorageIds = await timeOperation('listing.photos.total', () => uploadPipeline.publish(photos, (done, total) => {
+        setPublishStage(`Fotoğraflar yükleniyor ve doğrulanıyor (${done}/${total})…`);
+      }));
 
       // 2. Create listing (yalnızca satış)
-      const listingId = await createPlayerListing({
+      setPublishStage('İlan yayınlanıyor…');
+      const payload = {
         vehicleGameId: selectedVehicle.id,
         title: title.trim(),
         price: numericPrice,
@@ -343,19 +359,27 @@ export default function CreateScreen() {
           airbagClaim,
           description: description.trim(),
         },
-      });
+      };
+      const signature = JSON.stringify({ playerId: player.id, ...payload });
+      if (publishRequest.current?.signature !== signature) publishRequest.current = { signature, id: randomUUID() };
+      const listingId = await timeOperation('listing.create', () => createPlayerListing({ ...payload, requestId: publishRequest.current!.id }));
+      uploadPipeline.clearUploaded();
+      setPhotos([]);
       Alert.alert(
         "İlan yayınlandı",
         "Aracın piyasaya eklendi. Diğer oyuncular artık teklif verebilir.",
       );
       router.push(`/listing/${listingId}`);
     } catch (error) {
+      setPublishError(errorMessage(error, 'İlan yayınlanamadı. Taslağın korundu; tekrar deneyebilirsin.'));
       Alert.alert(
         "İlan yayınlanamadı",
         errorMessage(error, "İlan şu anda yayınlanamadı. Lütfen tekrar dene."),
       );
     } finally {
+      publishingRef.current = false;
       setPublishing(false);
+      setPublishStage('');
     }
   };
 
@@ -985,7 +1009,7 @@ export default function CreateScreen() {
             </Text>
           </View>
           <ActionButton
-            label="İlanı Yayınla"
+            label={publishing ? publishStage : "İlanı Yayınla"}
             accessibilityLabel="İlanı yayınla"
             icon="document"
             disabled={!valid || insufficientFee}
@@ -995,7 +1019,10 @@ export default function CreateScreen() {
           />
         </GuideTarget>
       ) : null}
-      {selectedVehicle && (
+      {publishError ? <Text accessibilityRole="alert" style={styles.publishHint}>{publishError}</Text> : null}
+      {publishing ? <View style={[StyleSheet.absoluteFill, { backgroundColor: '#ffffffdd', justifyContent: 'center', alignItems: 'center', zIndex: 100 }]} accessibilityViewIsModal><ActivityIndicator color={colors.brandBlue} /><Text accessibilityLiveRegion="polite">{publishStage}</Text></View> : null}
+      {selectedVehicle && studioOpen && (
+        <Suspense fallback={<View style={[StyleSheet.absoluteFill, { backgroundColor: '#ffffffee', justifyContent: 'center', alignItems: 'center' }]}><ActivityIndicator color={colors.brandBlue} /><Text>Fotoğraf stüdyosu açılıyor…</Text></View>}>
         <PhotoStudioModal
           key={selectedVehicle.id}
           visible={studioOpen}
@@ -1014,6 +1041,7 @@ export default function CreateScreen() {
           galleryTier={player.gallery?.benefits?.tier}
           galleryCustomizationIds={player.gallery?.equippedCustomizationIds}
         />
+        </Suspense>
       )}
     </View>
   );

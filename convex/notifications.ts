@@ -10,6 +10,24 @@ const RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 gün
 const PRUNE_BATCH = 1000;
 const NOTIFICATION_MUTATION_BATCH = 200;
 
+// App Store'daki 1.0.2 istemcisi sayfalı uçtan önce bu sorguyu kullanıyordu.
+// Yeni istemci `minePaged` ile tüm geçmişi yükler; bu uyumluluk yüzeyi eski
+// davranışı korumak için yalnızca en güncel 100 bildirimi döndürür.
+export const mine = query({
+  args: {},
+  returns: v.array(schema.doc('notifications').extend({ id: v.id('notifications') })),
+  handler: async (ctx) => {
+    const player = await currentPlayer(ctx);
+    if (!player) return [];
+    const items = await ctx.db
+      .query('notifications')
+      .withIndex('by_player', (q) => q.eq('playerId', player._id))
+      .order('desc')
+      .take(100);
+    return items.map((notification) => ({ ...notification, id: notification._id }));
+  },
+});
+
 // Tam bildirim geçmişi cursor ile yüklenir; hiçbir kayıt ilk 100 ile kesilmez.
 export const minePaged = query({
   args: { paginationOpts: paginationOptsValidator },

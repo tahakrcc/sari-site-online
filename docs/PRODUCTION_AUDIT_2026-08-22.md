@@ -51,7 +51,7 @@ Statik envanter 190 public query/mutation/action/httpAction ve 40 internal fonks
 - `adminPanel`: `overview`, `players`, `playerDetail`, `auditLog`, `grantCash`, `grantXp`, `setLevel`, `grantVehicle`, `grantableVehicles`, `setRole`, `broadcast`, `adminListings`, `removeListing`, `systemBuyListing`, `banPlayer`, `getSystemStats`
 - `ads`/HTTP: `status`, `createRewardIntent`, `intentStatus`, `cancelRewardIntent`, `usePackageRight`; `GET /admob/reward`
 - `announcements`: `active`, `listAll`, `create`, `setActive`, `vote`
-- `authAvailability`: `isUsernameAvailable`
+- Kullanıcı adı uygunluk endpoint'i 2026-09-19'da enumeration yüzeyi oluşturduğu için kaldırıldı; uygunluk yalnız insan doğrulamalı kayıt denemesinde kontrol edilir.
 - `buyRequests`: `create`, `close`, `browse`, `minePaged`
 - `catalog`: `list`, `addPhoto`, `removePhoto`, `setPhotos`, `listForPhotos`, `addModel`, `removeModel`, `importDefaults`
 - `dailyReward`: `status`, `claim`

@@ -93,6 +93,7 @@ describe('İlanlarım sayfalaması ve aktif ilan sayacı', () => {
     expect(ids).toHaveLength(125);
     expect(new Set(ids).size).toBe(125);
     expect(ids).not.toContain('owned-closed');
+    expect(await client.query(api.listings.mine, {})).toHaveLength(100);
 
     await t.mutation(backfillListingSellerStats, {});
     await t.finishAllScheduledFunctions(() => undefined);

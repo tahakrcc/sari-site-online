@@ -25,16 +25,15 @@ export const recent = query({
       ...txs.flatMap((tx) => [tx.buyerId, tx.sellerId, ...(tx.galleryId ? [tx.galleryId] : [])]),
       ...listings.filter((listing) => listing.sellerType === 'player').map((listing) => listing.sellerId),
     ]) : new Set<string>();
-    const sales = [];
-    for (const tx of txs) {
-      if (blockedIds.has(tx.buyerId) || blockedIds.has(tx.sellerId) || (tx.galleryId && blockedIds.has(tx.galleryId))) continue;
+    const sales = (await Promise.all(txs.map(async (tx) => {
+      if (blockedIds.has(tx.buyerId) || blockedIds.has(tx.sellerId) || (tx.galleryId && blockedIds.has(tx.galleryId))) return null;
       const vehicle = await ctx.db
         .query('vehicles')
         .withIndex('by_gameId', (q) => q.eq('gameId', tx.vehicleGameId))
         .first();
-      if (!vehicle) continue;
+      if (!vehicle) return null;
       const special = vehicle.specialName ? ` ${vehicle.specialName}` : '';
-      sales.push({
+      return {
         id: `activity-${tx._id}`,
         type: 'sale' as const,
         accent: 'SATILDI',
@@ -42,8 +41,8 @@ export const recent = query({
         price: tx.price,
         occurredAt: iso(tx.completedAt),
         vehicleId: vehicle.gameId,
-      });
-    }
+      };
+    }))).filter((sale) => sale !== null);
 
     const pubs = listings
       .filter((l) => l.sellerType === 'player' && l.status === 'active' && !blockedIds.has(l.sellerId))

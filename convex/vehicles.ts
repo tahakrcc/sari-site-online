@@ -257,6 +257,24 @@ export const myVehicleIdsPaged = query({
   },
 });
 
+// Mağazadaki 1.0.2 istemcisi uygulama açılışında bu eski sorguya abone oluyor.
+// Endpoint kaldırılırsa Convex hatası React hata sınırını tetikleyip tüm ekranı
+// kapatıyor. Yeni istemci yukarıdaki sayfalı sorguyu kullanır; bu uyumluluk
+// sorgusu eski sürümün önceki davranışıyla aynı biçimde 1.000 kayıtta sınırlıdır.
+export const myVehicleIds = query({
+  args: {},
+  returns: v.array(v.string()),
+  handler: async (ctx) => {
+    const player = await currentPlayer(ctx);
+    if (!player) return [];
+    const vehicles = await ctx.db
+      .query('vehicles')
+      .withIndex('by_owner_deletionArchiveState', (q) => q.eq('ownerId', player._id).eq('deletionArchiveState', undefined))
+      .take(1_000);
+    return vehicles.map((vehicle) => vehicle.gameId);
+  },
+});
+
 // Tek bir araç için sabit maliyetli, kimliği sunucuda çözülen sahiplik kontrolü.
 export const isOwnedByMe = query({
   args: { vehicleGameId: v.string() },

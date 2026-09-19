@@ -373,6 +373,9 @@ export default defineSchema({
     // Aktif sahiplik sayacı backfill'inin bu aracı işlediğini gösterir.
     // Opsiyonel tutulur; mevcut kayıtlar kesintisiz biçimde taşınır.
     ownershipSummaryVersion: v.optional(v.number()),
+    // Galeri kapasitesinde aktif ilandaki araçların sayılmaması için tutulan
+    // aktif-ilan sayacının bu aracı işlediğini gösterir.
+    garageCapacityVersion: v.optional(v.number()),
     // Sahiplik olay tablosu ve O(1) uygunluk ozeti canlı gecis boyunca
     // opsiyoneldir. Backfill tamamlanan satirlar version=1 ile isaretlenir.
     ownershipEventsVersion: v.optional(v.number()),
@@ -465,6 +468,9 @@ export default defineSchema({
   vehicleOwnershipSummaries: defineTable({
     playerId: v.id('players'),
     activeOwnedCount: v.number(),
+    // Aktif sahiplik içindeki satış ilanı araçları. Opsiyonel alan canlı
+    // geçiş tamamlanana kadar eski özet belgelerini geçerli tutar.
+    activeListedCount: v.optional(v.number()),
     updatedAt: v.number(),
   }).index('by_playerId', ['playerId']),
 
@@ -681,6 +687,8 @@ export default defineSchema({
     size: v.number(),
     createdAt: v.number(),
     claimedAt: v.optional(v.number()),
+    claimedRequestId: v.optional(v.string()),
+    claimedListingGameId: v.optional(v.string()),
     cleanupAt: v.optional(v.number()),
   })
     .index('by_storage', ['storageId'])
@@ -1570,6 +1578,17 @@ export default defineSchema({
   })
     .index('by_key', ['key'])
     .index('by_updatedAt', ['updatedAt']),
+
+  // İnsan doğrulama kanıtları hız sınırı değildir: her JTI, süresi dolana kadar
+  // kalıcı biçimde yalnız bir kez tüketilebilir. Ayrı tablo, kayan pencere
+  // hesaplarının aynı kanıtı yeniden kabul etmesini önler.
+  consumedAuthProofs: defineTable({
+    proofId: v.string(),
+    expiresAt: v.number(),
+    consumedAt: v.number(),
+  })
+    .index('by_proofId', ['proofId'])
+    .index('by_expiresAt', ['expiresAt']),
 
   // Hesap kurtarma kodu. E-posta sağlayıcısı kullanılmadığı için şifre sıfırlama
   // kayıt anında bir kez gösterilen, tek kullanımlık koda dayanır. Kodun kendisi

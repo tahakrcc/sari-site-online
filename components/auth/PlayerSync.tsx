@@ -23,7 +23,10 @@ export function PlayerSync({
   const cachedPlayerId = usePlayerStore((state) => state.player.id);
 
   useEffect(() => {
-    if (me) syncAchievements({}).catch((error) => logBackgroundError('achievement-sync', error));
+    const timer = setTimeout(() => {
+      syncAchievements({}).catch((error) => logBackgroundError('achievement-sync', error));
+    }, 1_000);
+    return () => clearTimeout(timer);
   }, [me?.id, syncAchievements]);
 
   useEffect(() => {

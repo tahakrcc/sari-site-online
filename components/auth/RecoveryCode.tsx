@@ -10,7 +10,8 @@ import { passwordPolicyError } from '@/shared/passwordPolicy';
 import { PasswordRequirements } from '@/components/ui/PasswordRequirements';
 import { normalizeUsername, usernamePolicyError } from '@/shared/usernamePolicy';
 import { recoveryCodeFormatError, formatRecoveryCode, normalizeRecoveryCode, RECOVERY_CODE_LENGTH } from '@/shared/recoveryCode';
-import { AUTH_CONNECTION_MESSAGE, recoveryErrorMessage } from '@/lib/authMessages';
+import { AUTH_CONNECTION_MESSAGE, authChallengeRequired, recoveryErrorMessage } from '@/lib/authMessages';
+import { obtainAuthVerification } from '@/lib/signupVerification';
 import {
   KeyboardSafeForm,
   type KeyboardSafeFormRef,
@@ -150,7 +151,11 @@ export function ForgotPasswordScreen({ onBack }: { onBack: () => void }) {
 
     setBusy(true);
     try {
-      const result = await resetPassword({ username: identifier, recoveryCode, newPassword });
+      let result = await resetPassword({ username: identifier, recoveryCode, newPassword });
+      if (!result.ok && authChallengeRequired(result.error)) {
+        const verification = await obtainAuthVerification('recovery');
+        result = await resetPassword({ username: identifier, recoveryCode, newPassword, ...verification });
+      }
       if (result.ok) setNextCode(result.recoveryCode);
       else setError(result.error);
     } catch (cause) {

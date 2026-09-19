@@ -1,7 +1,7 @@
-import { Component, ReactNode, Suspense, forwardRef, useEffect } from 'react';
+import { Component, ReactNode, Suspense, forwardRef, useEffect, useRef } from 'react';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { Platform, View, StyleSheet } from 'react-native';
-import { Canvas as R3FCanvas, useThree } from '@react-three/fiber/native';
+import { Canvas as R3FCanvas, useThree, useFrame } from '@react-three/fiber/native';
 // Native ve web fiber'ın CanvasProps tipleri farklı; runtime native doğru, tipi gevşetiyoruz.
 const Canvas: any = R3FCanvas;
 import { useIsFocused } from '@/hooks/useIsFocused';
@@ -36,6 +36,8 @@ type Props = {
   preserveDrawingBuffer?: boolean;
   onInteractionStart?: () => void;
   onInteractionEnd?: () => void;
+  onReady?: () => void;
+  onError?: () => void;
   quality?: 'low' | 'medium' | 'high';
   doorsOpen?: boolean; // artık kullanılmıyor (glb modelde ayrık kapı yok)
   viewMode?: 'exterior' | 'interior'; // artık kullanılmıyor (glb'de iç mekân yok)
@@ -91,10 +93,10 @@ function CanvasCaptureHelper() {
 
 // 3D model/texture yüklemesi native'de başarısız olursa (ör. Expo Go'da glb texture
 // kısıtı) TÜM ekranı çökertmesin; bunun yerine sade bir yer tutucu gösterilir.
-class ThreeBoundary extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {
+class ThreeBoundary extends Component<{ children: ReactNode; fallback: ReactNode; onError?: () => void }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch() { /* sessiz: 3D kritik değil */ }
+  componentDidCatch() { this.props.onError?.(); }
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
@@ -106,7 +108,19 @@ function ThreeFallback({ backgroundColor, label }: { backgroundColor?: string; l
   );
 }
 
-export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, model3dSlug, autoRotate = true, style, galleryName, galleryMonogram, galleryTier = 1, galleryCustomizationIds = [], backgroundColor, transparent = false, cameraPosition, controls = true, environmentPreset = 'city', preserveDrawingBuffer = false, onInteractionStart, onInteractionEnd, quality = 'medium', condition = 100, studioScene = 'neutral' }, ref) => {
+function FirstModelFrame({ onReady }: { onReady?: () => void }) {
+  const notified = useRef(false);
+  const frame = useRef<number | undefined>(undefined);
+  useEffect(() => () => { if (frame.current !== undefined) cancelAnimationFrame(frame.current); }, []);
+  useFrame(() => {
+    if (notified.current) return;
+    notified.current = true;
+    frame.current = requestAnimationFrame(() => onReady?.());
+  });
+  return null;
+}
+
+export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, model3dSlug, autoRotate = true, style, galleryName, galleryMonogram, galleryTier = 1, galleryCustomizationIds = [], backgroundColor, transparent = false, cameraPosition, controls = true, environmentPreset = 'city', preserveDrawingBuffer = false, onInteractionStart, onInteractionEnd, onReady, onError, quality = 'medium', condition = 100, studioScene = 'neutral' }, ref) => {
   const isFocused = useIsFocused();
   // Galeri binası gösterildiğinde araç+kamera rig'ini öne (açık cepheye, +Z) kaydır ki
   // araç showroom'un içinde kalmasın; kullanıcı arkasını da çekebilsin (kamera içeri girmesin).
@@ -143,7 +157,7 @@ export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, 
 
   return (
     <View ref={ref} collapsable={false} style={[styles.container, { backgroundColor: effectiveBg }, style]}>
-      <ThreeBoundary fallback={<ThreeFallback backgroundColor={effectiveBg} label={brand ? `${brand} ${model ?? ''}` : undefined} />}>
+      <ThreeBoundary onError={onError} fallback={<ThreeFallback backgroundColor={effectiveBg} label={brand ? `${brand} ${model ?? ''}` : undefined} />}>
       <Canvas frameloop={preserveDrawingBuffer || animates ? 'always' : isFocused ? 'demand' : 'never'} dpr={qualityProfile.dpr} gl={{ preserveDrawingBuffer: true, antialias: true }} camera={{ position: camPos, fov: 45 }}>
         <color attach="background" args={[effectiveBg]} />
         <ambientLight intensity={studioScene === 'white' ? 0.7 : 0.5} />
@@ -158,6 +172,7 @@ export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, 
           {source ? (
             <group position={[0, 0, galleryForward]}>
               <VehicleModel source={source} category={category} headingOffset={vehicleModelYaw(slug) + (galleryName ? GALLERY_CAR_HEADING : 0)} condition={condition} />
+              <FirstModelFrame key={source} onReady={onReady} />
             </group>
           ) : null}
           {/* Prosedürel stüdyo ortamı — HDR indirmez (environmentPreset yön uyumu için
