@@ -8,19 +8,13 @@ import { AppIcon } from "@/components/ui/AppIcon";
 import { VehiclePhoto } from "@/components/ui/VehiclePhoto";
 import { ListingCard } from "@/components/ui/ListingCard";
 import { MarketHeader } from "@/components/ui/MarketHeader";
-import { Canvas } from "@react-three/fiber/native";
-import { OrbitControls } from "@react-three/drei/native";
-import { StudioEnvironment } from "@/components/3d/StudioEnvironment";
-import {
-  GalleryBuilding,
-  getGalleryTier,
-} from "@/components/3d/GalleryBuilding";
+import { GalleryScene } from "@/components/3d/GalleryScene";
+import { getGalleryTier } from "@/components/3d/galleryTier";
 import { GalleryTiersPreview } from "@/components/gallery/GalleryTiersPreview";
-import { VehicleModel } from "@/components/3d/VehicleModel";
-import { vehicleModelSlug, vehicleModelYaw, GALLERY_CAR_HEADING } from "@/data/catalog";
+import { vehicleModelSlug } from "@/data/catalog";
 import { useVehicleModelSources, useVehicleModelUrls } from "@/hooks/useVehicleModel";
 import { WebViewGalleryViewer } from "@/components/3d/WebViewGalleryViewer";
-import { useEffect, useState, Suspense } from "react";
+import { useEffect, useState } from "react";
 import { usePowerState } from "expo-battery";
 import { Modal } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -35,9 +29,6 @@ import { MAX_SHOWCASE_VEHICLES } from "@/shared/showcase";
 import { useMinuteNow } from "@/hooks/useClockRefresh";
 import { followerCountForDisplay } from "@/lib/profileStats";
 import { errorMessage } from "@/lib/errors";
-
-// Vitrin araçlarının sergileme açısı (galeri cephesine dönük, hafif çapraz) — ortak sabit.
-const SHOWCASE_HEADING = GALLERY_CAR_HEADING;
 
 export default function GalleryProfileScreen() {
   const { width: screenWidth } = useWindowDimensions();
@@ -174,45 +165,17 @@ export default function GalleryProfileScreen() {
             {/* 3D (expo-gl) native release'de çöküyor; yalnızca web'de render edilir.
                 Native'de galeri logosu ile sade bir hero gösterilir. */}
             {Platform.OS === "web" ? (
-            <Canvas
-              frameloop={!isFocused ? "never" : lowPower3D ? "demand" : "always"}
-              camera={{ position: [-8, 6, 14], fov: 45 }}
-            >
-              <ambientLight intensity={0.5} />
-              <directionalLight position={[5, 10, 5]} intensity={1.5} />
-              <Suspense fallback={null}>
-                <GalleryBuilding
-                  tier={getGalleryTier((ownerProfile as any).level)}
-                  name={gallery.name}
-                  monogram={gallery.logoText}
-                  customizationIds={gallery.equippedCustomizationIds ?? []}
-                />
-
-                {stagedShowcase.map((v, i) => {
-                  const source = showcaseSources[i];
-                  if (!v || !source) return null;
-                  const xPos = (i - (showcaseForModels.length - 1) / 2) * 4.5;
-                  return (
-                    <group
-                      key={v.id}
-                      position={[xPos, 0, 2]}
-                      rotation={[0, SHOWCASE_HEADING, 0]}
-                    >
-                      <VehicleModel source={source} category={v.category} headingOffset={vehicleModelYaw(v.model3d ?? vehicleModelSlug(v.brand, v.model))} />
-                    </group>
-                  );
-                })}
-
-                <StudioEnvironment />
-              </Suspense>
-              <OrbitControls
-                enableZoom={false}
-                enablePan={false}
-                autoRotate={!lowPower3D}
-                autoRotateSpeed={1.5}
-                maxPolarAngle={Math.PI / 2 - 0.05}
-              />
-            </Canvas>
+            <GalleryScene
+              isFocused={isFocused}
+              lowPower3D={lowPower3D}
+              tier={getGalleryTier((ownerProfile as any).level)}
+              name={gallery.name}
+              monogram={gallery.logoText}
+              customizationIds={gallery.equippedCustomizationIds ?? []}
+              stagedShowcase={stagedShowcase}
+              showcaseSources={showcaseSources}
+              showcaseCount={showcaseForModels.length}
+            />
             ) : (
               <WebViewGalleryViewer
                 carUrls={showcaseUrls.filter((u): u is string => !!u)}

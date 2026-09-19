@@ -8,11 +8,9 @@ type Props = {
   showSignage?: boolean;
 };
 
-export function getGalleryTier(level: number): 1 | 2 | 3 {
-  if (level >= 25) return 3;
-  if (level >= 15) return 2;
-  return 1;
-}
+// Saf hesap ayrı bir modüle taşındı ki three.js içermeyen ekranlar (galeri hero'nun
+// native yolu, tier önizleme) GalleryBuilding'i import etmeden katmanı kullanabilsin.
+export { getGalleryTier } from './galleryTier';
 
 // Reusable Materials
 const wallMat = <meshStandardMaterial color="#1f2124" roughness={0.8} metalness={0.2} />;

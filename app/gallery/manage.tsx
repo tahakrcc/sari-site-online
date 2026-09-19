@@ -19,7 +19,7 @@ import { PlayerGallery } from "@/types/gallery";
 import { formatPrice } from "@/data/mock";
 import { useGalleryProfileMutations } from "@/hooks/api";
 import { GalleryTiersPreview } from "@/components/gallery/GalleryTiersPreview";
-import { getGalleryTier } from "@/components/3d/GalleryBuilding";
+import { getGalleryTier } from "@/components/3d/galleryTier";
 import { WebViewGalleryViewer } from "@/components/3d/WebViewGalleryViewer";
 import {
   galleryCustomizations,

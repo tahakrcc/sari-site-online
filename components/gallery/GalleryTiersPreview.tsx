@@ -1,10 +1,7 @@
-import { Suspense, useState } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, View, StyleSheet, ScrollView, Platform, Pressable } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
-import { Canvas } from '@react-three/fiber/native';
-import { OrbitControls } from '@react-three/drei/native';
-import { StudioEnvironment } from '@/components/3d/StudioEnvironment';
-import { GalleryBuilding } from '../3d/GalleryBuilding';
+import { GalleryTierScene } from '@/components/3d/GalleryTierScene';
 import { ThreeBoundary } from '../3d/ThreeBoundary';
 import { AppIcon } from '@/components/ui/AppIcon';
 import { colors, spacing } from '@/constants/theme';
@@ -35,18 +32,7 @@ export function GalleryTiersPreview({ currentTier }: { currentTier: number }) {
               <View style={styles.canvasContainer}>
                 {ENABLE_3D ? (
                   <ThreeBoundary>
-                    <Canvas frameloop="demand" camera={{ position: [-11, 7, 14], fov: 48 }}>
-                      <color attach="background" args={['#DDE3E7']} />
-                      <ambientLight intensity={1.15} />
-                      <directionalLight position={[5, 10, 8]} intensity={2.2} />
-
-                      <GalleryBuilding tier={tier.level} name="GALERİ" showSignage={false} />
-                      <Suspense fallback={null}>
-                        <StudioEnvironment />
-                      </Suspense>
-
-                      <OrbitControls target={[0, 1.5, -7]} enableZoom={false} enablePan={false} enableRotate={false} maxPolarAngle={Math.PI / 2.1} />
-                    </Canvas>
+                    <GalleryTierScene tier={tier.level} />
                   </ThreeBoundary>
                 ) : <NativeTierPreview tier={tier.level} />}
               </View>
