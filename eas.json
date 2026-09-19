@@ -23,6 +23,10 @@
         "buildType": "app-bundle"
       }
     },
+    "production-local": {
+      "extends": "production",
+      "autoIncrement": false
+    },
     "local-apk": {
       "extends": "production",
       "autoIncrement": false,
