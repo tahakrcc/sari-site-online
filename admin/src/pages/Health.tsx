@@ -42,7 +42,7 @@ export function Health() {
         <label>İnceleme notu<input value={note} onChange={(event) => setNote(event.target.value)} maxLength={240} /></label>
         <div className="table-wrap"><table><thead><tr><th>Son görülme</th><th>Kaynak</th><th>Mesaj</th><th>Tekrar</th><th>İşlem</th></tr></thead><tbody>
           {incidents.results.map((event) => <tr key={event._id}>
-            <td>{new Date(event.lastSeenAt).toLocaleString('tr-TR')}</td><td>{event.source}</td><td><strong>{event.context}</strong><br />{event.message}</td><td>{event.occurrences}</td>
+            <td>{new Date(event.lastSeenAt).toLocaleString('tr-TR')}</td><td>{event.source}</td><td><strong>{event.context}</strong>{event.errorName ? <span className="muted"> · {event.errorName}</span> : null}<br />{event.message}</td><td>{event.occurrences}</td>
             <td><button className="btn sm" onClick={() => void setStatus({ eventId: event._id, status: 'acknowledged', note })}>Onayla</button> <button className="btn sm" onClick={() => void setStatus({ eventId: event._id, status: 'resolved', note })}>Çöz</button></td>
           </tr>)}
         </tbody></table></div>

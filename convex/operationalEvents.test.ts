@@ -58,6 +58,18 @@ describe('operational events', () => {
     await expect(client.mutation(api.operationalEvents.report, payload('over-limit'))).rejects.toThrow(/hız sınırı/);
   });
 
+  it('hata sınıfını (errorName) saklar ve redaksiyondan geçirir', async () => {
+    const t = convexTest(schema, modules);
+    const { client } = await identity(t);
+    await client.mutation(api.operationalEvents.report, { ...payload('render-detail'), errorName: 'TypeError' });
+    await t.run(async (ctx) => {
+      const event = await ctx.db.query('operationalEvents').first();
+      expect(event?.errorName).toBe('TypeError');
+    });
+    // 200 karakterden uzun errorName reddedilir (kötüye kullanım/PII sızıntısı önlenir).
+    await expect(client.mutation(api.operationalEvents.report, { ...payload('render-long'), errorName: 'x'.repeat(201) })).rejects.toThrow();
+  });
+
   it('requires verified admin access for paginated reads and status changes', async () => {
     const t = convexTest(schema, modules);
     const player = await identity(t);

@@ -740,6 +740,8 @@ export default defineSchema({
     severity: v.union(v.literal('error'), v.literal('fatal')),
     context: v.string(),
     message: v.string(),
+    // Hata sınıfı (ör. TypeError, ConvexError alt sınıfı) — triyaj için ayrı alan.
+    errorName: v.optional(v.string()),
     stack: v.optional(v.string()),
     breadcrumbs: v.optional(v.array(v.string())),
     platform: v.optional(v.union(v.literal('ios'), v.literal('android'), v.literal('web'), v.literal('unknown'))),

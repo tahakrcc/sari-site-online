@@ -34,6 +34,7 @@ export function OperationalReporter() {
         severity: event.source === 'render' ? 'fatal' : 'error',
         context: event.context,
         message: event.message,
+        errorName: event.errorName,
         stack: event.stack,
         platform: Platform.OS === 'ios' || Platform.OS === 'android' || Platform.OS === 'web' ? Platform.OS : 'unknown',
         appVersion: Constants.expoConfig?.version,

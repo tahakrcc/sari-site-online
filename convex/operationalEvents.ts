@@ -56,6 +56,7 @@ export const report = mutation({
     severity: severityValidator,
     context: v.string(),
     message: v.string(),
+    errorName: v.optional(v.string()),
     stack: v.optional(v.string()),
     breadcrumbs: v.optional(v.array(v.string())),
     platform: v.optional(platformValidator),
@@ -64,7 +65,7 @@ export const report = mutation({
   returns: v.object({ status: v.union(v.literal('stored'), v.literal('deduped')), fingerprint: v.string() }),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
-    if (args.context.length > 120 || args.message.length > 4_000 || (args.stack?.length ?? 0) > 16_000 || (args.breadcrumbs?.length ?? 0) > 12) {
+    if (args.context.length > 120 || args.message.length > 4_000 || (args.errorName?.length ?? 0) > 200 || (args.stack?.length ?? 0) > 16_000 || (args.breadcrumbs?.length ?? 0) > 12) {
       throw new Error('Geçersiz operasyon olayı.');
     }
     const now = Date.now();
@@ -77,6 +78,7 @@ export const report = mutation({
 
     const context = redactOperationalText(args.context, 'context', 120);
     const message = redactOperationalText(args.message, 'message', 500);
+    const errorName = args.errorName ? redactOperationalText(args.errorName, 'errorName', 80) : undefined;
     const stack = args.stack ? redactOperationalText(args.stack, 'stack', 2_000) : undefined;
     const breadcrumbs = args.breadcrumbs?.slice(0, 8).map((entry) => redactOperationalText(entry, 'breadcrumb', 160));
     const fingerprint = operationalFingerprint(context, message, stack);
@@ -88,7 +90,7 @@ export const report = mutation({
       return { status: 'deduped' as const, fingerprint };
     }
     await ctx.db.insert('operationalEvents', {
-      fingerprint, playerId: player._id, source: args.source, severity: args.severity, context, message, stack, breadcrumbs,
+      fingerprint, playerId: player._id, source: args.source, severity: args.severity, context, message, errorName, stack, breadcrumbs,
       platform: args.platform, appVersion: args.appVersion ? redactOperationalText(args.appVersion, 'appVersion', 40) : undefined,
       status: 'open', occurrences: 1, firstSeenAt: now, lastSeenAt: now, expiresAt: now + RETENTION_MS,
     });
