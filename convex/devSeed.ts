@@ -58,6 +58,39 @@ const MODELS: Row[] = [
   { brand: 'Adrio', model: 'Alteo 472', category: 'caravan', bodyType: 'Çekme Karavan', fuel: 'Dizel', price: 1_450_000 },
   { brand: 'Haymer', model: 'B-Klas 580', category: 'caravan', bodyType: 'Motokaravan', fuel: 'Dizel', price: 6_800_000 },
   { brand: 'Knauz', model: 'Boks 540', category: 'caravan', bodyType: 'Motokaravan', fuel: 'Dizel', price: 4_200_000 },
+  { brand: 'Aurin', model: 'RS7', category: 'automobile', bodyType: 'Spor', fuel: 'Benzin', price: 13_000_000 },
+  { brand: 'BMV', model: 'M4 Cabrio', category: 'automobile', bodyType: 'Coupe', fuel: 'Benzin', price: 11_000_000 },
+  { brand: 'Mersoo', model: 'G63 AMG', category: 'suv', bodyType: 'SUV', fuel: 'Benzin', price: 20_000_000 },
+  { brand: 'Mersoo', model: 'SL63 AMG', category: 'automobile', bodyType: 'Coupe', fuel: 'Benzin', price: 13_000_000 },
+  { brand: 'Mersoo', model: 'Maybo S680', category: 'automobile', bodyType: 'Sedan', fuel: 'Benzin', price: 28_000_000 },
+  { brand: 'Volksberg', model: 'Passot', category: 'automobile', bodyType: 'Sedan', fuel: 'Dizel', price: 2_400_000 },
+  { brand: 'Forde', model: 'Mustan 1969', category: 'classic', bodyType: 'Klasik', fuel: 'Benzin', price: 12_000_000 },
+  { brand: 'Pejo', model: '206', category: 'automobile', bodyType: 'Hatchback', fuel: 'Benzin', price: 400_000 },
+  { brand: 'Pejo', model: '301', category: 'automobile', bodyType: 'Sedan', fuel: 'Dizel', price: 800_000 },
+  { brand: 'Honva', model: 'CBR1000', category: 'motorcycle', bodyType: 'Sport', fuel: 'Benzin', price: 1_200_000 },
+  { brand: 'Sitron', model: 'C3', category: 'automobile', bodyType: 'Hatchback', fuel: 'Benzin', price: 950_000 },
+  { brand: 'Skodo', model: 'Oktavo', category: 'automobile', bodyType: 'Sedan', fuel: 'Dizel', price: 1_750_000 },
+  { brand: 'Volvi', model: 'S60', category: 'automobile', bodyType: 'Sedan', fuel: 'Benzin', price: 2_400_000 },
+  { brand: 'Volvi', model: 'XC60', category: 'suv', bodyType: 'SUV', fuel: 'Dizel', price: 3_600_000 },
+  { brand: 'Minor', model: 'Coopor', category: 'automobile', bodyType: 'Hatchback', fuel: 'Benzin', price: 1_900_000 },
+  { brand: 'Minor', model: 'Coopor S Cabrio', category: 'automobile', bodyType: 'Cabrio', fuel: 'Benzin', price: 2_600_000 },
+  { brand: 'Dacyo', model: 'Dustor', category: 'suv', bodyType: 'SUV', fuel: 'Dizel', price: 1_350_000 },
+  { brand: 'Nisson', model: 'Kaskay', category: 'suv', bodyType: 'SUV', fuel: 'Dizel', price: 2_100_000 },
+  { brand: 'Kya', model: 'Sportag', category: 'suv', bodyType: 'SUV', fuel: 'Dizel', price: 2_500_000 },
+  { brand: 'Mitsuba', model: 'L200', category: 'suv', bodyType: 'Pickup', fuel: 'Dizel', price: 2_400_000 },
+  { brand: 'Jipp', model: 'Wranglor', category: 'suv', bodyType: 'SUV', fuel: 'Benzin', price: 4_500_000 },
+  { brand: 'Masero', model: 'Gibli', category: 'automobile', bodyType: 'Sedan', fuel: 'Benzin', price: 7_000_000 },
+  { brand: 'Land Rovor', model: 'Defendor', category: 'suv', bodyType: 'SUV', fuel: 'Dizel', price: 7_500_000 },
+  { brand: 'Range Rovor', model: 'Sport', category: 'suv', bodyType: 'SUV', fuel: 'Dizel', price: 11_000_000 },
+  { brand: 'Ferroni', model: '458', category: 'automobile', bodyType: 'Spor', fuel: 'Benzin', price: 28_000_000 },
+  { brand: 'Ferroni', model: 'F8', category: 'automobile', bodyType: 'Spor', fuel: 'Benzin', price: 45_000_000 },
+  { brand: 'Lamborni', model: 'Huraco', category: 'automobile', bodyType: 'Spor', fuel: 'Benzin', price: 42_000_000 },
+  { brand: 'Lamborni', model: 'Aventor', category: 'automobile', bodyType: 'Spor', fuel: 'Benzin', price: 65_000_000 },
+  { brand: 'Bugarti', model: 'Charon', category: 'automobile', bodyType: 'Spor', fuel: 'Benzin', price: 250_000_000 },
+  { brand: 'Tovas', model: 'Sahin', category: 'automobile', bodyType: 'Sedan', fuel: 'Benzin', price: 300_000 },
+  { brand: 'Chevron', model: 'Impalo 1967', category: 'classic', bodyType: 'Klasik', fuel: 'Benzin', price: 4_000_000 },
+  { brand: 'Dodgo', model: 'Charjer 1970', category: 'classic', bodyType: 'Klasik', fuel: 'Benzin', price: 8_000_000 },
+  { brand: 'Harvin', model: 'Road King', category: 'motorcycle', bodyType: 'Cruiser', fuel: 'Benzin', price: 1_700_000 },
 ];
 
 // Katalog dışı (eski/procedural markalı) araçları — oyuncu garajı dahil — sahipliği
@@ -262,7 +295,7 @@ function pickTrim(rnd: () => number): string {
 }
 const CATEGORY_LABEL: Record<string, string> = {
   automobile: 'Otomobil', suv: 'Arazi, SUV & Pickup', electric: 'Elektrikli Araçlar',
-  motorcycle: 'Motosiklet', marine: 'Deniz Araçları', atv: 'ATV', utv: 'UTV', caravan: 'Karavan',
+  motorcycle: 'Motosiklet', marine: 'Deniz Araçları', atv: 'ATV', utv: 'UTV', caravan: 'Karavan', classic: 'Klasik Araçlar',
 };
 const COLORS = [{ v: 'graphite', n: 'Grafit Gri' }, { v: 'blue', n: 'Gece Mavisi' }, { v: 'white', n: 'İnci Beyazı' }, { v: 'red', n: 'Bordo' }, { v: 'green', n: 'Orman Yeşili' }];
 

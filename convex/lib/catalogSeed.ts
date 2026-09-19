@@ -480,5 +480,335 @@ export const CATALOG_SEED = [
     "defaultFuel": "Dizel",
     "defaultTransmission": "Otomatik",
     "baseMarketValue": 4200000
+  },
+  {
+    "brand": "Aurin",
+    "model": "RS7",
+    "model3d": "aurin-rs7",
+    "category": "automobile",
+    "bodyType": "Spor",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 13000000
+  },
+  {
+    "brand": "BMV",
+    "model": "M4 Cabrio",
+    "model3d": "bmv-m4",
+    "category": "automobile",
+    "bodyType": "Coupe",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 11000000
+  },
+  {
+    "brand": "Mersoo",
+    "model": "G63 AMG",
+    "model3d": "mersoo-g63",
+    "category": "suv",
+    "bodyType": "SUV",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 20000000
+  },
+  {
+    "brand": "Mersoo",
+    "model": "SL63 AMG",
+    "model3d": "mersoo-sl63",
+    "category": "automobile",
+    "bodyType": "Coupe",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 13000000
+  },
+  {
+    "brand": "Mersoo",
+    "model": "Maybo S680",
+    "model3d": "mersoo-s680",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 28000000
+  },
+  {
+    "brand": "Volksberg",
+    "model": "Passot",
+    "model3d": "volksberg-passot",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2400000
+  },
+  {
+    "brand": "Forde",
+    "model": "Mustan 1969",
+    "model3d": "forde-mustan-69",
+    "category": "classic",
+    "bodyType": "Klasik",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 12000000
+  },
+  {
+    "brand": "Pejo",
+    "model": "206",
+    "model3d": "pejo-206",
+    "category": "automobile",
+    "bodyType": "Hatchback",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 400000
+  },
+  {
+    "brand": "Pejo",
+    "model": "301",
+    "model3d": "pejo-301",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 800000
+  },
+  {
+    "brand": "Honva",
+    "model": "CBR1000",
+    "model3d": "honva-cbr1000",
+    "category": "motorcycle",
+    "bodyType": "Sport",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 1200000
+  },
+  {
+    "brand": "Sitron",
+    "model": "C3",
+    "model3d": "sitron-c3",
+    "category": "automobile",
+    "bodyType": "Hatchback",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 950000
+  },
+  {
+    "brand": "Skodo",
+    "model": "Oktavo",
+    "model3d": "skodo-oktavo",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1750000
+  },
+  {
+    "brand": "Volvi",
+    "model": "S60",
+    "model3d": "volvi-s60",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2400000
+  },
+  {
+    "brand": "Volvi",
+    "model": "XC60",
+    "model3d": "volvi-xc60",
+    "category": "suv",
+    "bodyType": "SUV",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 3600000
+  },
+  {
+    "brand": "Minor",
+    "model": "Coopor",
+    "model3d": "minor-coopor",
+    "category": "automobile",
+    "bodyType": "Hatchback",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 1900000
+  },
+  {
+    "brand": "Minor",
+    "model": "Coopor S Cabrio",
+    "model3d": "minor-coopor-s",
+    "category": "automobile",
+    "bodyType": "Cabrio",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2600000
+  },
+  {
+    "brand": "Dacyo",
+    "model": "Dustor",
+    "model3d": "dacyo-dustor",
+    "category": "suv",
+    "bodyType": "SUV",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 1350000
+  },
+  {
+    "brand": "Nisson",
+    "model": "Kaskay",
+    "model3d": "nisson-kaskay",
+    "category": "suv",
+    "bodyType": "SUV",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2100000
+  },
+  {
+    "brand": "Kya",
+    "model": "Sportag",
+    "model3d": "kya-sportag",
+    "category": "suv",
+    "bodyType": "SUV",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 2500000
+  },
+  {
+    "brand": "Mitsuba",
+    "model": "L200",
+    "model3d": "mitsuba-l200",
+    "category": "suv",
+    "bodyType": "Pickup",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 2400000
+  },
+  {
+    "brand": "Jipp",
+    "model": "Wranglor",
+    "model3d": "jipp-wranglor",
+    "category": "suv",
+    "bodyType": "SUV",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 4500000
+  },
+  {
+    "brand": "Masero",
+    "model": "Gibli",
+    "model3d": "masero-gibli",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 7000000
+  },
+  {
+    "brand": "Land Rovor",
+    "model": "Defendor",
+    "model3d": "landrovor-defendor",
+    "category": "suv",
+    "bodyType": "SUV",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 7500000
+  },
+  {
+    "brand": "Range Rovor",
+    "model": "Sport",
+    "model3d": "rangerovor-sport",
+    "category": "suv",
+    "bodyType": "SUV",
+    "defaultFuel": "Dizel",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 11000000
+  },
+  {
+    "brand": "Ferroni",
+    "model": "458",
+    "model3d": "ferroni-458",
+    "category": "automobile",
+    "bodyType": "Spor",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 28000000
+  },
+  {
+    "brand": "Ferroni",
+    "model": "F8",
+    "model3d": "ferroni-f8",
+    "category": "automobile",
+    "bodyType": "Spor",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 45000000
+  },
+  {
+    "brand": "Lamborni",
+    "model": "Huraco",
+    "model3d": "lamborni-huraco",
+    "category": "automobile",
+    "bodyType": "Spor",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 42000000
+  },
+  {
+    "brand": "Lamborni",
+    "model": "Aventor",
+    "model3d": "lamborni-aventor",
+    "category": "automobile",
+    "bodyType": "Spor",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 65000000
+  },
+  {
+    "brand": "Bugarti",
+    "model": "Charon",
+    "model3d": "bugarti-charon",
+    "category": "automobile",
+    "bodyType": "Spor",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 250000000
+  },
+  {
+    "brand": "Tovas",
+    "model": "Sahin",
+    "model3d": "tovas-sahin",
+    "category": "automobile",
+    "bodyType": "Sedan",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 300000
+  },
+  {
+    "brand": "Chevron",
+    "model": "Impalo 1967",
+    "model3d": "chevron-impalo-67",
+    "category": "classic",
+    "bodyType": "Klasik",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Otomatik",
+    "baseMarketValue": 4000000
+  },
+  {
+    "brand": "Dodgo",
+    "model": "Charjer 1970",
+    "model3d": "dodgo-charjer-70",
+    "category": "classic",
+    "bodyType": "Klasik",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 8000000
+  },
+  {
+    "brand": "Harvin",
+    "model": "Road King",
+    "model3d": "harvin-roadking",
+    "category": "motorcycle",
+    "bodyType": "Cruiser",
+    "defaultFuel": "Benzin",
+    "defaultTransmission": "Manuel",
+    "baseMarketValue": 1700000
   }
 ] as const;
