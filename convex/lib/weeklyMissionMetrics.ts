@@ -141,7 +141,14 @@ export async function recordWeeklyMissionTransaction(
   if (transaction.sellerType === 'player') sides.push({ type: 'sell', playerId: transaction.sellerId });
 
   for (const side of sides) {
-    const player = await ctx.db.get(side.playerId as Id<'players'>);
+    // buyerId/sellerId eski veya seed işlemlerde geçerli bir players Id olmayabilir
+    // (sistem string'i ya da farklı uzunlukta değer). normalizeId geçersizse null
+    // döner; doğrudan ctx.db.get çağırmak "Invalid ID length" fırlatıp TÜM
+    // processBackfill mutation'ını çökertir → backfill hiç tamamlanmaz → ödül
+    // talepleri kalıcı olarak "eşitleniyor" hatası verir. Bu yüzden önce doğrula.
+    const playerId = ctx.db.normalizeId('players', side.playerId);
+    if (!playerId) continue;
+    const player = await ctx.db.get(playerId);
     if (!player) continue;
     await recordPlayerSide(ctx, {
       playerId: player._id,
