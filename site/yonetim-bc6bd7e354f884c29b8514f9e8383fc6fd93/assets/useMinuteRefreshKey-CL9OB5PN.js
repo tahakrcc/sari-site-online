@@ -1,1 +1,0 @@
-import{r as t}from"./index-BeYicSbM.js";const e=6e4;function a(){const[r,o]=t.useState(()=>Math.floor(Date.now()/e));return t.useEffect(()=>{const n=setInterval(()=>o(Math.floor(Date.now()/e)),e);return()=>clearInterval(n)},[]),r}export{a as u};
