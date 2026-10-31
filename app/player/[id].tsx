@@ -1,5 +1,6 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
-import { useLocalSearchParams } from 'expo-router';
+import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, FlatList, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
@@ -7,16 +8,17 @@ import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { AppIcon } from '@/components/ui/AppIcon';
 import { ListingCard } from '@/components/ui/ListingCard';
 import { MarketHeader } from '@/components/ui/MarketHeader';
+import { ScreenState } from '@/components/ui/ScreenState';
 import { PlayerAvatar } from '@/components/ui/PlayerAvatar';
 import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
 import { ContentReportButton } from '@/components/ui/ReportDialog';
 import { colors, radius, spacing } from '@/constants/theme';
 import { reviewTagLabel } from '@/data/reputation';
-import { badgeById } from '@/data/badges';
+
 import { BadgeChip } from '@/components/ui/BadgeChip';
 import { confirmFollowToggle } from '@/lib/followConfirm';
 import { usePlayerReviews, usePublicProfile, useToggleBlockMutation, useToggleFollowMutation } from '@/hooks/api';
-import { useAllListings, useVehiclesByIds } from '@/hooks/useMarketData';
+import { useVehiclesByIds } from '@/hooks/useMarketData';
 import { useSellerListingsPaged } from '@/hooks/useMarketData';
 import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 import { MAX_SHOWCASE_VEHICLES } from '@/shared/showcase';
@@ -46,8 +48,12 @@ export default function PublicPlayerScreen() {
   const selectedShowcaseVehicle = showcaseVehicles.find((vehicle) => vehicle?.id === selectedShowcaseId)
     ?? showcaseVehicles[0];
 
+  if (id && profile === undefined) {
+    return <ScreenSafeArea style={styles.screen}><MarketHeader title="Satıcı Profili" compact onBack={() => router.back()} /><ScreenState kind="loading" title="Satıcı profili yükleniyor" /></ScreenSafeArea>;
+  }
+
   if (!profile) {
-    return <View style={styles.screen}><MarketHeader title="Satıcı Profili" compact onBack={() => router.back()} /><View style={styles.missing}><AppIcon name="shield" size={30} color={colors.subtle} /><Text style={styles.missingTitle}>Satıcı profili bulunamadı.</Text></View></View>;
+    return <ScreenSafeArea style={styles.screen}><MarketHeader title="Satıcı Profili" compact onBack={() => router.back()} /><View style={styles.missing}><AppIcon name="shield" size={30} color={colors.subtle} /><Text style={styles.missingTitle}>Satıcı profili bulunamadı.</Text></View></ScreenSafeArea>;
   }
 
   const successRate = profile.saleCount > 0 ? Math.round((profile.successfulSaleCount / profile.saleCount) * 100) : 0;
@@ -55,7 +61,7 @@ export default function PublicPlayerScreen() {
   const rating = profile.rating;
 
   if (!profile.isSelf && (profile.isBlocked || profile.blockedByProfile)) {
-    return <View style={styles.screen}>
+    return <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Satıcı Profili" compact onBack={() => router.back()} />
       <View style={styles.blockedState}>
         <AppIcon name="shield" size={36} color={colors.subtle} />
@@ -64,11 +70,13 @@ export default function PublicPlayerScreen() {
         {profile.isBlocked ? <Pressable onPress={() => toggleBlockPlayer({ targetPlayerId: profile.id as any }).catch((error) => Alert.alert('Engel kaldırılamadı', errorMessage(error)))} style={styles.unblockButton}><Text style={styles.unblockButtonText}>Engeli Kaldır</Text></Pressable> : null}
         <ContentReportButton targetType="profile" targetPlayerId={profile.id} style={styles.reportButton} textStyle={styles.reportButtonText} />
       </View>
-    </View>;
+    </ScreenSafeArea>;
   }
 
+  if (profile.gallery) return <Redirect href={`/gallery/${profile.id}`} />;
+
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Satıcı Profili" compact onBack={() => router.back()} />
 
       <FlatList
@@ -79,11 +87,13 @@ export default function PublicPlayerScreen() {
         ListHeaderComponent={
           <>
             <View style={styles.profileCard}>
-              <PlayerAvatar style={profile.avatarStyle} frame={profile.profileFrame} size={68} />
-              <View style={styles.identity}>
-                <View style={styles.nameRow}><Text style={styles.name}>{profile.displayName}</Text><BadgeChip badgeId={profile.equippedBadgeId} /></View>
-                <Text style={styles.username}>@{profile.username} · {profile.city}</Text>
-                <View style={styles.levelRow}><Text style={styles.level}>SEVİYE {profile.level}</Text><Text style={styles.levelTitle}>{profile.levelTitle}</Text></View>
+              <View style={styles.profileIdentityRow}>
+                <PlayerAvatar style={profile.avatarStyle} frame={profile.profileFrame} size={68} />
+                <View style={styles.identity}>
+                  <View style={styles.nameRow}><Text style={styles.name}>{profile.displayName}</Text><BadgeChip badgeId={profile.equippedBadgeId} /></View>
+                  <Text style={styles.username}>@{profile.username} · {profile.city}</Text>
+                  <View style={styles.levelRow}><Text style={styles.level}>SEVİYE {profile.level}</Text><Text style={styles.levelTitle}>{profile.levelTitle}</Text></View>
+                </View>
               </View>
               {!profile.isSelf && profile.role === 'player' ? <View style={styles.profileHeaderActions}>
                 <Pressable accessibilityLabel={isFollowing ? 'Takipten çık' : 'Takip et'} onPress={() => confirmFollowToggle(isFollowing, profile.displayName, () => toggleFollowPlayer({ targetPlayerId: profile.id as any }).catch((error) => Alert.alert('Takip işlemi başarısız', errorMessage(error))))} style={[styles.followButton, isFollowing && styles.followingButton]}>
@@ -153,7 +163,6 @@ export default function PublicPlayerScreen() {
                   <AppIcon name="verified" size={19} color={colors.success} />
                   <View style={styles.assuranceCopy}><Text style={styles.assuranceTitle}>Oyuncu pazar profili</Text><Text style={styles.assuranceText}>{rating.toFixed(1)} / 5 yıldız · {reviewCount} oyuncu değerlendirmesi · {followerCountForDisplay(profile.followerCount)} takipçi</Text></View>
                 </View>
-                {profile.gallery ? <Pressable accessibilityLabel={`${profile.gallery.name} galeri profilini aç`} onPress={() => router.push(`/gallery/${profile.id}`)} style={styles.galleryLink}><View style={styles.galleryLogo}><Text style={styles.galleryLogoText}>{profile.gallery.logoText ?? 'SA'}</Text></View><View style={styles.galleryCopy}><Text style={styles.galleryTitle}>{profile.gallery.name}</Text><Text style={styles.galleryText}>Galeri profili, vitrin ve aktif ilanlar</Text></View><AppIcon name="right" size={15} color={colors.subtle} /></Pressable> : null}
               </>
             )}
 
@@ -229,7 +238,7 @@ export default function PublicPlayerScreen() {
           profile.role === 'player' ? <EmptyRow text="Bu satıcının aktif ilanı bulunmuyor." /> : null
         }
       />
-    </View>
+    </ScreenSafeArea>
   );
 }
 
@@ -248,15 +257,16 @@ function EmptyRow({ text }: { text: string }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { paddingBottom: spacing.xxxl },
-  profileCard: { position: 'relative', zIndex: 4, flexDirection: 'row', alignItems: 'center', padding: spacing.lg, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+  profileCard: { position: 'relative', zIndex: 4, padding: spacing.lg, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+  profileIdentityRow: { flexDirection: 'row', alignItems: 'center' },
   avatarFrame: { width: 62, height: 62, padding: 3, borderRadius: radius.md, borderWidth: 1, borderColor: '#C7D5DC' },
   goldFrame: { borderColor: '#B59017', backgroundColor: '#FFF8D8' },
   silverFrame: { borderColor: '#8B9AA2', backgroundColor: '#F2F5F6' },
   avatar: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EDF3F6' },
   avatarText: { color: colors.brandBlueDark, fontSize: 17, fontWeight: '800' },
-  identity: { flex: 1, marginLeft: spacing.md },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  name: { color: colors.ink, fontSize: 16, fontWeight: '800' },
+  identity: { flex: 1, minWidth: 0, marginLeft: spacing.md },
+  nameRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 },
+  name: { color: colors.ink, fontSize: 16, fontWeight: '800', flexShrink: 1 },
   username: { color: colors.muted, fontSize: 9, marginTop: 4 },
   levelRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: spacing.sm },
   level: { color: colors.ink, fontSize: 7, fontWeight: '900', backgroundColor: colors.primary, paddingHorizontal: 6, paddingVertical: 3 },
@@ -265,7 +275,7 @@ const styles = StyleSheet.create({
   followingButton: { backgroundColor: colors.surface },
   followText: { color: colors.surface, fontSize: 9, fontWeight: '800' },
   followingText: { color: colors.brandBlue },
-  profileHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  profileHeaderActions: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', gap: 6, marginTop: spacing.md },
   blockedState: { margin: spacing.lg, padding: spacing.xl, alignItems: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   blockedTitle: { color: colors.ink, fontSize: 16, fontWeight: '900', marginTop: spacing.md },
   blockedText: { color: colors.muted, fontSize: 10, lineHeight: 16, textAlign: 'center', marginTop: spacing.sm },

@@ -143,15 +143,23 @@ async function verifyGoogle(purchaseToken: string, productId: string, accountTok
   assertGooglePurchaseFields(body, productId, accountToken);
   return { productId, externalTransactionId: `google:${await sha256(purchaseToken)}`, environment: record(body.testPurchaseContext) ? 'test' : 'production' };
 }
-async function consumeGoogle(productId: string, purchaseToken: string, accessToken: string): Promise<boolean> {
+export async function consumeGoogle(productId: string, purchaseToken: string, accessToken: string): Promise<boolean> {
   const response = await fetchWithPolicy(`https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${APP_BUNDLE_ID}/purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}:consume`, { method: 'POST', headers: { Authorization: `Bearer ${accessToken}` } });
-  return response.ok || response.status === 409;
+  if (response.ok) return true;
+  const check = await fetchWithPolicy(`https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${APP_BUNDLE_ID}/purchases/productsv2/tokens/${encodeURIComponent(purchaseToken)}`, { headers: { Authorization: `Bearer ${accessToken}` } });
+  const body = record(await json(check));
+  const lines = Array.isArray(body?.productLineItem) ? body.productLineItem : [];
+  if (check.ok && lines.length === 1 && textField(record(lines[0]), 'productId') === productId
+    && textField(record(record(lines[0])?.productOfferDetails), 'consumptionState') === 'CONSUMPTION_STATE_CONSUMED') return true;
+  if ([400, 404, 410].includes(response.status) && [400, 404, 410].includes(check.status)) throw new GoogleFinalizationRejected();
+  return false;
 }
 
 export const verifyAndGrantPurchase = action({
   args: { platform: platformValidator, productId: v.string(), transactionId: v.optional(v.string()), purchaseToken: v.string() },
   returns: v.union(
     v.object({ outcome: v.literal('granted'), duplicate: v.boolean(), balance: v.number(), coins: v.number(), bonusPromotionCount: v.number(), serverFinalized: v.boolean() }),
+    v.object({ outcome: v.literal('refunded') }),
     v.object({ outcome: v.literal('stale_sandbox_transaction') }),
     v.object({ outcome: v.literal('account_mismatch_pending') }),
   ),
@@ -185,12 +193,14 @@ export const verifyAndGrantPurchase = action({
       }
     }
     else { accessToken = await googleAccessToken(); verified = await verifyGoogle(args.purchaseToken, args.productId, actor.accountToken, accessToken); }
-    const granted: { duplicate: boolean; balance: number; coins: number; bonusPromotionCount: number } = await ctx.runMutation(internal.store.grantVerifiedPurchase, { playerId: actor.playerId, platform: args.platform, productId: verified.productId, externalTransactionId: verified.externalTransactionId, tokenFingerprint, environment: verified.environment, serverFinalizationRequired: args.platform === 'android' });
-    if (args.platform === 'ios') return { outcome: 'granted' as const, ...granted, serverFinalized: true };
+    const granted: { duplicate: boolean; refunded: boolean; balance: number; coins: number; bonusPromotionCount: number } = await ctx.runMutation(internal.store.grantVerifiedPurchase, { playerId: actor.playerId, platform: args.platform, productId: verified.productId, externalTransactionId: verified.externalTransactionId, tokenFingerprint, environment: verified.environment, serverFinalizationRequired: args.platform === 'android', googlePurchaseToken: args.platform === 'android' ? args.purchaseToken : undefined });
+    if (granted.refunded) return { outcome: 'refunded' as const };
+    const { refunded: _refunded, ...credit } = granted;
+    if (args.platform === 'ios') return { outcome: 'granted' as const, ...credit, serverFinalized: true };
     let serverFinalized = false;
     try { serverFinalized = await consumeGoogle(args.productId, args.purchaseToken, accessToken!); } catch { /* persisted below */ }
     await ctx.runMutation(internal.store.markServerFinalization, { externalTransactionId: verified.externalTransactionId, completed: serverFinalized, errorCode: serverFinalized ? undefined : 'consume_failed' });
-    return { outcome: 'granted' as const, ...granted, serverFinalized };
+    return { outcome: 'granted' as const, ...credit, serverFinalized };
   },
 });
 
@@ -225,5 +235,21 @@ export const reconcileGoogleVoidedPurchases = internalAction({
     const nextPageToken = textField(record(body.tokenPagination), 'nextPageToken');
     if (nextPageToken && nextPageToken.length <= 1_000) await ctx.scheduler.runAfter(0, reconcileGoogleVoidsRef, { pageToken: nextPageToken });
     return { processed, hasMore: Boolean(nextPageToken) };
+  },
+});
+
+class GoogleFinalizationRejected extends Error {}
+
+export const retryGoogleFinalization = internalAction({
+  args: { externalTransactionId: v.string() }, returns: v.null(),
+  handler: async (ctx, args) => {
+    const claim = await ctx.runMutation(internal.store.claimFinalization, args);
+    if (!claim) return null;
+    let completed = false;
+    let permanent = false;
+    try { completed = await consumeGoogle(claim.productId, claim.purchaseToken, await googleAccessToken()); }
+    catch (error) { permanent = error instanceof GoogleFinalizationRejected; }
+    await ctx.runMutation(internal.store.finishFinalizationAttempt, { ...args, attempt: claim.attempt, completed, permanent });
+    return null;
   },
 });

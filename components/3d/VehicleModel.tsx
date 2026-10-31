@@ -3,25 +3,7 @@ import * as THREE from 'three';
 import { useGLTF } from '@react-three/drei/native';
 
 import { acquireModel, releaseModel } from '@/lib/gltfCache';
-
-// Varsayılan hedef araç uzunluğu (dünya birimi). Kategori verilmezse bu kullanılır.
-const TARGET_FOOTPRINT = 4.2;
-
-// Kategoriye göre gerçekçi ayak izi: motosiklet arabadan küçük, SUV/karavan/tekne
-// daha büyük görünür. Tüm modelleri tek boya sıkıştırmak "araba motordan küçük"
-// algısına yol açıyordu; gerçek boyut oranlarını korumak için kategori ölçeği.
-const CATEGORY_FOOTPRINT: Record<string, number> = {
-  motorcycle: 2.3,
-  atv: 3.0,
-  utv: 3.3,
-  automobile: 4.2,
-  electric: 4.2,
-  classic: 4.2,
-  suv: 4.9,
-  commercial: 5.5,
-  caravan: 6.2,
-  marine: 6.8,
-};
+import { vehicleDisplayScale } from '@/shared/vehicleFootprint';
 
 type Props = {
   // Yüklemeye hazır kaynak (yerel dosya URI'si veya remote URL). Canvas dışında çözülür.
@@ -97,8 +79,7 @@ export function VehicleModel({ source, category, headingOffset = 0, condition = 
 
     const center = box.getCenter(new THREE.Vector3());
     const footprint = Math.max(size.x, size.z) || 1;
-    const target = (category && CATEGORY_FOOTPRINT[category]) || TARGET_FOOTPRINT;
-    const scale = target / footprint;
+    const scale = vehicleDisplayScale(category, footprint, size.y);
 
     const group = new THREE.Group();
     clone.scale.setScalar(scale);

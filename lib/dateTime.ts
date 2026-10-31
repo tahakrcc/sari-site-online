@@ -30,3 +30,14 @@ export function formatRelativeTime(realMs: number, nowMs = Date.now()) {
   const days = Math.floor(hours / 24);
   return `${days} gün önce`;
 }
+
+/** İlan kartındaki tarihi kayıt anında dondurulmuş etiketten değil yayın zamanından gösterir. */
+export function formatListingPublishedAt(publishedAt?: string, fallback = ''): string {
+  if (!publishedAt) return fallback;
+  const timestamp = Date.parse(publishedAt);
+  if (!Number.isFinite(timestamp)) return fallback;
+  return new Intl.DateTimeFormat(runtimeLocaleTag(), {
+    day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
+    timeZone: 'Europe/Istanbul',
+  }).format(timestamp);
+}

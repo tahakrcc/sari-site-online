@@ -48,6 +48,7 @@ export type Vehicle = {
   serialNumber?: string;
   specialName?: string;
   collectionKey?: string;
+  collectibleOnly?: boolean;
   editionNumber?: number;
   editionSize?: number;
   createdAt: string;
@@ -75,6 +76,8 @@ export type VehiclePrivateCondition = {
   paintedParts: BodyPartId[];
   replacedParts: BodyPartId[];
   damageRecord: number;
+  damageRecordKnown?: boolean;
+  permanentHistory?: import('../shared/vehicleHistory').PermanentVehicleHistory;
   airbagStatus: 'original' | 'deployed' | 'repaired';
   mileageVerified: boolean;
   overallPercent: number;

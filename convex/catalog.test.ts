@@ -19,7 +19,7 @@ function player(userId: Id<'users'>, role: 'admin' | 'player') {
 }
 
 describe('admin vehicle catalog', () => {
-  it('requires admin, prevents duplicates, supports edit and safely removes an unused model file', async () => {
+  it('requires admin, prevents duplicates, supports edit and archives an unused model file for old quiz sessions', async () => {
     const t = convexTest(schema, modules);
     const adminUserId = await t.run((ctx) => ctx.db.insert('users', { email: 'admin' }));
     const playerUserId = await t.run((ctx) => ctx.db.insert('users', { email: 'player' }));
@@ -44,6 +44,9 @@ describe('admin vehicle catalog', () => {
 
     await expect(regular.mutation(api.catalog.addModel, draft)).rejects.toThrow('admin');
     const id = await admin.mutation(api.catalog.addModel, draft);
+    const album = await regular.query(api.vehicleAlbum.overview, {});
+    expect(album.total).toBe(59);
+    expect(album.expansion.models).toMatchObject([{ key: 'test-car', volumeId: 'road-v2', state: 'locked' }]);
     await expect(admin.mutation(api.catalog.addModel, { ...draft, brand: 'test', model: 'car' })).rejects.toThrow('zaten');
     await admin.mutation(api.catalog.addModel, { ...draft, id, model: 'Car Plus', baseMarketValue: 1_200_000 });
 
@@ -53,11 +56,29 @@ describe('admin vehicle catalog', () => {
     expect(rows.page).toHaveLength(1);
     expect(rows.page[0]).toMatchObject({ model: 'Car Plus', optimizedSize: 3, optimization: 'gltf-transform:webp-1024:no-draco' });
 
-    await expect(admin.mutation(api.catalog.removeModel, { id })).resolves.toEqual({ removed: true, modelFileRemoved: true });
+    const albumEntryId = await t.run(async ctx => {
+      const albumOwner = await ctx.db.query('players').withIndex('by_user', q => q.eq('userId', playerUserId)).unique();
+      if (!albumOwner) throw new Error('Test oyuncusu bulunamadı.');
+      return ctx.db.insert('vehicleAlbumEntries', {
+        playerId: albumOwner._id, volumeId: 'road-v2', modelKey: 'test-car',
+        vehicleGameId: 'album-car', acquiredAt: 1, state: 'pending',
+      });
+    });
+    await expect(admin.mutation(api.catalog.removeModel, { id })).rejects.toThrow('Albümde kazanılmış model');
+    const alternateModelId = await t.run(ctx => ctx.db.insert('vehicleModels', {
+      slug: 'test-car-alt', storageId, originalSize: 10, optimizedSize: 3,
+      optimization: 'gltf-transform:webp-1024:no-draco', updatedAt: Date.now(),
+    }));
+    await expect(admin.mutation(api.catalog.addModel, { ...draft, id, model: 'Car Plus', model3d: 'test-car-alt' }))
+      .rejects.toThrow('Albümde kazanılmış model');
+    await t.run(async ctx => { await ctx.db.delete(albumEntryId); await ctx.db.delete(alternateModelId); });
+
+    await expect(admin.mutation(api.catalog.removeModel, { id })).resolves.toEqual({ removed: true, modelFileRemoved: false });
     await t.run(async (ctx) => {
       expect(await ctx.db.query('vehicleCatalog').collect()).toHaveLength(0);
       expect(await ctx.db.query('vehicleModels').collect()).toHaveLength(0);
-      expect(await ctx.db.system.get('_storage', storageId)).toBeNull();
+      expect(await ctx.db.system.get('_storage', storageId)).not.toBeNull();
+      expect(await ctx.db.query('vehicleModelVersions').withIndex('by_storageId', q => q.eq('storageId', storageId)).first()).not.toBeNull();
     });
   });
 

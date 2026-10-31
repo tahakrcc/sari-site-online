@@ -1,12 +1,12 @@
+import { mutation } from './functions';
 import { v } from 'convex/values';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
-import { query, mutation, QueryCtx, MutationCtx } from './_generated/server';
-import type { Id } from './_generated/dataModel';
+import { query, QueryCtx, MutationCtx } from './_generated/server';
 import { currentPlayer, requirePlayer } from './lib/players';
 import { toClientVehicle, resolveVehiclePhotos } from './lib/mappers';
 import { blockedPlayerIds } from './lib/blocks';
 import { incrementMarketCount, setListingStatus } from "./lib/aggregations";
-import { BODY_PARTS, synthesizeCondition } from './lib/inspection';
+import { synthesizeCondition } from './lib/inspection';
 import { updateSystemStats } from './lib/systemStats';
 import {
   inferLegacyPartDamage,
@@ -17,13 +17,18 @@ import {
   totalLossRepairChance,
 } from './lib/vehicleDamage';
 import { vehiclePartIds } from '../shared/vehicleParts';
+import { checkAchievements } from './lib/achievements';
+import { setGalleryPlacement } from './lib/galleryPlacement';
 import { MAX_SHOWCASE_VEHICLES } from '../shared/showcase';
 import { SCRAP_ECONOMY } from '../shared/economyConfig';
 import { clientVehicleValidator } from './lib/clientValidators';
 import { buildListingSearchTokens, normalizeSearchText } from '../shared/search';
-import { vehicleMatchesRequest } from './buyRequests';
-import { availabilityEligibility, markVehicleScrapHistory, setVehicleConditionAvailability } from './lib/vehicleAvailability';
+import { wantedVehicleKey } from '../shared/wantedMatching';
+import { buyRequestExpiry, vehicleMatchesRequest } from './buyRequests';
+import { assertNoBrokerageSaleLock, availabilityEligibility, markVehicleScrapHistory, setVehicleConditionAvailability } from './lib/vehicleAvailability';
 import { insertTransactionWithMetrics, patchPlayerWithMetrics, recordVehicleOwnerTypeChange, recordVehicleOwnershipChange } from './lib/metrics';
+import { availableBalance } from './lib/balance';
+import { recordBrokerageRepair } from './lib/brokerageCosts';
 import { recordOwnershipTransition } from './lib/vehicleOwnershipEvents';
 
 const damageClassValidator = v.union(
@@ -74,12 +79,13 @@ async function currentDamageClass(
 const LIST_LIMIT = 250;
 
 function isPartsOnlyDamage(condition: {
+  drivability?: 'drivable' | 'requires_repair' | 'scrap';
   damageVersion?: number;
   repairAttemptVersion?: number;
   repairAttemptOutcome?: 'success' | 'failed';
 }) {
-  return condition.repairAttemptOutcome === 'failed'
-    && condition.repairAttemptVersion === (condition.damageVersion ?? 0);
+  return condition.drivability === 'scrap' || (condition.repairAttemptOutcome === 'failed'
+    && condition.repairAttemptVersion === (condition.damageVersion ?? 0));
 }
 
 export function effectiveRepairCost(
@@ -113,7 +119,7 @@ export const collectibles = query({
     const visible = candidates
       .filter((vehicle) => vehicle.ownerType === 'system' || !blockedIds.has(vehicle.ownerId));
     const photos = await resolveVehiclePhotos(ctx, visible);
-    return visible.map((vehicle) => toClientVehicle(vehicle, photos.get(vehicle.gameId)));
+    return visible.map((vehicle) => toClientVehicle(vehicle, photos.get(vehicle.gameId), player?._id));
   },
 });
 
@@ -129,7 +135,7 @@ export const get = query({
     const player = await currentPlayer(ctx);
     if (player && vehicle.ownerType === 'player' && (await blockedPlayerIds(ctx, player._id, [vehicle.ownerId])).has(vehicle.ownerId)) return null;
     const photos = await resolveVehiclePhotos(ctx, [vehicle]);
-    return toClientVehicle(vehicle, photos.get(vehicle.gameId));
+    return toClientVehicle(vehicle, photos.get(vehicle.gameId), player?._id);
   },
 });
 
@@ -150,7 +156,7 @@ export const byGameIds = query({
       vehicle && !vehicle.deletionArchiveState && (vehicle.ownerType === 'system' || !blockedIds.has(vehicle.ownerId)),
     ));
     const photos = await resolveVehiclePhotos(ctx, visible);
-    return visible.map((vehicle) => toClientVehicle(vehicle, photos.get(vehicle.gameId)));
+    return visible.map((vehicle) => toClientVehicle(vehicle, photos.get(vehicle.gameId), player?._id));
   },
 });
 
@@ -169,14 +175,14 @@ export const byGameIdsBatch = query({
       vehicle && !vehicle.deletionArchiveState && (vehicle.ownerType === 'system' || !blockedIds.has(vehicle.ownerId)),
     ));
     const photos = await resolveVehiclePhotos(ctx, visible);
-    return visible.map((vehicle) => toClientVehicle(vehicle, photos.get(vehicle.gameId)));
+    return visible.map((vehicle) => toClientVehicle(vehicle, photos.get(vehicle.gameId), player?._id));
   },
 });
 
 // Vitrine konulan aracın sahibine özel stüdyo pozunu kaydeder. Fotoğraf, ilan
 // foto akışıyla aynı doğrulama boru hattından (listingMediaUploads) geçmiş olmalıdır.
 export const setShowcasePhoto = mutation({
-  args: { vehicleGameId: v.string(), storageId: v.id('_storage') },
+  args: { vehicleGameId: v.string(), storageId: v.id('_storage'), addToShowcase: v.optional(v.boolean()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
@@ -184,17 +190,25 @@ export const setShowcasePhoto = mutation({
       .query('vehicles')
       .withIndex('by_gameId', (q) => q.eq('gameId', args.vehicleGameId))
       .unique();
-    if (!vehicle || vehicle.ownerId !== player._id) {
+    if (!vehicle || vehicle.ownerType !== 'player' || vehicle.ownerId !== player._id || vehicle.deletionArchiveState) {
       throw new Error('Yalnızca sahip olduğunuz aracın vitrin fotoğrafını değiştirebilirsiniz.');
+    }
+    const selected = player.showcaseVehicleIds.includes(args.vehicleGameId);
+    if (args.addToShowcase && !selected && player.showcaseVehicleIds.length >= MAX_SHOWCASE_VEHICLES) {
+      throw new Error(`Vitrinde en fazla ${MAX_SHOWCASE_VEHICLES} araç olabilir.`);
     }
     const upload = await ctx.db
       .query('listingMediaUploads')
       .withIndex('by_storage', (q) => q.eq('storageId', args.storageId))
       .unique();
-    if (!upload || upload.playerId !== player._id || upload.claimedAt) {
+    if (!upload || upload.playerId !== player._id || (upload.claimedAt && vehicle.showcasePhotoStorageId !== args.storageId)) {
       throw new Error('Vitrin fotoğrafı doğrulanamadı veya daha önce kullanılmış.');
     }
-    await ctx.db.patch(upload._id, { claimedAt: Date.now(), cleanupAt: undefined });
+    if (args.addToShowcase && !selected) {
+      await setGalleryPlacement(ctx, player, vehicle, 'showcase');
+      await checkAchievements(ctx, player._id);
+    }
+    await ctx.db.patch(upload._id, { claimedAt: upload.claimedAt ?? Date.now(), cleanupAt: undefined });
     // Önceki vitrin fotosunun depolama kaydını temizle (yalnızca bu araca aitse).
     const previous = vehicle.showcasePhotoStorageId;
     await ctx.db.patch(vehicle._id, { showcasePhotoStorageId: args.storageId });
@@ -202,18 +216,6 @@ export const setShowcasePhoto = mutation({
       await ctx.storage.delete(previous).catch(() => undefined);
     }
     return null;
-  },
-});
-
-export const eventsPaged = query({
-  args: { vehicleGameId: v.string(), paginationOpts: paginationOptsValidator },
-  returns: paginationResultValidator(vehicleEventValidator),
-  handler: async (ctx, args) => {
-    return await ctx.db
-      .query('vehicleEvents')
-      .withIndex('by_vehicle', (q) => q.eq('vehicleGameId', args.vehicleGameId))
-      .order('desc')
-      .paginate(args.paginationOpts);
   },
 });
 
@@ -298,17 +300,40 @@ export const isOwnedByMe = query({
 export const minePaged = query({
   args: {
     paginationOpts: paginationOptsValidator,
-    query: v.optional(v.string())
+    query: v.optional(v.string()),
+    wantedRequestId: v.optional(v.id('wantedRequests')),
   },
   returns: paginationResultValidator(clientVehicleValidator),
   handler: async (ctx, args) => {
     const player = await currentPlayer(ctx);
     if (!player) return { page: [], isDone: true, continueCursor: '' };
 
+    const wantedRequest = args.wantedRequestId ? await ctx.db.get(args.wantedRequestId) : null;
+    if (args.wantedRequestId && (!wantedRequest || wantedRequest.status !== 'active' || wantedRequest.buyerId === player._id)) {
+      return { page: [], isDone: true, continueCursor: '' };
+    }
+
     // Arama sayfalamadan ÖNCE sunucuda uygulanır: 10.000 araçlı garajda bile
     // "boş ara sayfalar" oluşmaz, istemci tüm garajı taramak zorunda kalmaz.
     const search = args.query?.trim();
-    const result = search
+    const wantedMatchReady = wantedRequest
+      ? (await ctx.db.query('systemMetrics').withIndex('by_key', q => q.eq('key', 'global')).unique())?.wantedMatchReadyAt !== undefined
+      : false;
+    const result = wantedRequest
+      ? wantedMatchReady ? await ctx.db
+          .query('vehicles')
+          .withIndex('by_owner_wantedMatchKey', (q) => q.eq('ownerId', player._id)
+            .eq('deletionArchiveState', undefined)
+            .eq('wantedMatchKey', wantedVehicleKey(wantedRequest.brand, wantedRequest.model)))
+          .order('desc')
+          .paginate(args.paginationOpts)
+        : await ctx.db
+          .query('vehicles')
+          .withIndex('by_owner_deletionArchiveState', (q) => q.eq('ownerId', player._id)
+            .eq('deletionArchiveState', undefined))
+          .order('desc')
+          .paginate(args.paginationOpts)
+      : search
       ? await ctx.db
           .query('vehicles')
           .withSearchIndex('search_owner', (q) =>
@@ -320,11 +345,14 @@ export const minePaged = query({
           .order('desc')
           .paginate(args.paginationOpts);
 
-    const photos = await resolveVehiclePhotos(ctx, result.page);
+    const matchingVehicles = wantedRequest && !wantedMatchReady
+      ? result.page.filter((vehicle) => wantedVehicleKey(vehicle.brand, vehicle.model) === wantedVehicleKey(wantedRequest.brand, wantedRequest.model))
+      : result.page;
+    const photos = await resolveVehiclePhotos(ctx, matchingVehicles);
 
     const now = Date.now();
-    const page = result.page.map((vehicle) => {
-      const clientVehicle = toClientVehicle(vehicle, photos.get(vehicle.gameId));
+    const page = matchingVehicles.map((vehicle) => {
+      const clientVehicle = toClientVehicle(vehicle, photos.get(vehicle.gameId), player?._id);
       const eligibility = availabilityEligibility(vehicle, now);
       const listingEligibility = eligibility;
       const availability = vehicle.availability;
@@ -365,7 +393,7 @@ export const mineGallerySaleCandidatesPaged = query({
     if (!player) return { page: [], isDone: true, continueCursor: '' };
 
     const request = args.buyRequestId ? await ctx.db.get(args.buyRequestId) : null;
-    const validRequest = request && request.status === 'active'
+    const validRequest = request && request.status === 'active' && buyRequestExpiry(request) > Date.now() && request.galleryOwnerId !== player._id
       ? request
       : null;
     // Metin araması sayfalamadan önce arama indeksiyle uygulanır; alım-talebi
@@ -402,7 +430,7 @@ export const mineGallerySaleCandidatesPaged = query({
         const state = vehicle.availability;
         const hasDeal = availabilityEligibility(vehicle, now) === 'gallery_deal';
         return {
-          ...toClientVehicle(vehicle, photos.get(vehicle.gameId)),
+          ...toClientVehicle(vehicle, photos.get(vehicle.gameId), player?._id),
           listingEligibility: hasDeal ? 'gallery_deal' as const : 'eligible' as const,
           activeGalleryDeal: hasDeal && state?.activeGalleryDealId && state.activeGalleryName
             && state.activeGalleryStatus && state.activeGalleryMode && state.activeGalleryPrice !== undefined ? {
@@ -431,7 +459,7 @@ export const mySpecialVehicles = query({
     ));
     const vehicles = groups.flat().filter((vehicle) => !vehicle.deletionArchiveState);
     const photos = await resolveVehiclePhotos(ctx, vehicles);
-    return vehicles.map((vehicle) => toClientVehicle(vehicle, photos.get(vehicle.gameId)));
+    return vehicles.map((vehicle) => toClientVehicle(vehicle, photos.get(vehicle.gameId), player?._id));
   },
 });
 
@@ -443,6 +471,7 @@ export const myDeclarationDefaults = query({
     vehicleGameId: v.string(),
     bodyParts: v.record(v.string(), v.string()),
     damageRecordClaim: v.number(),
+    damageRecordKnown: v.optional(v.boolean()),
     repairCost: v.number(),
     damageClass: damageClassValidator,
     repairSuccessChance: v.number(),
@@ -486,6 +515,7 @@ export const myDeclarationDefaults = query({
       vehicleGameId: vehicle.gameId,
       bodyParts,
       damageRecordClaim: condition.damageRecord,
+      damageRecordKnown: 'damageRecordKnown' in condition ? condition.damageRecordKnown : undefined,
       repairCost: condition.damagedParts?.length
         ? effectiveRepairCost(vehicle, condition.repairCost)
         : 0,
@@ -518,6 +548,7 @@ export const repairVehicle = mutation({
   ),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
+    await assertNoBrokerageSaleLock(ctx, args.vehicleGameId);
     const vehicle = await ctx.db
       .query('vehicles')
       .withIndex('by_gameId', (q) => q.eq('gameId', args.vehicleGameId))
@@ -526,7 +557,6 @@ export const repairVehicle = mutation({
     if (!vehicle || vehicle.ownerType !== 'player' || vehicle.ownerId !== player._id) {
       throw new Error('Araca sahip değilsiniz.');
     }
-
     const condition = await ctx.db
       .query('vehicleConditions')
       .withIndex('by_vehicle', (q) => q.eq('vehicleGameId', vehicle.gameId))
@@ -535,10 +565,11 @@ export const repairVehicle = mutation({
     if (!condition || !condition.damagedParts || condition.damagedParts.length === 0) {
       throw new Error('Araçta tamir edilecek hasar yok.');
     }
+    if (condition.drivability === 'scrap') throw new Error('Bu araç yalnızca parça olarak değerlendirilebilir.');
 
     const cost = effectiveRepairCost(vehicle, condition.repairCost);
 
-    if (player.balance < cost) {
+    if (availableBalance(player) < cost) {
       throw new Error(`Tamir ücreti olan ${cost.toLocaleString('tr-TR')} TL için bakiyeniz yetersiz.`);
     }
 
@@ -558,6 +589,7 @@ export const repairVehicle = mutation({
 
     if (damageClass === 'total_loss' && deterministicRepairRoll(vehicle.gameId, damageVersion) >= successChance) {
       const diagnosticFee = Math.max(1, Math.round(cost * 0.1));
+      await recordBrokerageRepair(ctx, vehicle.gameId, player._id, diagnosticFee);
       await patchPlayerWithMetrics(ctx, player, { balance: player.balance - diagnosticFee });
       await ctx.db.patch(condition._id, {
         repairAttemptVersion: damageVersion,
@@ -583,6 +615,7 @@ export const repairVehicle = mutation({
     }
 
     // Bakiyeden düş
+    await recordBrokerageRepair(ctx, vehicle.gameId, player._id, cost);
     await patchPlayerWithMetrics(ctx, player, { balance: player.balance - cost });
 
     const localPainted = new Set(condition.localPaintedParts ?? []);
@@ -627,6 +660,9 @@ export const repairVehicle = mutation({
       damageSeverityByPart: {},
       repairCost: 0,
       damageClass: 'none',
+      ...(condition.structuralCondition === 'damaged' ? { structuralCondition: 'repaired' as const } : {}),
+      ...(condition.permanentHistory && condition.airbagStatus === 'deployed' ? { airbagStatus: 'repaired' } : {}),
+      ...(condition.drivability === 'requires_repair' ? { drivability: 'drivable' as const } : {}),
       repairAttemptVersion: damageVersion,
       repairAttemptOutcome: 'success',
       scrapOffer: undefined,
@@ -731,6 +767,8 @@ export const scrapVehicle = mutation({
     if (!vehicle || vehicle.ownerType !== 'player' || vehicle.ownerId !== player._id) {
       throw new Error('Araca sahip değilsiniz.');
     }
+    await assertNoBrokerageSaleLock(ctx, vehicle.gameId);
+    if (vehicle.collectibleOnly) throw new Error('Koleksiyonluk araç hurdalığa satılamaz.');
 
     const condition = await ctx.db
       .query('vehicleConditions')
@@ -769,6 +807,7 @@ export const scrapVehicle = mutation({
       buyerType: 'system', buyerId: scrapOwnerId, buyerName: scrapOwnerName,
       sellerType: 'player', sellerId: player._id, sellerName: player.displayName,
       price: scrapPrice, source: 'scrap',
+      sellerAccounting: { acquisition: vehicle.lastSalePrice, saleFees: 0, proceeds: scrapPrice, margin: scrapPrice - vehicle.lastSalePrice },
       scrapDisposition: partsOnly ? 'parts' : 'resale',
       vehicleTitle: `${vehicle.brand} ${vehicle.model} ${vehicle.trim}`,
       vehicleBrand: vehicle.brand,
@@ -912,6 +951,13 @@ export const scrapVehicle = mutation({
   }
 });
 
+// Backward-compatible empty response for builds containing the removed history tab.
+export const eventsPaged = query({
+  args: { vehicleGameId: v.string(), paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(vehicleEventValidator),
+  handler: async () => ({ page: [], isDone: true, continueCursor: '' }),
+});
+
 export const myVehicleEventsPaged = query({
   args: { paginationOpts: paginationOptsValidator },
   returns: paginationResultValidator(vehicleEventValidator.extend({
@@ -971,8 +1017,8 @@ export const myVehicleEventsPaged = query({
     const eventsWithContext = [];
     for (const ev of eventResult.page) {
       const v = vehicleMap.get(ev.vehicleGameId);
-      if (!v || hiddenEventIds.has(ev._id)) continue;
-      const clientV = toClientVehicle(v, photos.get(v.gameId));
+      if (!v || v.ownerId !== player._id || v.deletionArchiveState || hiddenEventIds.has(ev._id)) continue;
+      const clientV = toClientVehicle(v, photos.get(v.gameId), player._id);
       const cond = conditionMap.get(v.gameId);
       const isDamaged = cond && cond.damagedParts && cond.damagedParts.length > 0;
       const rawRepairCost = cond?.repairCost || 0;
@@ -1060,6 +1106,7 @@ export const getVehicleScrapInfo = query({
     damagedParts: v.array(v.string()),
     bodyParts: v.record(v.string(), v.string()),
     damageRecord: v.number(),
+    damageRecordKnown: v.optional(v.boolean()),
     repairCost: v.number(),
     scrapOffer: v.union(v.number(), v.null()),
     baseScrapPrice: v.number(),
@@ -1091,7 +1138,7 @@ export const getVehicleScrapInfo = query({
     if (damageClass !== 'heavy' && damageClass !== 'total_loss') return null;
 
     const photos = await resolveVehiclePhotos(ctx, [vehicle]);
-    const clientV = toClientVehicle(vehicle, photos.get(vehicle.gameId));
+    const clientV = toClientVehicle(vehicle, photos.get(vehicle.gameId), player?._id);
 
     return {
       vehicle: clientV,
@@ -1106,6 +1153,7 @@ export const getVehicleScrapInfo = query({
         return parts;
       })(),
       damageRecord: condition.damageRecord,
+      damageRecordKnown: condition.damageRecordKnown,
       repairCost: effectiveRepairCost(vehicle, condition.repairCost),
       scrapOffer: condition.scrapOffer || null,
       baseScrapPrice: isPartsOnlyDamage(condition)

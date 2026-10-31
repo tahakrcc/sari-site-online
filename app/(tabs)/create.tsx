@@ -1,18 +1,13 @@
+import { AppModal as Modal } from '@/components/ui/AppModal';
+import { PhotoThumbnail } from '@/components/vehicle/PhotoThumbnail';
+import { retryablePhotoUpload } from '@/lib/retryablePhotoUpload';
 import { useSafeRouter } from '@/lib/navigation';
 import { runtimeLocaleTag } from "@/lib/runtimeLocale";
 
 import { useLocalSearchParams } from "expo-router";
-import { lazy, Suspense, memo, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  FlatList,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-  Image,
-} from "react-native";
+import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useConvex, usePaginatedQuery } from 'convex/react';
+import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 import { LocalizedTextInput as TextInput } from "@/components/ui/LocalizedTextInput";
 import { LocalizedAlert as Alert } from "@/lib/localizedAlert";
@@ -34,18 +29,20 @@ import { BodyPartStatus, createOriginalBodyCondition } from "@/types/market";
 import { Vehicle } from "@/types/vehicle";
 const PhotoStudioModal = lazy(() => import('@/components/vehicle/PhotoStudioModal').then((module) => ({ default: module.PhotoStudioModal })));
 import { Id } from "@/convex/_generated/dataModel";
+import { api } from '@/convex/_generated/api';
 import { useListingFeePreview, useListingMutations } from "@/hooks/api";
-import { GuideTarget } from "@/components/tutorial/GuideTargets";
+import { useTutorialForm } from '@/store/tutorial';
+import { GuideKeyboardSafeForm, GuideTarget, useGuideTargets } from "@/components/tutorial/GuideTargets";
 import { prepareListingImage } from "@/lib/listingImage";
 import { ListingUploadPipeline } from '@/lib/listingUploadPipeline';
-import { timeOperation } from '@/lib/performance';
+import { firstCreateListingError, type CreateListingValidationField } from '@/lib/create-listing-validation';
 import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
 // expo-file-system v57'de uploadAsync/UploadType ana modülden çağrılınca runtime'da
 // exception fırlatıyor; ikili (binary) yükleme için legacy API kullanılır.
 import * as FileSystem from 'expo-file-system/legacy';
-import { KeyboardSafeForm } from '@/components/ui/keyboard-safe-layout';
 import { errorMessage } from '@/lib/errors';
+import { useNetworkStatus } from '@/providers/NetworkStatusProvider';
 import { useWithdrawGalleryDeal } from '@/hooks/useWithdrawGalleryDeal';
 const LISTING_BODY_STATUSES: readonly BodyPartStatus[] = [
   "original",
@@ -71,9 +68,11 @@ const VEHICLE_SORT_OPTIONS: { value: VehicleSort; label: string; icon: AppIconNa
 
 export default function CreateScreen() {
   const router = useSafeRouter();
+  const guideTargets = useGuideTargets();
   const { vehicleId: requestedVehicleId } = useLocalSearchParams<{
     vehicleId?: string;
   }>();
+  const routeVehicleId = typeof requestedVehicleId === 'string' ? requestedVehicleId.trim() : '';
   const player = usePlayerStore((state) => state.player);
   const { createListing: createPlayerListing, generateUploadUrl, registerMediaUpload } =
     useListingMutations();
@@ -86,7 +85,16 @@ export default function CreateScreen() {
     canLoadMore,
     isLoadingFirst: garageLoading,
     isLoadingMore: garageLoadingMore,
-  } = useMyVehiclesPaged(undefined, 40);
+  } = useMyVehiclesPaged(vehicleSearch, 40);
+  const garageIncomplete = garageLoading || garageLoadingMore || canLoadMore;
+  // Search the owner's garage by the requested ID. The ordinary first page may
+  // contain another 40 vehicles, and vehicles.get omits listing eligibility.
+  const requestedGaragePage = usePaginatedQuery(
+    api.vehicles.minePaged,
+    routeVehicleId ? { query: routeVehicleId } : 'skip',
+    { initialNumItems: 40 },
+  );
+  const requestedVehicle = (requestedGaragePage.results as Vehicle[]).find((vehicle) => vehicle.id === routeVehicleId);
   const { busyDealId, withdraw: withdrawGalleryDeal } = useWithdrawGalleryDeal();
   const visibleVehicles = useMemo(
     () => garageVehicles.filter((vehicle) => {
@@ -142,22 +150,19 @@ export default function CreateScreen() {
     return list;
   }, [visibleVehicles]);
   const filteredVehicles = useMemo(() => {
-    const query = vehicleSearch.trim().toLocaleLowerCase("tr-TR");
     return visibleVehicles
       .filter((vehicle) => vehicleCategory === "all" || (vehicle.category ?? "automobile") === vehicleCategory)
-      .filter((vehicle) => {
-        if (!query) return true;
-        return [vehicle.brand, vehicle.model, vehicle.trim, vehicle.id, vehicle.categoryLabel, String(vehicle.year)]
-          .filter(Boolean)
-          .some((value) => String(value).toLocaleLowerCase("tr-TR").includes(query));
-      })
       .sort((a, b) => {
         if (vehicleSort === "value_desc") return b.marketValue - a.marketValue;
         if (vehicleSort === "value_asc") return a.marketValue - b.marketValue;
         return Date.parse(b.createdAt) - Date.parse(a.createdAt);
       });
-  }, [visibleVehicles, vehicleCategory, vehicleSearch, vehicleSort]);
+  }, [visibleVehicles, vehicleCategory, vehicleSort]);
   const [selectedVehicleId, setSelectedVehicleId] = useState("");
+  const [selectedVehicleSnapshot, setSelectedVehicleSnapshot] = useState<Vehicle | null>(null);
+  const [requireManualVehicleSelection, setRequireManualVehicleSelection] = useState(false);
+  const [routeSelectionError, setRouteSelectionError] = useState('');
+  const handledRouteVehicleId = useRef('');
 
   const [price, setPrice] = useState("");
   const [title, setTitle] = useState("");
@@ -171,43 +176,78 @@ export default function CreateScreen() {
   const [bodyParts, setBodyParts] = useState(createOriginalBodyCondition());
   const [location, setLocation] = useState(player.city);
   const [photos, setPhotos] = useState<string[]>([]);
+  const { isOffline, status: networkStatus } = useNetworkStatus();
+  const [, refreshUploads] = useState(0);
   const [studioOpen, setStudioOpen] = useState(false);
   const [vehicleListOpen, setVehicleListOpen] = useState(false);
-  const [withGallery, setWithGallery] = useState(true);
+  const withGallery = Boolean(player.gallery);
+  useEffect(() => {
+    useTutorialForm.setState({ vehicleId: selectedVehicleId, photos: photos.length });
+    return () => { useTutorialForm.setState({ vehicleId: '', photos: 0 }); };
+  }, [selectedVehicleId, photos.length]);
   const [publishing, setPublishing] = useState(false);
   const publishingRef = useRef(false);
   const publishRequest = useRef<{ signature: string; id: string } | undefined>(undefined);
   const [publishStage, setPublishStage] = useState('');
   const [publishError, setPublishError] = useState('');
+  const [validationError, setValidationError] = useState<{ field: CreateListingValidationField; message: string } | null>(null);
+  const convex = useConvex();
   const uploadCalls = useRef({ generateUploadUrl, registerMediaUpload });
   uploadCalls.current = { generateUploadUrl, registerMediaUpload };
   const uploadPipeline = useMemo(() => new ListingUploadPipeline<Id<'_storage'>>({
-    prepare: (uri) => timeOperation('listing.image.prepare', () => prepareListingImage(uri)),
-    upload: async (prepared) => {
-      const { uploadUrl, token } = await uploadCalls.current.generateUploadUrl({});
-      const response = await timeOperation('listing.image.upload', () => FileSystem.uploadAsync(uploadUrl, prepared.uri, {
-        httpMethod: 'POST', uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-        headers: { 'Content-Type': prepared.contentType },
-      }));
-      if (response.status < 200 || response.status >= 300) throw new Error('Fotoğraf yüklenemedi. Lütfen tekrar deneyin.');
-      const body: unknown = JSON.parse(response.body);
-      if (!body || typeof body !== 'object' || !('storageId' in body) || typeof body.storageId !== 'string' || !body.storageId) {
-        throw new Error('Fotoğraf yükleme yanıtı geçersiz. Lütfen tekrar deneyin.');
-      }
-      const storageId = body.storageId as Id<'_storage'>;
-      await timeOperation('listing.image.verify', () => uploadCalls.current.registerMediaUpload({ token, storageId }));
-      return storageId;
-    },
-  }), [player.id, selectedVehicleId]);
+    prepare: (uri) => prepareListingImage(uri),
+    upload: retryablePhotoUpload<Id<'_storage'>>({
+      create: () => uploadCalls.current.generateUploadUrl({}),
+      state: token => convex.query(api.listings.uploadState, { token }),
+      verify: (token, storageId) => uploadCalls.current.registerMediaUpload({ token, storageId }),
+      transfer: async (uploadUrl, prepared) => {
+        const response = await FileSystem.uploadAsync(uploadUrl, prepared.uri, {
+          httpMethod: 'POST', uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+          headers: { 'Content-Type': prepared.contentType },
+        });
+        if (response.status < 200 || response.status >= 300) throw new Error('Fotoğraf yüklenemedi. Lütfen tekrar deneyin.');
+        const body: unknown = JSON.parse(response.body);
+        if (!body || typeof body !== 'object' || !('storageId' in body) || typeof body.storageId !== 'string' || !body.storageId) {
+          throw new Error('Fotoğraf yükleme yanıtı geçersiz. Lütfen tekrar deneyin.');
+        }
+        return body.storageId as Id<'_storage'>;
+      },
+    }),
+  }), [player.id, selectedVehicleId, convex]);
+  useEffect(() => uploadPipeline.subscribe(() => refreshUploads((value) => value + 1)), [uploadPipeline]);
+  const photoStatuses = Object.fromEntries(photos.map((uri) => [uri, uploadPipeline.status(uri)]));
+  const readyPhotos = photos.filter((uri) => photoStatuses[uri] === 'ready').length;
+  const failedPhotos = photos.some((uri) => photoStatuses[uri] === 'error');
+  const photoUploadMessage = !photos.length ? '' : isOffline
+    ? 'Bağlantı bekleniyor. Fotoğrafların bu taslakta korunuyor.'
+    : failedPhotos ? 'Bazı fotoğraflar yüklenemedi. Tekrar dene.'
+    : readyPhotos === photos.length ? 'Fotoğraflar hazır'
+    : `Fotoğraflar arka planda yükleniyor (${readyPhotos}/${photos.length})…`;
+  const retryPhotos = () => { void uploadPipeline.preload(photos).catch(() => undefined); };
   useEffect(() => {
-    // Only local preparation: no bandwidth used by an abandoned draft.
-    if (!publishing) void uploadPipeline.warm(photos).catch(() => undefined);
-  }, [photos, uploadPipeline, publishing]);
+    uploadPipeline.retain(photos);
+    // Capture starts upload immediately; Publish joins in-flight work and retries failures.
+    if (!publishing && !isOffline) void uploadPipeline.preload(photos).catch(() => undefined);
+  }, [photos, uploadPipeline, publishing, isOffline, networkStatus]);
   const [appliedDefaultsFor, setAppliedDefaultsFor] = useState("");
   const declarationDefaults = useMyVehicleDeclarationDefaults(
     selectedVehicleId || undefined,
   );
-  const selectedVehicle = availableVehicles.find((vehicle) => vehicle.id === selectedVehicleId);
+  const selectedVehicle = availableVehicles.find((vehicle) => vehicle.id === selectedVehicleId)
+    ?? (selectedVehicleSnapshot?.id === selectedVehicleId ? selectedVehicleSnapshot : undefined);
+  useEffect(() => {
+    if (!selectedVehicleId) return;
+    const current = garageVehicles.find((vehicle) => vehicle.id === selectedVehicleId);
+    if (!current) return; // Search filters and pagination may hide an eligible car.
+    const eligibility = current.listingEligibility ?? (current.isListed ? 'listed' : 'eligible');
+    if (current.currentOwner.type === 'player' && current.currentOwner.id === player.id && eligibility === 'eligible') {
+      return;
+    }
+    setSelectedVehicleId('');
+    setSelectedVehicleSnapshot(null);
+    setRequireManualVehicleSelection(true);
+    setPhotos([]);
+  }, [garageVehicles, player.id, selectedVehicleId]);
   const declarationLoading = Boolean(selectedVehicleId && appliedDefaultsFor !== selectedVehicleId);
   const usesBodyMap = Boolean(selectedVehicle);
   const usesAirbag = !["motorcycle", "atv", "utv", "marine"].includes(selectedVehicle?.category ?? "automobile");
@@ -225,6 +265,9 @@ export default function CreateScreen() {
     !hasDamage &&
     !declarationLoading
   );
+  const clearValidationError = (field: CreateListingValidationField) => {
+    setValidationError(current => current?.field === field ? null : current);
+  };
   // Galeri olmayan oyuncuda yayın bedeli var ama bakiye yetmiyorsa: ilan verilemez,
   // galeriye konsinye yönlendirilir.
   const isAdmin = player.role !== 'player';
@@ -232,20 +275,17 @@ export default function CreateScreen() {
     !isAdmin && feePreview && !usesGalleryQuota && feePreview.fee > 0 && player.balance < feePreview.fee,
   );
 
-  useEffect(() => {
-    if (feePreview && !isGallerySeller && withGallery) {
-      setWithGallery(false);
-    }
-  }, [feePreview?.isGallery, isGallerySeller, withGallery]);
-
-  const selectVehicle = (vehicleId: string) => {
-    const vehicle = availableVehicles.find((item) => item.id === vehicleId);
-    if (!vehicle) return;
-    if (vehicleId !== selectedVehicleId) {
-      setPhotos([]);
-      setStudioOpen(false);
-    }
-    setSelectedVehicleId(vehicleId);
+  const selectVehicle = useCallback((vehicle: Vehicle) => {
+    if (vehicle.currentOwner.type !== 'player' || vehicle.currentOwner.id !== player.id || vehicle.listingEligibility !== 'eligible') return;
+    setRequireManualVehicleSelection(false);
+    setValidationError(current => current?.field === 'vehicle' ? null : current);
+    setRouteSelectionError('');
+    if (vehicle.id === selectedVehicleId) return;
+    setPhotos([]);
+    setStudioOpen(false);
+    setSelectedVehicleId(vehicle.id);
+    setSelectedVehicleSnapshot(vehicle);
+    setVehicleSearch("");
     setTitle(`${vehicle.brand} ${vehicle.model} ${vehicle.trim}`);
     setPrice(vehicle.marketValue.toString());
     setDescription(
@@ -256,15 +296,7 @@ export default function CreateScreen() {
     setBodyParts(createOriginalBodyCondition(vehicle.category));
     setDamageRecordClaim("0");
     setAirbagClaim("original");
-  };
-
-  const selectGalleryMode = (nextWithGallery: boolean) => {
-    if (nextWithGallery !== withGallery) {
-      // Önceki ortamda çekilen kareler yeni yayın kimliğiyle karışmasın.
-      setPhotos([]);
-    }
-    setWithGallery(nextWithGallery);
-  };
+  }, [player.id, selectedVehicleId]);
 
   useEffect(() => {
     if (
@@ -275,25 +307,45 @@ export default function CreateScreen() {
       return;
     }
     setBodyParts(declarationDefaults.bodyParts);
-    setDamageRecordClaim(String(declarationDefaults.damageRecordClaim));
+    setDamageRecordClaim(declarationDefaults.damageRecordKnown === false ? '' : String(declarationDefaults.damageRecordClaim));
     setAirbagClaim(declarationDefaults.airbagClaim);
     setAppliedDefaultsFor(selectedVehicleId);
   }, [appliedDefaultsFor, declarationDefaults, selectedVehicleId]);
 
   useEffect(() => {
-    if (!availableVehicles.length) return;
-    if (availableVehicles.some((vehicle) => vehicle.id === selectedVehicleId))
+    if (!routeVehicleId) {
+      handledRouteVehicleId.current = '';
       return;
-    const requested = availableVehicles.find(
-      (vehicle) => vehicle.id === requestedVehicleId,
-    );
-    selectVehicle((requested ?? availableVehicles[0]).id);
-  }, [availableVehicles, requestedVehicleId, selectedVehicleId]);
+    }
+    if (handledRouteVehicleId.current === routeVehicleId || (!requestedVehicle && requestedGaragePage.status === 'LoadingFirstPage')) return;
+    handledRouteVehicleId.current = routeVehicleId;
+    const finish = () => router.setParams({ vehicleId: undefined });
+    if (!requestedVehicle || requestedVehicle.currentOwner.type !== 'player' || requestedVehicle.currentOwner.id !== player.id || requestedVehicle.listingEligibility !== 'eligible') {
+      setRouteSelectionError('İstenen araç garajında bulunamadı veya ilana uygun değil. Lütfen aracı kendin seç.');
+      if (!selectedVehicleId) {
+        setRequireManualVehicleSelection(true);
+        setVehicleListOpen(true);
+      }
+      finish();
+      return;
+    }
+    if (selectedVehicleId && selectedVehicleId !== routeVehicleId) {
+      Alert.alert('İlan taslağını değiştir', `${requestedVehicle.brand} ${requestedVehicle.model} (${requestedVehicle.id}) için yeni araca geçersen bu taslaktaki fotoğraf ve beyanlar temizlenecek.`, [
+        { text: 'Taslağı koru', style: 'cancel', onPress: finish },
+        { text: 'Yeni araca geç', onPress: () => { selectVehicle(requestedVehicle); finish(); } },
+      ], { cancelable: false });
+      return;
+    }
+    if (!selectedVehicleId) selectVehicle(requestedVehicle);
+    finish();
+  }, [player.id, requestedGaragePage.status, requestedVehicle, routeVehicleId, router, selectVehicle, selectedVehicleId]);
 
   useEffect(() => {
-    if (!canLoadMore || garageLoadingMore) return;
-    if (vehicleListOpen || availableVehicles.length === 0) loadMore(40);
-  }, [availableVehicles.length, canLoadMore, garageLoadingMore, loadMore, vehicleListOpen]);
+    if (!availableVehicles.length || routeVehicleId || requireManualVehicleSelection) return;
+    // Arama sonuçları değişti diye formdaki mevcut araç sessizce değişmemeli.
+    if (selectedVehicleId) return;
+    selectVehicle(availableVehicles[0]);
+  }, [availableVehicles, requireManualVehicleSelection, routeVehicleId, selectVehicle, selectedVehicleId]);
 
   const clearVehicleFilters = () => {
     setVehicleSearch("");
@@ -301,8 +353,32 @@ export default function CreateScreen() {
     setVehicleSort("newest");
   };
 
+  const openPhotoStudio = () => {
+    if (!selectedVehicle) {
+      setVehicleListOpen(true);
+      return;
+    }
+    setStudioOpen(true);
+  };
+
   const publish = () => {
-    if (!selectedVehicle || !valid || publishingRef.current) return;
+    if (publishingRef.current) return;
+    const error = firstCreateListingError({
+      hasVehicle: Boolean(selectedVehicle), title, location, price: numericPrice,
+      description, photoCount: photos.length, hasDamage, declarationLoading,
+    });
+    if (error) {
+      setPublishError('');
+      setValidationError(error);
+      if (error.field === 'vehicle') {
+        setVehicleListOpen(true);
+      } else {
+        requestAnimationFrame(() => { void guideTargets.revealAndMeasure(`create.${error.field}`); });
+      }
+      return;
+    }
+    setValidationError(null);
+    if (!selectedVehicle) return;
     if (!isAdmin && usesGalleryQuota && feePreview?.atLimit) {
       Alert.alert(
         "Galeri kapasiten dolu",
@@ -333,15 +409,15 @@ export default function CreateScreen() {
   };
 
   const doPublish = async () => {
-    if (!selectedVehicle || !valid || publishingRef.current) return;
+    if (!selectedVehicle || !valid || publishingRef.current || isOffline) return;
     publishingRef.current = true;
     setPublishing(true);
     setPublishError('');
     setPublishStage('Fotoğraflar hazırlanıyor…');
     try {
-      const mediaStorageIds = await timeOperation('listing.photos.total', () => uploadPipeline.publish(photos, (done, total) => {
-        setPublishStage(`Fotoğraflar yükleniyor ve doğrulanıyor (${done}/${total})…`);
-      }));
+      const mediaStorageIds = await uploadPipeline.publish(photos, (done, total) => {
+        setPublishStage(done === total ? 'İlan yayınlanıyor…' : `Fotoğraflar tamamlanıyor (${done}/${total})…`);
+      });
 
       // 2. Create listing (yalnızca satış)
       setPublishStage('İlan yayınlanıyor…');
@@ -356,15 +432,20 @@ export default function CreateScreen() {
         declaration: {
           bodyParts,
           damageRecordClaim: Number(damageRecordClaim) || 0,
+          damageRecordKnown: damageRecordClaim.trim() !== '',
           airbagClaim,
           description: description.trim(),
         },
       };
       const signature = JSON.stringify({ playerId: player.id, ...payload });
       if (publishRequest.current?.signature !== signature) publishRequest.current = { signature, id: randomUUID() };
-      const listingId = await timeOperation('listing.create', () => createPlayerListing({ ...payload, requestId: publishRequest.current!.id }));
+      const listingId = await createPlayerListing({ ...payload, requestId: publishRequest.current!.id });
       uploadPipeline.clearUploaded();
       setPhotos([]);
+      setSelectedVehicleId('');
+      setSelectedVehicleSnapshot(null);
+      setRequireManualVehicleSelection(true);
+      publishRequest.current = undefined;
       Alert.alert(
         "İlan yayınlandı",
         "Aracın piyasaya eklendi. Diğer oyuncular artık teklif verebilir.",
@@ -386,25 +467,27 @@ export default function CreateScreen() {
   return (
     <View style={styles.screen}>
       <MarketHeader title="İlan Ver" compact />
-      <KeyboardSafeForm
+      {!routeVehicleId ? <View style={{ flexDirection: 'row', backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}><View style={{ flex: 1, alignItems: 'center', paddingVertical: 14, borderBottomWidth: 3, borderColor: colors.brandBlue }}><Text style={{ color: colors.brandBlue, fontWeight: '900' }}>Araç Sat</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Aradığım arabayı ilan ver" onPress={() => router.push('/wanted/new' as any)} style={{ flex: 1, alignItems: 'center', paddingVertical: 14 }}><Text style={{ color: colors.ink, fontWeight: '900' }}>Araç Arıyorum</Text></Pressable></View> : null}
+      <GuideKeyboardSafeForm
         contentPadding={false}
         contentContainerStyle={styles.content}
         safeAreaEdges={['left', 'right']}
         showKeyboardToolbar
       >
-        {garageLoading || (garageLoadingMore && visibleVehicles.length === 0) ? (
+        {!selectedVehicle && (garageLoading || (garageLoadingMore && visibleVehicles.length === 0) || (routeVehicleId && !requestedVehicle && requestedGaragePage.status === 'LoadingFirstPage')) ? (
           <View style={styles.emptyState}>
             <ActivityIndicator color={colors.brandBlue} />
             <Text style={styles.emptyTitle}>Garajın hazırlanıyor</Text>
             <Text style={styles.emptyText}>İlana uygun araçlar kontrol ediliyor.</Text>
           </View>
-        ) : visibleVehicles.length === 0 ? (
+        ) : visibleVehicles.length === 0 && !selectedVehicle && !garageIncomplete && !vehicleSearch.trim() ? (
           <View style={styles.emptyState}>
             <AppIcon name="car" size={30} color={colors.muted} />
             <Text style={styles.emptyTitle}>İlana uygun araç bulunamadı</Text>
             <Text style={styles.emptyText}>
               İlandaki, takas işlemindeki veya onarılmamış hasarı bulunan araçlar burada gösterilmez.
             </Text>
+            {routeSelectionError ? <Text accessibilityRole="alert" style={styles.emptyText}>{routeSelectionError}</Text> : null}
           </View>
         ) : (
           <>
@@ -414,8 +497,9 @@ export default function CreateScreen() {
                 Kategori ve teknik bilgiler sahiplik kaydından otomatik gelir.
                 Beyan alanlarını eksiksiz doldurun.
               </Text>
+              {routeSelectionError ? <Text accessibilityRole="alert" style={styles.emptyText}>{routeSelectionError}</Text> : null}
             </View>
-            <SectionHeader index="1" title="Garajından vasıta seç" />
+            <SectionHeader index="1" title="Garajından vasıta seç" required />
             <GuideTarget id="create.vehicle">
               <Pressable
                 accessibilityRole="button"
@@ -423,6 +507,7 @@ export default function CreateScreen() {
                 onPress={() => setVehicleListOpen(true)}
                 style={({ pressed }) => [
                   styles.vehicleSelector,
+                  validationError?.field === 'vehicle' && styles.fieldErrorBorder,
                   pressed && styles.controlPressed,
                 ]}
               >
@@ -454,13 +539,34 @@ export default function CreateScreen() {
                   <View style={styles.vehicleSelectorEmpty}>
                     <AppIcon name="car" size={20} color={colors.brandBlue} />
                     <Text style={styles.vehicleSelectorPlaceholder}>
-                      Vasıta seçmek için dokun ({availableVehicles.length} uygun · {hiddenVehicleCounts.gallery_deal} galeri teklifinde)
+                      Vasıta seçmek için dokun ({garageIncomplete ? "yüklenenlerde " : ""}{availableVehicles.length} uygun · {hiddenVehicleCounts.gallery_deal} galeri teklifinde)
                     </Text>
                     <AppIcon name="right" size={15} color={colors.brandBlue} />
                   </View>
                 )}
               </Pressable>
             </GuideTarget>
+            {validationError?.field === 'vehicle' ? <ValidationMessage message={validationError.message} /> : null}
+
+            <View style={styles.quickSellCallout}>
+              <View style={styles.quickSellCopy}>
+                <Text style={styles.quickSellTitle}>Beklemeden satmak mı istiyorsun?</Text>
+                <Text style={styles.quickSellHint}>Hızlı Sat teklifini gör; kabul etmeden aracın satılmaz.</Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={selectedVehicle ? `${selectedVehicle.brand} ${selectedVehicle.model} için Hızlı Sat teklifini gör` : 'Hızlı Sat için önce araç seç'}
+                accessibilityState={{ disabled: !selectedVehicle || publishing }}
+                disabled={!selectedVehicle || publishing}
+                onPress={() => {
+                  if (selectedVehicle) router.push(`/vehicle/quick-sell/${selectedVehicle.id}`);
+                }}
+                style={({ pressed }) => [styles.quickSellButton, (!selectedVehicle || publishing) && styles.quickSellButtonDisabled, pressed && styles.controlPressed]}
+              >
+                <Text style={styles.quickSellButtonText}>HIZLI SAT</Text>
+                <AppIcon name="right" size={14} color={colors.surface} />
+              </Pressable>
+            </View>
 
             {selectedVehicle ? (
               <View style={styles.selectedInfo}>
@@ -482,67 +588,66 @@ export default function CreateScreen() {
               </View>
             ) : null}
 
-            <SectionHeader index="2" title="İlan bilgileri" />
-            <Text style={styles.label}>İLAN BAŞLIĞI</Text>
-            <TextInput
-              accessibilityLabel="İlan başlığı"
-              value={title}
-              onChangeText={setTitle}
-              maxLength={80}
-              placeholder="Örn. Aurin A4 Advanced"
-              placeholderTextColor={colors.subtle}
-              style={styles.input}
-            />
-            <Text style={styles.fieldCounter}>{title.trim().length}/80</Text>
-            <LocationPicker
-              label="KONUM (İL, İLÇE)"
-              accessibilityLabel="İlan konumu seç"
-              value={location}
-              onChange={setLocation}
-            />
-            <Text style={styles.label}>SATIŞ FİYATI</Text>
+            <SectionHeader index="2" title="İlan bilgileri" required />
+            <GuideTarget id="create.title">
+              <Text style={styles.label}>İLAN BAŞLIĞI <Text style={styles.requiredStar}>*</Text></Text>
+              <TextInput
+                accessibilityLabel="İlan başlığı"
+                value={title}
+                onChangeText={(value) => { setTitle(value); clearValidationError('title'); }}
+                maxLength={80}
+                placeholder="Örn. Aurin A4 Advanced"
+                placeholderTextColor={colors.subtle}
+                style={[styles.input, validationError?.field === 'title' && styles.fieldErrorBorder]}
+              />
+              <Text style={styles.fieldCounter}>{title.trim().length}/80</Text>
+              {validationError?.field === 'title' ? <ValidationMessage message={validationError.message} /> : null}
+            </GuideTarget>
+            <GuideTarget id="create.location">
+              <LocationPicker
+                label="KONUM (İL, İLÇE) *"
+                accessibilityLabel="İlan konumu seç"
+                value={location}
+                onChange={(value) => { setLocation(value); clearValidationError('location'); }}
+              />
+              {validationError?.field === 'location' ? <ValidationMessage message={validationError.message} /> : null}
+            </GuideTarget>
+            <GuideTarget id="create.price"><Text style={styles.label}>SATIŞ FİYATI <Text style={styles.requiredStar}>*</Text></Text>
             <TextInput
               accessibilityLabel="Fiyat"
               value={price}
-              onChangeText={(text) => setPrice(text.replace(/[^0-9]/g, ""))}
+              onChangeText={(text) => { setPrice(text.replace(/[^0-9]/g, "")); clearValidationError('price'); }}
               keyboardType="number-pad"
-              style={styles.input}
+              style={[styles.input, validationError?.field === 'price' && styles.fieldErrorBorder]}
             />
             <Text style={styles.pricePreview}>
               {numericPrice
                 ? `${formatPrice(numericPrice)} · %2 piyasa komisyonu sonrası eline geçecek: ${formatPrice(numericPrice - Math.round(numericPrice * 0.02))}`
                 : "Geçerli fiyat gir"}
             </Text>
+            {validationError?.field === 'price' ? <ValidationMessage message={validationError.message} /> : null}
+            </GuideTarget>
             {feePreview ? (
               isGallerySeller ? (
                 <>
                   <Text style={[styles.pricePreview, feePreview.atLimit && styles.feeWarning]}>
                     {usesGalleryQuota
                       ? feePreview.atLimit
-                        ? `Galeri ilan kapasiten dolu: ${feePreview.activeCount}/${feePreview.galleryLimit}. Kontrol merkezinden kapasiteyi yükselt.`
+                        ? `Galeri ilan kapasiten dolu: ${feePreview.activeCount}/${feePreview.galleryLimit}. Galeriyi Geliştir bölümünden satış alanını genişlet.`
                         : `Galeri hakkı: ${feePreview.activeCount}/${feePreview.galleryLimit} kullanıldı · ${feePreview.freeRemaining} boş`
                       : feePreview.fee > 0
                         ? `Kişisel ilan yayın bedeli: ${formatPrice(feePreview.fee)} (%${Math.round(feePreview.feeRate * 100)})`
                         : `Kişisel hak: ${feePreview.activeCount}/${feePreview.freeQuota} kullanıldı · ${feePreview.freeRemaining} ücretsiz hak`}
                   </Text>
-                  <View style={styles.galleryToggleRow}>
-                    <Pressable accessibilityLabel="Galeriyle yayınla" onPress={() => selectGalleryMode(true)} style={[styles.galleryToggle, withGallery && styles.galleryToggleActive]}>
-                      <Text style={[styles.galleryToggleText, withGallery && styles.galleryToggleTextActive]}>Galeriyle</Text>
-                    </Pressable>
-                    <Pressable accessibilityLabel="Galerisiz yayınla" onPress={() => selectGalleryMode(false)} style={[styles.galleryToggle, !withGallery && styles.galleryToggleActive]}>
-                      <Text style={[styles.galleryToggleText, !withGallery && styles.galleryToggleTextActive]}>Galerisiz</Text>
-                    </Pressable>
-                  </View>
+                  <Pressable onPress={() => router.push("/gallery/dashboard?focus=listings")}><Text style={[styles.pricePreview, { color: colors.brandBlue }]}>Satış alanını geliştir →</Text></Pressable>
                   <Text style={styles.pricePreview}>
-                    {withGallery
-                      ? "Galeri hakkından düşer; satıcı olarak galeri adın görünür."
-                      : "Kişisel ilan hakkından düşer; galeri adın ve rozetin görünmez."}
+                    İlanın galeri adına yayınlanır ve galeri ilan hakkından düşer.
                   </Text>
                 </>
               ) : (
                 <>
                   <Text style={styles.pricePreview}>
-                    Yayın biçimi: Galerisiz · Fotoğraf ortamı: Beyaz stüdyo
+                    Yayın biçimi: Bireysel · Fotoğraf ortamı: Beyaz stüdyo
                   </Text>
                   <Text style={[styles.pricePreview, feePreview.fee > 0 && styles.feeWarning]}>
                     {feePreview.fee > 0
@@ -568,27 +673,30 @@ export default function CreateScreen() {
                 </>
               )
             ) : null}
-            <Text style={styles.label}>İLAN AÇIKLAMASI</Text>
-            <TextInput
-              accessibilityLabel="İlan açıklaması"
-              value={description}
-              onChangeText={setDescription}
-              multiline
-              maxLength={500}
-              style={[styles.input, styles.textarea]}
-            />
+            <GuideTarget id="create.description">
+              <Text style={styles.label}>İLAN AÇIKLAMASI <Text style={styles.requiredStar}>*</Text></Text>
+              <TextInput
+                accessibilityLabel="İlan açıklaması"
+                value={description}
+                onChangeText={(value) => { setDescription(value); clearValidationError('description'); }}
+                multiline
+                maxLength={500}
+                style={[styles.input, styles.textarea, validationError?.field === 'description' && styles.fieldErrorBorder]}
+              />
+              {validationError?.field === 'description' ? <ValidationMessage message={validationError.message} /> : null}
+            </GuideTarget>
 
-            <SectionHeader index="3" title="Fotoğraf ve sunum" />
+            <SectionHeader index="3" title="Fotoğraf ve sunum" required />
             <View style={styles.mediaGrid}>
-              <GuideTarget id="create.photos" style={styles.mediaPrimary}>
+              <GuideTarget id="create.photos" style={[styles.mediaPrimary, validationError?.field === 'photos' && styles.fieldErrorBorder]}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Fotoğraf stüdyosunu aç"
-                  onPress={() => setStudioOpen(true)}
+                  accessibilityLabel={selectedVehicle ? 'Fotoğraf stüdyosunu aç' : 'Fotoğraf çekmek için araç seç'}
+                  onPress={openPhotoStudio}
                   style={styles.guideFill}
                 >
                   <AppIcon name="add" size={22} color={colors.brandBlue} />
-                  <Text style={styles.mediaTitle}>Kapak fotoğrafı ekle</Text>
+                  <Text style={styles.mediaTitle}>{selectedVehicle ? 'Kapak fotoğrafı ekle' : 'Fotoğraf için araç seç'}</Text>
                   <Text style={styles.mediaText}>
                     En az 1, en fazla 4 fotoğraf (Şu an: {photos.length})
                   </Text>
@@ -606,58 +714,30 @@ export default function CreateScreen() {
                 </Text>
               </View>
             </View>
+            {validationError?.field === 'photos' ? <ValidationMessage message={validationError.message} /> : null}
             {photos.length > 0 && (
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                style={{ marginTop: spacing.md, paddingHorizontal: spacing.lg }}
+                style={{ marginTop: spacing.md }}
+                contentContainerStyle={{ paddingHorizontal: spacing.lg }}
               >
                 {photos.map((uri, idx) => (
-                  <View key={idx} style={{ marginRight: spacing.sm }}>
-                    <Image
-                      source={{ uri }}
-                      style={{
-                        width: 100,
-                        height: 75,
-                        borderRadius: radius.sm,
-                        borderWidth: 1,
-                        borderColor: colors.border,
-                      }}
-                    />
-                    <Pressable
-                      style={{
-                        position: "absolute",
-                        top: -5,
-                        right: -5,
-                        backgroundColor: colors.danger,
-                        borderRadius: 10,
-                        width: 20,
-                        height: 20,
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                      onPress={() =>
-                        setPhotos(photos.filter((_, i) => i !== idx))
-                      }
-                    >
-                      <Text
-                        style={{
-                          color: "white",
-                          fontSize: 10,
-                          fontWeight: "bold",
-                        }}
-                      >
-                        X
-                      </Text>
-                    </Pressable>
+                  <View key={uri} style={{ marginRight: spacing.sm }}>
+                    <PhotoThumbnail uri={uri} index={idx} onRemove={() => setPhotos(current => current.filter(photo => photo !== uri))} />
                   </View>
                 ))}
               </ScrollView>
             )}
+            {photos.length > 0 ? <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.sm }}>
+              <Text accessibilityLiveRegion="polite" style={styles.publishHint}>{photoUploadMessage}</Text>
+              {failedPhotos && !isOffline ? <Pressable accessibilityRole="button" onPress={retryPhotos} style={{ paddingVertical: spacing.sm }}><Text style={{ color: colors.brandBlue }}>Fotoğrafları tekrar yükle</Text></Pressable> : null}
+            </View> : null}
 
             {usesBodyMap ? (
               <>
-                <SectionHeader index="5" title="Boyalı veya değişen parçalar" />
+                <SectionHeader index="4" title="Boyalı veya değişen parçalar" required />
+                <GuideTarget id="create.condition">
                 <View style={styles.declarationNotice}>
                   <AppIcon
                     name="warning"
@@ -684,17 +764,21 @@ export default function CreateScreen() {
                     </Text>
                   </View>
                 ) : null}
+                {validationError?.field === 'condition' ? <ValidationMessage message={validationError.message} /> : null}
+                </GuideTarget>
               </>
             ) : null}
 
             <>
               <SectionHeader
-                index={usesBodyMap ? "6" : "5"}
+                index={usesBodyMap ? "5" : "4"}
                 title="Durum ve güvenlik beyanı"
+                required
               />
               <Text style={styles.label}>BEYAN EDİLEN HASAR / KAZA KAYDI</Text>
               <TextInput
                 accessibilityLabel="Hasar kaydı"
+                placeholder="Bilinmiyor — tutar biliniyorsa yaz"
                 value={damageRecordClaim}
                 onChangeText={(text) =>
                   setDamageRecordClaim(text.replace(/[^0-9]/g, ""))
@@ -703,7 +787,7 @@ export default function CreateScreen() {
                 style={styles.input}
               />
               <Text style={styles.pricePreview}>
-                {Number(damageRecordClaim)
+                {damageRecordClaim.trim() === '' ? 'Bilinmiyor' : Number(damageRecordClaim)
                   ? formatPrice(Number(damageRecordClaim))
                   : "Hasar kaydı yok"}
               </Text>
@@ -761,14 +845,14 @@ export default function CreateScreen() {
           </>
         )}
 
-      </KeyboardSafeForm>
+      </GuideKeyboardSafeForm>
       <Modal
         animationType="slide"
         presentationStyle="pageSheet"
         visible={vehicleListOpen}
         onRequestClose={() => setVehicleListOpen(false)}
       >
-        <SafeAreaView style={styles.vehiclePickerScreen} edges={['top', 'bottom']}>
+        <SafeAreaView style={styles.vehiclePickerScreen} edges={['top', 'bottom', 'left', 'right']}>
           <View style={styles.vehiclePickerHeader}>
             <View>
               <Text style={styles.vehiclePickerEyebrow}>SATIŞA UYGUN GARAJ</Text>
@@ -858,7 +942,7 @@ export default function CreateScreen() {
                           active && styles.vehicleFilterBadgeTextActive,
                         ]}
                       >
-                        {option.count}
+                        {option.count}{garageIncomplete ? "+" : ""}
                       </Text>
                     </View>
                   </Pressable>
@@ -910,8 +994,9 @@ export default function CreateScreen() {
 
           <View style={styles.vehicleResultBar}>
             <View style={styles.vehicleResultCopy}>
+              {garageIncomplete ? <Text style={styles.vehicleResultMeta}>Sayılar ve sıralama yüklenen araçlara aittir. Garajın devamını yükleyebilirsin.</Text> : null}
               <Text style={styles.vehicleResultCount}>
-                {filteredVehicles.length} araç listeleniyor
+                {filteredVehicles.length} araç {garageIncomplete ? "yüklendi · devamı var" : "listeleniyor"}
               </Text>
               {(hiddenVehicleCounts.listed > 0 ||
                 hiddenVehicleCounts.damaged > 0 ||
@@ -951,7 +1036,7 @@ export default function CreateScreen() {
             maxToRenderPerBatch={10}
             windowSize={7}
             onEndReached={() => {
-              if (canLoadMore && !garageLoadingMore) loadMore(40);
+              if (vehicleListOpen && canLoadMore && !garageLoadingMore) loadMore(40);
             }}
             onEndReachedThreshold={0.35}
             renderItem={({ item }) => (
@@ -960,7 +1045,11 @@ export default function CreateScreen() {
                 selected={item.id === selectedVehicleId}
                 busy={Boolean(item.activeGalleryDeal && busyDealId === item.activeGalleryDeal.id)}
                 onPress={() => {
-                  selectVehicle(item.id);
+                  if (routeVehicleId) {
+                    handledRouteVehicleId.current = routeVehicleId;
+                    router.setParams({ vehicleId: undefined });
+                  }
+                  selectVehicle(item);
                   setVehicleListOpen(false);
                 }}
                 onDetails={() => {
@@ -974,7 +1063,7 @@ export default function CreateScreen() {
             ListEmptyComponent={
               <View style={styles.vehiclePickerEmpty}>
                 <AppIcon name="search" size={26} color={colors.subtle} />
-                <Text style={styles.vehiclePickerEmptyTitle}>Araç bulunamadı</Text>
+                <Text style={styles.vehiclePickerEmptyTitle}>{garageLoading ? "Araçlar yükleniyor" : garageIncomplete ? "Yüklenen araçlarda eşleşme yok" : "Araç bulunamadı"}</Text>
                 <Text style={styles.vehiclePickerEmptyText}>
                   Arama veya kategori filtresini değiştir. İlandaki, takastaki ve hasarlı araçlar seçim listesine alınmaz.
                 </Text>
@@ -986,12 +1075,16 @@ export default function CreateScreen() {
                   <ActivityIndicator color={colors.brandBlue} />
                   <Text style={styles.vehiclePickerLoadingText}>Garajın devamı yükleniyor</Text>
                 </View>
+              ) : canLoadMore ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="Garajın devamını yükle" onPress={() => loadMore(40)} style={styles.vehiclePickerLoading}>
+                  <Text style={styles.vehiclePickerLoadingText}>DAHA FAZLA ARAÇ YÜKLE</Text>
+                </Pressable>
               ) : null
             }
           />
         </SafeAreaView>
       </Modal>
-      {selectedVehicle ? (
+      {visibleVehicles.length > 0 || selectedVehicle ? (
         <GuideTarget id="create.publish" style={styles.publishBar}>
           <View style={styles.publishCopy}>
             <Text style={styles.publishLabel}>
@@ -1004,7 +1097,7 @@ export default function CreateScreen() {
                 : insufficientFee
                 ? "Yetersiz bakiye — galeriye teklif verebilirsin"
                 : valid
-                  ? "İlanın yayınlanmaya hazır"
+                  ? (readyPhotos === photos.length ? "İlanın yayınlanmaya hazır" : "Fotoğrafların hazırlanıyor")
                   : "Zorunlu alanları tamamla"}
             </Text>
           </View>
@@ -1012,7 +1105,7 @@ export default function CreateScreen() {
             label={publishing ? publishStage : "İlanı Yayınla"}
             accessibilityLabel="İlanı yayınla"
             icon="document"
-            disabled={!valid || insufficientFee}
+            disabled={publishing || isOffline}
             busy={publishing}
             onPress={publish}
             style={styles.publishButton}
@@ -1031,14 +1124,19 @@ export default function CreateScreen() {
           category={selectedVehicle.category ?? "automobile"}
           brand={selectedVehicle.brand}
           model={selectedVehicle.model}
+          model3d={selectedVehicle.model3d}
           vehicleId={selectedVehicle.id}
           initialPhotos={photos}
-          onPhotosTaken={(uris) => setPhotos(uris.slice(0, 4))}
+          onPhotosTaken={(uris) => { setPhotos(uris.slice(0, 4)); clearValidationError('photos'); }}
+          onPhotosChanged={(uris) => { setPhotos(uris); clearValidationError('photos'); }}
+          uploadMessage={photoUploadMessage}
+          onRetryUpload={failedPhotos && !isOffline ? retryPhotos : undefined}
           maxPhotos={4}
-          studioScene={isGallerySeller && withGallery ? "showroom" : "white"}
+          studioScene={isGallerySeller && withGallery ? "gallery-studio" : "white"}
           galleryName={player.gallery?.name}
           galleryMonogram={player.gallery?.logoText}
           galleryTier={player.gallery?.benefits?.tier}
+          galleryBuildingState={player.gallery}
           galleryCustomizationIds={player.gallery?.equippedCustomizationIds}
         />
         </Suspense>
@@ -1047,15 +1145,19 @@ export default function CreateScreen() {
   );
 }
 
-function SectionHeader({ index, title }: { index: string; title: string }) {
+function SectionHeader({ index, title, required = false }: { index: string; title: string; required?: boolean }) {
   return (
     <View style={styles.sectionHeader}>
       <View style={styles.step}>
         <Text style={styles.stepText}>{index}</Text>
       </View>
       <Text style={styles.sectionTitle}>{title}</Text>
+      {required ? <Text accessibilityLabel="zorunlu bölüm" style={styles.sectionRequired}>* ZORUNLU</Text> : null}
     </View>
   );
+}
+function ValidationMessage({ message }: { message: string }) {
+  return <View accessibilityRole="alert" style={styles.validationMessage}><AppIcon name="warning" size={14} color={colors.danger} /><Text selectable style={styles.validationMessageText}>{message}</Text></View>;
 }
 function Info({ label, value }: { label: string; value: string }) {
   return (
@@ -1146,6 +1248,20 @@ const VehiclePickerRow = memo(function VehiclePickerRow({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl },
+  quickSellCallout: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+    padding: spacing.md, borderWidth: 1, borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  quickSellCopy: { flex: 1, gap: 3 },
+  quickSellTitle: { color: colors.ink, fontSize: 12, fontWeight: '800' },
+  quickSellHint: { color: colors.muted, fontSize: 10, lineHeight: 14 },
+  quickSellButton: {
+    minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 6, paddingHorizontal: spacing.md, backgroundColor: colors.brandBlue,
+  },
+  quickSellButtonDisabled: { opacity: 0.45 },
+  quickSellButtonText: { color: colors.surface, fontSize: 11, fontWeight: '900' },
   typeIntro: {
     padding: spacing.lg,
     borderWidth: 1,
@@ -1215,10 +1331,15 @@ const styles = StyleSheet.create({
   stepText: { color: colors.brandBlue, fontSize: 10, fontWeight: "700" },
   sectionTitle: {
     color: colors.ink,
-    fontSize: 14,
-    fontWeight: "700",
+    fontSize: 16,
+    fontWeight: "900",
     marginLeft: spacing.sm,
   },
+  sectionRequired: { marginLeft: 'auto', color: colors.danger, fontSize: 8, fontWeight: '900', letterSpacing: 0.7 },
+  requiredStar: { color: colors.danger, fontWeight: '900' },
+  fieldErrorBorder: { borderColor: colors.danger, borderWidth: 2, backgroundColor: '#FFF8F8' },
+  validationMessage: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, paddingHorizontal: 10, paddingVertical: 8, borderLeftWidth: 3, borderLeftColor: colors.danger, backgroundColor: '#FFF0F0' },
+  validationMessageText: { flex: 1, color: colors.danger, fontSize: 10, lineHeight: 15, fontWeight: '800' },
   vehicleList: { gap: spacing.sm, paddingRight: spacing.lg },
   controlPressed: { opacity: 0.72 },
   vehicleSelector: {
@@ -1626,11 +1747,6 @@ const styles = StyleSheet.create({
   textarea: { minHeight: 100, paddingTop: spacing.md, textAlignVertical: "top" },
   fieldCounter: { color: colors.subtle, fontSize: 8, marginTop: 4, textAlign: "right" },
   feeWarning: { color: colors.primaryDark, fontWeight: "800" },
-  galleryToggleRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },
-  galleryToggle: { flex: 1, minHeight: 40, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  galleryToggleActive: { borderColor: colors.brandBlue, backgroundColor: "#EEF5F8" },
-  galleryToggleText: { color: colors.muted, fontSize: 10, fontWeight: "800" },
-  galleryToggleTextActive: { color: colors.brandBlue, fontWeight: "900" },
   insufficientBox: { marginTop: spacing.sm, padding: spacing.md, borderWidth: 1, borderColor: "#E8BABA", backgroundColor: "#FFF5F5" },
   insufficientTitle: { color: colors.danger, fontSize: 11, fontWeight: "900" },
   insufficientText: { color: colors.muted, fontSize: 9, lineHeight: 14, marginTop: 4 },

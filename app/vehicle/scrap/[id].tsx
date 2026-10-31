@@ -114,7 +114,7 @@ export default function ScrapVehicleScreen() {
       >
         <View style={styles.vehicleCard}>
           <View style={styles.photoWrapper}>
-            <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} style={StyleSheet.absoluteFill} />
+            <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel} resizeMode="contain" style={styles.vehiclePhoto} />
           </View>
           <View style={styles.vehicleCopy}>
             <Text numberOfLines={2} style={styles.vehicleName}>{vehicle.brand} {vehicle.model}</Text>
@@ -130,7 +130,7 @@ export default function ScrapVehicleScreen() {
           <Text style={styles.kicker}>ARAÇ DURUMU</Text>
           <View style={styles.summaryRow}>
             <Text style={styles.summaryLabel}>Hasar kaydı</Text>
-            <Text style={styles.summaryValue}>{damageRecord > 0 ? formatPrice(damageRecord) : 'Kayıt yok'}</Text>
+            <Text style={styles.summaryValue}>{scrapInfo.damageRecordKnown === false ? 'Bilinmiyor' : damageRecord > 0 ? formatPrice(damageRecord) : 'Kayıt yok'}</Text>
           </View>
           {damageClass === 'total_loss' ? (
             <View style={styles.summaryRow}>
@@ -226,6 +226,7 @@ const styles = StyleSheet.create({
   content: { padding: spacing.lg, gap: spacing.lg },
   vehicleCard: { flexDirection: 'row', padding: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surface },
   photoWrapper: { width: 116, height: 92, overflow: 'hidden', borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: '#E7EAEC' },
+  vehiclePhoto: { width: '100%', height: '100%' },
   vehicleCopy: { flex: 1, justifyContent: 'center', marginLeft: spacing.md },
   vehicleName: { color: colors.ink, fontSize: typography.section, fontWeight: '900' },
   vehicleMeta: { marginTop: spacing.xs, color: colors.muted, fontSize: typography.meta },

@@ -144,6 +144,7 @@ describe('system market replenishment', () => {
       await t.finishAllScheduledFunctions(vi.runAllTimers);
       await t.run(async (ctx) => {
         const slot = await ctx.db.get(slotId);
+        expect(slot?.lastError).toBeUndefined();
         expect(slot?.replacementCount).toBe(1);
         expect(slot?.listingGameId).not.toBe(original!.listingGameId);
         expect((await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', original!.listingGameId)).unique())?.status).toBe('closed');

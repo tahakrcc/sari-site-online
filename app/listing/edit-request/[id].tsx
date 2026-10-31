@@ -1,3 +1,4 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
@@ -31,13 +32,14 @@ export default function ListingEditRequestScreen() {
   const [busy, setBusy] = useState(false);
 
   if (request === undefined) {
-    return <View style={styles.screen}><MarketHeader title="Düzenleme Onayı" compact onBack={() => router.back()} /><ScreenState kind="loading" title="İstek hazırlanıyor" description="Önerilen değişiklikler getiriliyor." /></View>;
+    return <ScreenSafeArea style={styles.screen}><MarketHeader title="Düzenleme Onayı" compact onBack={() => router.back()} /><ScreenState kind="loading" title="İstek hazırlanıyor" description="Önerilen değişiklikler getiriliyor." /></ScreenSafeArea>;
   }
   if (request === null) {
-    return <View style={styles.screen}><MarketHeader title="Düzenleme Onayı" compact onBack={() => router.back()} /><ScreenState kind="empty" title="İstek bulunamadı" description="Bu istek kaldırılmış veya size ait olmayabilir." /></View>;
+    return <ScreenSafeArea style={styles.screen}><MarketHeader title="Düzenleme Onayı" compact onBack={() => router.back()} /><ScreenState kind="empty" title="İstek bulunamadı" description="Bu istek kaldırılmış veya size ait olmayabilir." /></ScreenSafeArea>;
   }
 
   const pending = request.status === 'pending';
+  const priceChanged = request.proposed.price !== request.listing.price;
   const remaining = Math.max(0, request.expiresAt - now);
   const decide = async (decision: 'approve' | 'reject') => {
     if (busy) return;
@@ -56,12 +58,14 @@ export default function ListingEditRequestScreen() {
   };
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Düzenleme Onayı" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content}>
         <View style={[styles.status, !pending && styles.statusResolved]}>
           <Text style={styles.statusTitle}>{statusCopy[request.status]}</Text>
-          {pending ? <Text style={styles.statusText}>{formatRemaining(remaining)} içinde reddedilmezse otomatik onaylanacak.</Text> : null}
+          {pending ? <Text style={styles.statusText}>{priceChanged
+            ? `${formatRemaining(remaining)} içinde araç sahibi açıkça onaylamazsa düzenleme isteği iptal edilecek.`
+            : `${formatRemaining(remaining)} içinde reddedilmezse otomatik onaylanacak.`}</Text> : null}
         </View>
         <Text style={styles.heading}>{request.listing.brand} {request.listing.model}</Text>
         <Text style={styles.subheading}>{request.requesterName}, aşağıdaki değişiklikleri önerdi.</Text>
@@ -82,7 +86,7 @@ export default function ListingEditRequestScreen() {
         ) : null}
         <ActionButton label="İLANA GİT" tone="secondary" onPress={() => router.replace(`/listing/${request.listingGameId}`)} />
       </ScrollView>
-    </View>
+    </ScreenSafeArea>
   );
 }
 

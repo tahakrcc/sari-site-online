@@ -110,7 +110,6 @@ describe('Admin System Logic', () => {
     });
     expect(systemVehicles.length).toBe(1);
     expect(systemVehicles[0].ownerType).toBe('system');
-    const vehicleGameId = systemVehicles[0].gameId;
 
     // 3. Force Remove Listing
     const listingId = await t.run(async (ctx) => {
@@ -118,7 +117,7 @@ describe('Admin System Logic', () => {
       const v = await ctx.db.query('vehicles').unique();
       await ctx.db.patch(v!._id, { ownerType: 'player', ownerId: p!._id, ownerName: p!.displayName });
 
-      const lId = await ctx.db.insert('listings', {
+      await ctx.db.insert('listings', {
         gameId: 'LIST-1234',
         vehicleGameId: v!.gameId,
         sellerId: p!._id,
@@ -339,13 +338,16 @@ describe('Admin bounded per-brand generation', () => {
     });
     const admin = t.withIdentity({ subject: `${adminUserId}|${adminSessionId}` });
 
-    expect(await admin.mutation(api.admin.generateRandom, {
+    const brandJob = await admin.mutation(api.admin.generateRandom, {
       kind: 'vehicle-sale',
+      idempotencyKey: 'brand-random-job',
       perBrand: [
         { brand: 'BrandA', count: 3 },
         { brand: 'BrandB', count: 2 },
       ],
-    })).toEqual({ created: 5, kind: 'vehicle-sale' });
+    });
+    expect(brandJob).toMatchObject({ total: 5, status: 'queued', reused: false, kind: 'vehicle-sale' });
+    await t.finishAllScheduledFunctions(() => undefined);
 
     await t.run(async (ctx) => {
       const listings = await ctx.db.query('listings').collect();
@@ -355,10 +357,12 @@ describe('Admin bounded per-brand generation', () => {
 
     await expect(admin.mutation(api.admin.generateRandom, {
       kind: 'vehicle-sale',
+      idempotencyKey: 'unknown-brand-job',
       perBrand: [{ brand: 'Unknown', count: 1 }],
     })).rejects.toThrow('Katalogda marka bulunamadı');
     await expect(admin.mutation(api.admin.generateRandom, {
       kind: 'vehicle-sale',
+      idempotencyKey: 'too-many-brand-job',
       perBrand: [
         { brand: 'BrandA', count: 150 },
         { brand: 'BrandB', count: 51 },
@@ -366,6 +370,7 @@ describe('Admin bounded per-brand generation', () => {
     })).rejects.toThrow('en fazla 200');
     await expect(admin.mutation(api.admin.generateRandom, {
       kind: 'vehicle-sale',
+      idempotencyKey: 'duplicate-brand-job',
       perBrand: [
         { brand: 'BrandA', count: 1 },
         { brand: 'BrandA', count: 1 },
@@ -394,11 +399,14 @@ describe('Admin bounded per-brand generation', () => {
     });
     const admin = t.withIdentity({ subject: `${adminUserId}|${setup.sessionId}` });
 
-    expect(await admin.mutation(api.admin.generateRandom, {
+    const mixedJob = await admin.mutation(api.admin.generateRandom, {
       kind: 'vehicle-sale',
+      idempotencyKey: 'mixed-random-job',
       perBrand: [{ brand: 'RandomBrand', count: 2 }],
       perModel: [{ catalogId: setup.exactModelId, count: 4 }],
-    })).toEqual({ created: 6, kind: 'vehicle-sale' });
+    });
+    expect(mixedJob).toMatchObject({ total: 6, status: 'queued', reused: false, kind: 'vehicle-sale' });
+    await t.finishAllScheduledFunctions(() => undefined);
 
     await t.run(async (ctx) => {
       const listings = await ctx.db.query('listings').collect();
@@ -413,6 +421,7 @@ describe('Admin bounded per-brand generation', () => {
 
     await expect(admin.mutation(api.admin.generateRandom, {
       kind: 'vehicle-sale',
+      idempotencyKey: 'duplicate-model-job',
       perModel: [
         { catalogId: setup.exactModelId, count: 1 },
         { catalogId: setup.exactModelId, count: 1 },

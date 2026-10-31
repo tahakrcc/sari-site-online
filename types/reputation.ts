@@ -1,6 +1,7 @@
 export type TradeRating = 1 | 2 | 3 | 4 | 5;
 
-export type ReviewTagId = 'reliable' | 'accurate_listing' | 'fast_transfer' | 'good_communication';
+import type { ReviewTagId } from '../shared/reviewTags';
+export type { ReviewTagId } from '../shared/reviewTags';
 
 export type TradeReview = {
   id: string;

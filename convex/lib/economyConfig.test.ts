@@ -21,7 +21,7 @@ describe('economy configuration', () => {
   });
 
   it('keeps gallery cost and passive upkeep aligned with lower rewards', () => {
-    expect(GALLERY_CREATION_COST).toBe(500_000);
+    expect(GALLERY_CREATION_COST).toBe(5_000_000);
     expect(GALLERY_WEEKLY_UPKEEP).toEqual({ 1: 10_000, 2: 25_000, 3: 50_000 });
   });
 });

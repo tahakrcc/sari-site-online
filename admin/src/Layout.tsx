@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from 'convex/react';
 import { useAuthActions } from '@convex-dev/auth/react';
 
@@ -14,13 +14,20 @@ export const NAV_GROUPS: NavGroup[] = [
     { to: '/', label: 'Kontrol Merkezi', shortLabel: 'Panel', icon: 'home', description: 'Oyunun anlık özeti', end: true },
   ] },
   { label: 'Oyun Yönetimi', items: [
+    { to: '/brokerage', label: 'Simsarlık', icon: 'car', description: 'İçerik, denge ve güvenli önizleme' },
     { to: '/players', label: 'Oyuncular', icon: 'users', description: 'Hesap, garaj ve geçmiş' },
     { to: '/store-purchases', label: 'Mağaza Satın Alımları', shortLabel: 'Mağaza', icon: 'store', description: 'App Store ve Play Store' },
     { to: '/transactions', label: 'Araç İşlemleri', icon: 'receipt', description: 'Alış ve satış kayıtları' },
     { to: '/models/new', label: 'Araç Kataloğu & 3D', shortLabel: 'Katalog', icon: 'car', description: 'Marka, model ve medya' },
+    { to: '/tk-chests', label: 'TK Sandıkları', shortLabel: 'Sandıklar', icon: 'sparkles', description: 'Fiyat, araç ve olasılık yönetimi' },
+    { to: '/tk-collectibles', label: 'TK Koleksiyon Araçları', shortLabel: 'Koleksiyon', icon: 'sparkles', description: 'Katalog modelinden numaralı seri oluştur' },
+    { to: '/battle-pass', label: 'Battle Pass', shortLabel: 'BP', icon: 'sparkles', description: 'Sezon ve ödül yönetimi' },
     { to: '/listings/new', label: 'Araç / İlan Oluştur', icon: 'plus', description: 'Tekil ve koleksiyonluk araç' },
     { to: '/listings/generate', label: 'Toplu Üretim', icon: 'sparkles', description: 'Model bazlı pazar üretimi' },
     { to: '/listings/emergency', label: 'Acil Satılık', icon: 'bolt', description: 'Manuel ve otomatik ilanlar' },
+    { to: '/system-buyer', label: 'Sistem Alıcısı', icon: 'car', description: 'Otomatik alım, piyasa ilanları ve karar kayıtları' },
+    { to: '/system-seller', label: 'Sistem Satıcısı', icon: 'car', description: 'Teklif, takas, mesaj ve ekspertiz yönetimi' },
+    { to: '/auctions', label: 'Açık Artırmalar', icon: 'car', description: 'Manuel ve otomatik etkinlikler' },
   ] },
   { label: 'Topluluk', items: [
     { to: '/support', label: 'Destek Talepleri', shortLabel: 'Destek', icon: 'support', description: 'Oyuncu mesajları' },
@@ -29,6 +36,8 @@ export const NAV_GROUPS: NavGroup[] = [
     { to: '/broadcast', label: 'Toplu Bildirim', icon: 'send', description: 'Mesaj ve ödül gönder' },
   ] },
   { label: 'Sistem', items: [
+    { to: '/release-features', label: 'Özellikleri Aç/Kapat', icon: 'sparkles', description: 'Simsarlık, Battle Pass ve TK Etkinliği' },
+    { to: '/mobile-release', label: 'Mobil Sürüm', icon: 'store', description: 'iOS ve Android güncelleme eşiği' },
     { to: '/health', label: 'Operasyon Sağlığı', shortLabel: 'Sağlık', icon: 'activity', description: 'Hata ve servis durumu' },
     { to: '/audit', label: 'Denetim Günlüğü', icon: 'history', description: 'Yönetici hareketleri' },
   ] },
@@ -48,15 +57,10 @@ export function Layout() {
   const { signOut } = useAuthActions();
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const [now, setNow] = useState(Date.now());
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
 
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
   useEffect(() => { setMenuOpen(false); setSearchOpen(false); setSearch(''); }, [pathname]);
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
@@ -67,9 +71,6 @@ export function Layout() {
     return () => window.removeEventListener('keydown', listener);
   }, []);
 
-  if (access && (!access.verifiedUntil || access.verifiedUntil <= now)) return <Navigate to="/" replace />;
-  const remaining = Math.max(0, Math.ceil(((access?.verifiedUntil ?? now) - now) / 1000));
-  const sessionLabel = `${String(Math.floor(remaining / 60)).padStart(2, '0')}:${String(remaining % 60).padStart(2, '0')}`;
   const current = pageInfo(pathname);
   const matches = useMemo(() => {
     const term = search.trim().toLocaleLowerCase('tr-TR');
@@ -97,7 +98,7 @@ export function Layout() {
           </div>)}
         </nav>
         <div className="side-foot">
-          <div className="side-user"><span className="avatar-mini">{(me?.displayName ?? 'A').slice(0, 1).toLocaleUpperCase('tr-TR')}</span><div><strong>{me?.displayName ?? 'Admin'}</strong><span>{me?.role === 'owner' ? 'Sistem sahibi' : 'Yönetici'} · {sessionLabel}</span></div></div>
+          <div className="side-user"><span className="avatar-mini">{(me?.displayName ?? 'A').slice(0, 1).toLocaleUpperCase('tr-TR')}</span><div><strong>{me?.displayName ?? 'Admin'}</strong><span>{me?.role === 'owner' ? 'Sistem sahibi' : 'Yönetici'} · <SessionCountdown expiresAt={access?.verifiedUntil} /></span></div></div>
           <button className="icon-button" aria-label="Çıkış yap" title="Çıkış yap" onClick={() => void signOut()}><Icon name="logout" /></button>
         </div>
       </aside>
@@ -111,7 +112,7 @@ export function Layout() {
             <div className="live-pill"><i />Sistem canlı</div>
           </div>
         </header>
-        <div className="page"><Outlet /></div>
+        <div className="page"><Suspense fallback={<div className="empty-state" role="status">Ekran yükleniyor…</div>}><Outlet /></Suspense></div>
       </main>
 
       <nav className="mobile-dock" aria-label="Hızlı menü">
@@ -130,4 +131,15 @@ export function Layout() {
       </div> : null}
     </div>
   );
+}
+
+// The ticking label owns its state; navigation and route contents do not tick.
+function SessionCountdown({ expiresAt }: { expiresAt?: number | null }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const remaining = Math.max(0, Math.ceil(((expiresAt ?? now) - now) / 1000));
+  return <>{String(Math.floor(remaining / 60)).padStart(2, '0')}:{String(remaining % 60).padStart(2, '0')}</>;
 }

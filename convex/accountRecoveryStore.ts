@@ -1,7 +1,8 @@
+import { internalMutation } from './functions';
 import { v } from 'convex/values';
 import { getAuthUserId } from '@convex-dev/auth/server';
 
-import { internalMutation, internalQuery } from './_generated/server';
+import { internalQuery } from './_generated/server';
 import type { Doc } from './_generated/dataModel';
 import { insertNotification } from './lib/commonCounters';
 
@@ -141,7 +142,7 @@ export const notifyFailedAttempts = internalMutation({
     if (!player) return null;
     await insertNotification(ctx, {
       playerId: player._id,
-      type: 'system',
+      type: 'security',
       title: 'Hesabında kurtarma denemesi var',
       message: 'Birisi hesabın için kurtarma kodunu tahmin etmeye çalıştı. Sen değilsen Profil > Kurtarma Kodu bölümünden kodunu yenile ve şifreni değiştir.',
       read: false,

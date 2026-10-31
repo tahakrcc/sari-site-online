@@ -1,0 +1,37 @@
+[
+  {
+    "id": "bg02-apartman-v1",
+    "file": "apartment-owner-v1.png",
+    "prompt": "Use case: clean background plate extraction for a mobile game. Remove the foreground man completely and reconstruct only the environment behind him naturally. Preserve this exact location, framing, portrait aspect ratio, camera position, lighting, textures and all existing architecture. No people anywhere, no text or UI or logos, do not add cars or props. Photorealistic believable understated environment. Full opaque background, no transparency.",
+    "destination": "assets/images/brokerage/backgrounds/bg02-apartman-v1.png"
+  },
+  {
+    "id": "bg03-ciftlik-v1",
+    "file": "farm-owner-v1.png",
+    "prompt": "Use case: clean background plate extraction for a mobile game. Remove the foreground man completely and reconstruct only the environment behind him naturally. Preserve this exact location, framing, portrait aspect ratio, camera position, lighting, textures and all existing architecture. No people anywhere, no text or UI or logos, do not add cars or props. Photorealistic believable understated environment. Full opaque background, no transparency.",
+    "destination": "assets/images/brokerage/backgrounds/bg03-ciftlik-v1.png"
+  },
+  {
+    "id": "bg04-oto-pazari-v1",
+    "file": "market-owner-v1.png",
+    "prompt": "Use case: clean background plate extraction for a mobile game. Remove the foreground man completely and reconstruct only the environment behind him naturally. Preserve this exact location, framing, portrait aspect ratio, camera position, lighting, textures and all existing architecture. No people anywhere, no text or UI or logos, do not add cars or props. Photorealistic believable understated environment. Full opaque background, no transparency.",
+    "destination": "assets/images/brokerage/backgrounds/bg04-oto-pazari-v1.png"
+  },
+  {
+    "id": "bg05-kucuk-galeri-v1",
+    "file": "small-dealer-v1.png",
+    "prompt": "Use case: clean background plate extraction for a mobile game. Remove the foreground man completely and reconstruct only the environment behind him naturally. Preserve this exact location, framing, portrait aspect ratio, camera position, lighting, textures and all existing architecture. No people anywhere, no text or UI or logos, do not add cars or props. Photorealistic believable understated environment. Full opaque background, no transparency.",
+    "destination": "assets/images/brokerage/backgrounds/bg05-kucuk-galeri-v1.png"
+  },
+  {
+    "id": "bg06-otopark-v1",
+    "file": "parking-owner-v1.png",
+    "prompt": "Use case: clean background plate extraction for a mobile game. Remove the foreground man completely and reconstruct only the environment behind him naturally. Preserve this exact location, framing, portrait aspect ratio, camera position, lighting, textures and all existing architecture. No people anywhere, no text or UI or logos, do not add cars or props. Photorealistic believable understated environment. Full opaque background, no transparency.",
+    "destination": "assets/images/brokerage/backgrounds/bg06-otopark-v1.png"
+  },
+  {
+    "id": "fallback-v1",
+    "prompt": "Photorealistic plain quiet outdoor paved courtyard beside a neutral light gray plaster wall, softly defocused distant green shrubs. Portrait 9:16 mobile game fallback background plate, neutral overcast daylight, very low contrast unobtrusive composition, spacious empty foreground. No humans, no vehicles, no objects of interest, no text, logos, signs or UI. Opaque image. Understated natural texture, no cinematic effects.",
+    "destination": "assets/images/brokerage/backgrounds/fallback-v1.png"
+  }
+]

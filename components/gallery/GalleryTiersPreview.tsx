@@ -11,9 +11,9 @@ import { WebViewGalleryViewer } from '@/components/3d/WebViewGalleryViewer';
 const ENABLE_3D = Platform.OS === 'web';
 
 const TIERS = [
-  { level: 1, title: 'Butik Galeri', req: 'Seviye 10-14', perks: ['12 araç envanteri', '15 konsinye', '3 vitrin aracı', 'Analiz paneli'] },
-  { level: 2, title: 'Lüks Galeri', req: 'Seviye 15-24', perks: ['24 araç envanteri', '30 konsinye', '6 vitrin aracı', 'Daha düşük komisyon tavanı'] },
-  { level: 3, title: 'Premium Plaza', req: 'Seviye 25+', perks: ['40 araç envanteri', '60 konsinye', '10 vitrin aracı', 'Premium bina ve tema'] },
+  { level: 1, title: 'Butik Galeri', req: 'Galeri kuruluşu', perks: ['12 araç envanteri', '15 konsinye', '3 vitrin aracı', 'Analiz paneli'] },
+  { level: 2, title: 'Lüks Galeri', req: '5 başarılı satış · 3+ puan', perks: ['24 araç envanteri', '30 konsinye', '3 vitrin aracı', 'Daha düşük komisyon tavanı'] },
+  { level: 3, title: 'Premium Plaza', req: '20 başarılı satış · 4+ puan', perks: ['40 araç envanteri', '60 konsinye', '3 vitrin aracı', 'Premium bina ve tema'] },
 ] as const;
 
 export function GalleryTiersPreview({ currentTier }: { currentTier: number }) {
@@ -21,7 +21,7 @@ export function GalleryTiersPreview({ currentTier }: { currentTier: number }) {
     <View style={styles.container}>
       <Text style={styles.sectionTitle}>Galeri Binası Gelişimi</Text>
       <Text style={styles.sectionDesc}>
-        Oyuncu seviyen arttıkça, fotoğraf stüdyosunda araçlarının arkasında beliren 3D galeri binan da büyür.
+        Galerin başarılı satışlar ve müşteri puanıyla büyür. Kazandığın kademe ve mevcut kapasiten korunur.
       </Text>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>

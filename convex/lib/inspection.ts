@@ -1,6 +1,62 @@
-import { MutationCtx } from '../_generated/server';
+import { MutationCtx, QueryCtx } from '../_generated/server';
 import { Doc } from '../_generated/dataModel';
 import { CAR_PART_IDS, vehiclePartIds } from '../../shared/vehicleParts';
+import { INSPECTION_REPORT_VALIDITY_MS } from '../../shared/inspection';
+
+// Only condition/repair state belongs here; a price quote is not vehicle damage.
+export function conditionFingerprint(condition: Doc<'vehicleConditions'>) {
+  const { _id, _creationTime, vehicleGameId, scrapOffer, ...state } = condition;
+  return JSON.stringify(Object.entries(state).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+export async function inspectionIsCurrent(ctx: QueryCtx | MutationCtx, report: Doc<'inspections'>) {
+  const condition = await ctx.db.query('vehicleConditions')
+    .withIndex('by_vehicle', q => q.eq('vehicleGameId', report.vehicleGameId)).unique();
+  if (!condition || report.expired) return false;
+  if (report.conditionFingerprint) {
+    // Also accept fingerprints from the first rollout, which included scrapOffer.
+    try {
+      const entries = JSON.parse(report.conditionFingerprint) as [string, unknown][];
+      return JSON.stringify(entries.filter(([key]) => key !== 'scrapOffer').sort(([a], [b]) => a.localeCompare(b)))
+        === conditionFingerprint(condition);
+    } catch {
+      return false;
+    }
+  }
+  // Legacy paid reports contain a snapshot but no fingerprint. Preserve their
+  // original expiry only if that snapshot still matches and no later repair or
+  // accident occurred (legacy snapshots omit hidden damage/repair fields).
+  const { scrapNote, ...snapshot } = report.condition;
+  for (const [key, value] of Object.entries(snapshot)) {
+    const current = condition[key as keyof typeof condition];
+    if (JSON.stringify(value) !== JSON.stringify(current ?? (Array.isArray(value) ? [] : current))) return false;
+  }
+  if (JSON.stringify(report.condition.localPaintedParts ?? []) !== JSON.stringify(condition.localPaintedParts ?? [])) return false;
+  for (const type of ['accident', 'maintenance'] as const) {
+    const latest = await ctx.db.query('vehicleEvents').withIndex('by_vehicle_type', q =>
+      q.eq('vehicleGameId', report.vehicleGameId).eq('type', type)).order('desc').first();
+    if (latest && latest.createdAt > report.inspectedAt) return false;
+  }
+  return true;
+}
+
+export async function shareableInspection(ctx: MutationCtx, listing: Doc<'listings'>) {
+  const sellerId = ctx.db.normalizeId('players', listing.sellerId);
+  if (!sellerId || listing.kind === 'emergency' || listing.category === 'scrap') return null;
+  const report = await ctx.db.query('inspections').withIndex('by_listing_requester', q =>
+    q.eq('listingGameId', listing.gameId).eq('requestedBy', sellerId)).order('desc').first();
+  if (!report || report.fee <= 0 || report.inspectedAt + INSPECTION_REPORT_VALIDITY_MS <= Date.now()
+    || !(await inspectionIsCurrent(ctx, report))) {
+    return null;
+  }
+  return report;
+}
+
+export async function requireShareableInspection(ctx: MutationCtx, listing: Doc<'listings'>) {
+  const report = await shareableInspection(ctx, listing);
+  if (!report) throw new Error('Paylaşmak için önce bu ilana ait güncel bir ekspertiz raporu satın alın.');
+  return report;
+}
 
 export const BODY_PARTS: string[] = [...CAR_PART_IDS];
 
@@ -15,7 +71,8 @@ function hashSeed(value: string) {
 
 // Durum kaydı olmayan araçlar için gameId'den deterministik gerçek durum üretir.
 // Herkes için tutarlı (aynı gameId → aynı durum).
-export function synthesizeCondition(vehicle: { gameId: string; rarity: string; mileage: number; category?: string }) {
+export function synthesizeCondition(vehicle: { gameId: string; rarity: string; mileage: number; category?: string },
+  overallRange?: { min: number; max: number }) {
   let state = hashSeed(vehicle.gameId) || 1;
   const rng = () => {
     state ^= state << 13; state ^= state >>> 17; state ^= state << 5; state >>>= 0;
@@ -24,7 +81,10 @@ export function synthesizeCondition(vehicle: { gameId: string; rarity: string; m
   const rarityBonus = vehicle.rarity === 'unique' ? 14 : vehicle.rarity === 'rare' ? 9 : vehicle.rarity === 'special' ? 5 : 0;
   const mileagePenalty = Math.min(22, vehicle.mileage / 14000);
   const clamp = (n: number) => Math.max(45, Math.min(98, Math.round(n)));
-  const overall = clamp(72 + rarityBonus - mileagePenalty + (rng() - 0.5) * 16);
+  const naturalOverall = 72 + rarityBonus - mileagePenalty + (rng() - 0.5) * 16;
+  const overall = overallRange
+    ? clamp(overallRange.min + (clamp(naturalOverall) - 45) / 53 * (overallRange.max - overallRange.min))
+    : clamp(naturalOverall);
   const enginePercent = clamp(overall + (rng() - 0.4) * 12);
   const transmissionPercent = clamp(overall + (rng() - 0.4) * 12);
   const bodyPercent = clamp(overall + (rng() - 0.5) * 14);
@@ -65,7 +125,7 @@ export function synthesizeCondition(vehicle: { gameId: string; rarity: string; m
 }
 
 // Aracın gizli durum kaydını döndürür; yoksa deterministik üretip kalıcı olarak saklar.
-// Galeri bir aracı devraldığında "ekspertiz yapmış" sayılır (rapor iliştirilir).
+// Bu kayıt oluşturulması ücretli ekspertiz raporu yerine geçmez.
 export async function ensureVehicleCondition(ctx: MutationCtx, vehicle: Doc<'vehicles'>) {
   const existing = await ctx.db
     .query('vehicleConditions')

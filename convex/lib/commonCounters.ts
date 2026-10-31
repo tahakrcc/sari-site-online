@@ -1,6 +1,7 @@
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { setVehicleTradeAvailability } from './vehicleAvailability';
+import { notificationAllowed } from '../../shared/notificationPreferences';
 
 type SummaryField =
   | 'unreadMessages'
@@ -76,6 +77,8 @@ export async function adjustAdminSupportSummary(ctx: MutationCtx, delta: number)
 }
 
 export async function insertNotification(ctx: MutationCtx, input: NotificationInput) {
+  const preferences = await ctx.db.query('notificationPreferences').withIndex('by_playerId', q => q.eq('playerId', input.playerId)).unique();
+  if (!notificationAllowed(preferences?.values, input.type, 'inApp')) return null;
   const id = await ctx.db.insert('notifications', { ...input, counterCounted: true });
   if (!input.read) await adjustPlayerSummary(ctx, input.playerId, 'unreadNotifications', 1);
   return id;

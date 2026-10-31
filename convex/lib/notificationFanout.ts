@@ -1,6 +1,7 @@
+import { internalMutation } from '../functions';
 import { internal } from '../_generated/api';
 import { Id } from '../_generated/dataModel';
-import { internalMutation, MutationCtx } from '../_generated/server';
+import { MutationCtx } from '../_generated/server';
 import { v } from 'convex/values';
 import { notify } from './notify';
 

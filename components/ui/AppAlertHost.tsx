@@ -1,5 +1,7 @@
+import { AppModal as Modal } from '@/components/ui/AppModal';
+import { ModalScrollArea } from '@/components/ui/ModalScrollArea';
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { colors, radius, shadow, spacing } from '@/constants/theme';
 import { AppAlertRequest, subscribeToAppAlerts } from '@/lib/localizedAlert';
@@ -46,13 +48,11 @@ export function AppAlertHost() {
       visible
       transparent
       animationType="fade"
-      statusBarTranslucent
-      navigationBarTranslucent
       onRequestClose={() => {
         if (request.options?.cancelable === true) dismiss();
       }}
     >
-      <View style={styles.overlay} accessibilityViewIsModal>
+      <ModalScrollArea style={styles.overlay}>
         {request.options?.cancelable === true ? (
           <Pressable
             accessibilityLabel="Uyarıyı kapat"
@@ -87,6 +87,7 @@ export function AppAlertHost() {
                   }}
                   style={[
                     styles.button,
+                    request.buttons.length > 2 && { flexBasis: 'auto', flexGrow: 0 },
                     isCancel ? styles.cancelButton : styles.primaryButton,
                     isDestructive && styles.destructiveButton,
                   ]}
@@ -104,7 +105,7 @@ export function AppAlertHost() {
             })}
           </View>
         </View>
-      </View>
+      </ModalScrollArea>
     </Modal>
   );
 }
@@ -148,7 +149,8 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xl },
   actionsStacked: { flexDirection: 'column' },
   button: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 0,
     minHeight: 46,
     alignItems: 'center',
     justifyContent: 'center',

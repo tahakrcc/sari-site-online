@@ -1,3 +1,4 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { useLocalSearchParams } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -24,7 +25,7 @@ export default function LegalScreen() {
   const doc = getLegalDocument(type, locale);
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title={doc.title} compact hideActions onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.tabs}>
@@ -34,15 +35,15 @@ export default function LegalScreen() {
         <Text style={styles.version}>Sürüm: {LEGAL_DOCUMENT_VERSION}</Text>
         <Text style={styles.body}>{doc.body}</Text>
       </ScrollView>
-    </View>
+    </ScreenSafeArea>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.xl, paddingBottom: spacing.xxxl },
-  tabs: { flexDirection: 'row', borderWidth: 1, borderColor: colors.border, marginBottom: spacing.xl },
-  tab: { flex: 1, minHeight: 42, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5, backgroundColor: colors.surface },
+  tabs: { flexDirection: 'row', flexWrap: 'wrap', borderWidth: 1, borderColor: colors.border, marginBottom: spacing.xl },
+  tab: { flex: 1, flexBasis: 120, minHeight: 42, paddingVertical: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5, backgroundColor: colors.surface },
   tabActive: { backgroundColor: colors.brandBlue },
   tabText: { color: colors.muted, fontSize: 9, fontWeight: '800', textAlign: 'center' },
   tabTextActive: { color: colors.surface },

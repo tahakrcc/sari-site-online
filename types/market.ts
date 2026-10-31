@@ -10,6 +10,7 @@ export type BodyConditionMap = Record<string, BodyPartStatus>;
 export type SellerVehicleDeclaration = {
   bodyParts: BodyConditionMap;
   damageRecordClaim: number;
+  damageRecordKnown?: boolean;
   repairCost?: number;
   airbagClaim: 'original' | 'deployed' | 'repaired' | 'unknown';
   description: string;

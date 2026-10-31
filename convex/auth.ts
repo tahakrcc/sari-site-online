@@ -1,6 +1,6 @@
 import { ConvexCredentials } from '@convex-dev/auth/providers/ConvexCredentials';
 import { convexAuth, createAccount, retrieveAccount } from '@convex-dev/auth/server';
-import { v } from 'convex/values';
+import { ConvexError, v } from 'convex/values';
 import { Scrypt } from 'lucia';
 
 import { internal } from './_generated/api';
@@ -52,7 +52,7 @@ function requireUsername(params: Partial<Record<string, unknown>>): string {
 
 function requirePassword(params: Partial<Record<string, unknown>>, key = 'password'): string {
   const value = params[key];
-  if (typeof value !== 'string' || value.length === 0) throw new Error(INVALID_CREDENTIALS);
+  if (typeof value !== 'string' || value.length === 0) throw new ConvexError(INVALID_CREDENTIALS);
   return value;
 }
 
@@ -106,6 +106,12 @@ const PasswordWithThrottle = ConvexCredentials({
         await ctx.runMutation(internal.authGuard.recordSuccess, { key });
         return { userId: created.user._id };
       } catch (error) {
+        // Convex production hides uncaught Error details from clients. Send an
+        // explicit, non-sensitive code so a taken username is not shown as an
+        // unexplained server failure after the human-verification step.
+        if (error instanceof Error && /^Account .+ already exists$/u.test(error.message)) {
+          throw new ConvexError('SIGNUP_USERNAME_TAKEN');
+        }
         await ctx.runMutation(internal.authGuard.recordFailure, { key });
         throw error;
       }
@@ -140,9 +146,9 @@ const PasswordWithThrottle = ConvexCredentials({
         // Kullanıcı adı bazlı sayaç doğru şifreyi asla engellemez. Aksi hâlde
         // saldırgan yalnız kullanıcı adını bilerek hesabı uzaktan kilitleyebilir.
         const gate = await ctx.runMutation(internal.authGuard.beginAttempt, { key, maxPerWindow: SIGN_IN_MAX_PER_MINUTE });
-        if (!gate.allowed) throw new Error(throttleMessage(gate.retryAfterMs));
+        if (!gate.allowed) throw new ConvexError(throttleMessage(gate.retryAfterMs));
         const failure = await ctx.runMutation(internal.authGuard.recordFailure, { key });
-        throw new Error(failure.retryAfterMs > 0 ? throttleMessage(failure.retryAfterMs) : INVALID_CREDENTIALS);
+        throw new ConvexError(failure.retryAfterMs > 0 ? throttleMessage(failure.retryAfterMs) : INVALID_CREDENTIALS);
       }
       await ctx.runMutation(internal.authGuard.recordSuccess, { key });
       const suspension: { blocked: boolean; permanent: boolean; bannedUntil?: number; reason?: string } = await ctx.runMutation(

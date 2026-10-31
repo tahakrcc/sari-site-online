@@ -1,11 +1,13 @@
+import { useMinuteRefreshKey } from '@/hooks/useClockRefresh';
 import { useMutation, useQuery, usePaginatedQuery } from 'convex/react';
 
 import { api } from '@/convex/_generated/api';
 
 export function useBuyRequestsState() {
+  useMinuteRefreshKey();
   const result = usePaginatedQuery(api.buyRequests.browsePaged, {}, { initialNumItems: 30 });
   return {
-    items: result.results,
+    items: result.results.filter(request => Date.parse(request.expiresAt) > Date.now()),
     isLoading: result.status === 'LoadingFirstPage',
     isLoadingMore: result.status === 'LoadingMore',
     canLoadMore: result.status === 'CanLoadMore',
@@ -14,7 +16,9 @@ export function useBuyRequestsState() {
 }
 
 export function useActiveBuyRequest(requestId?: string) {
-  return useQuery(api.buyRequests.getActive, requestId ? { requestId: requestId as any } : 'skip');
+  useMinuteRefreshKey();
+  const request = useQuery(api.buyRequests.getActive, requestId ? { requestId: requestId as any } : 'skip');
+  return request && Date.parse(request.expiresAt) <= Date.now() ? null : request;
 }
 
 export function useMyBuyRequests() {

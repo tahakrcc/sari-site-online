@@ -1,8 +1,9 @@
 import { useEffect, useState, useRef } from 'react';
-import { useAction, useMutation, usePaginatedQuery } from 'convex/react';
+import { useAction, useConvex, useMutation, usePaginatedQuery } from 'convex/react';
 
 import { api } from '../../../convex/_generated/api';
 import type { Id } from '../../../convex/_generated/dataModel';
+import { capturePhotoSet, loadAllPhotoModels } from '../lib/catalogPhotoBatch';
 import { uploadBlobWithTimeout } from '../lib/upload';
 
 const FUELS = ['Benzin', 'Dizel', 'Hibrit', 'Elektrik'];
@@ -11,7 +12,7 @@ const BODY_TYPES = [
   'Sedan', 'Hatchback', 'SUV', 'Pickup', 'Coupe', 'Station', 'Station Wagon',
   'Elektrikli Sedan', 'Elektrikli SUV', 'Naked', 'Sport', 'Touring', 'Day Cruiser',
   'Motoryat', 'RIB', 'Arazi ATV', 'Sport UTV', 'İş UTV', 'Motokaravan', 'Çekme Karavan',
-  'Motosiklet', 'Tekne', 'ATV', 'UTV', 'Karavan', 'Klasik', 'Ticari',
+  'Motosiklet', 'Tekne', 'ATV', 'UTV', 'Karavan', 'Klasik', 'Ticari', 'Golf Arabası',
 ];
 const CATEGORIES = ['automobile', 'suv', 'electric', 'motorcycle', 'marine', 'atv', 'utv', 'caravan', 'classic', 'commercial'];
 const RAW_LIMIT = 80 * 1024 * 1024;
@@ -20,6 +21,7 @@ type BatchPhotoModel = {
   id: Id<'vehicleCatalog'>;
   brand: string;
   model: string;
+  model3d: string;
   modelUrl: string;
 };
 
@@ -27,6 +29,8 @@ const formatBytes = (bytes?: number) => bytes == null ? '—' : `${(bytes / 1024
 const cleanSlug = (value: string) => value.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
 
 export function AddModel() {
+  const convex = useConvex();
+  const batchLock = useRef(false);
   const genUploadUrl = useMutation(api.vehicleModels.adminGenerateUploadUrl);
   const optimizeModel = useAction(api.vehicleModelProcessing.optimizeAndRegister);
   const verifyAdminImage = useAction(api.imageProcessing.verifyAdminImage);
@@ -70,10 +74,11 @@ export function AddModel() {
   const [batchPhotoModel, setBatchPhotoModel] = useState<BatchPhotoModel | null>(null);
   const [batchPhotoBusy, setBatchPhotoBusy] = useState(false);
   const [batchPhotoStatus, setBatchPhotoStatus] = useState('');
+  const [confirmPhotoRefresh, setConfirmPhotoRefresh] = useState(false);
   const viewerRef = useRef<any>(null);
   const stopBatchPhotosRef = useRef(false);
+  useEffect(() => () => { stopBatchPhotosRef.current = true; }, []);
   const photoModel = catalog.find((item) => item.id === photoModelId);
-  const missingPhotoCount = catalog.filter((item) => item.photos.length === 0).length;
   const viewerSource = batchPhotoModel?.modelUrl ?? previewUrl;
   const viewerTitle = batchPhotoModel ? `${batchPhotoModel.brand} ${batchPhotoModel.model}` : `${brand} ${model}`;
 
@@ -122,31 +127,35 @@ export function AddModel() {
 
   const setPhotos = useMutation(api.catalog.setPhotos);
 
-  const capturePhotos = async (modelId: Id<'vehicleCatalog'>, onProgress: (done: number) => void) => {
+  const capturePhotos = async (modelId: Id<'vehicleCatalog'>, model3d: string, onProgress: (done: number) => void) => {
     if (!viewerRef.current) throw new Error('3D fotoğraf alanı hazırlanamadı.');
+    // The catamaran has a tall mast and a wide hull, so the standard framing
+    // clips its lower edge in the saved landscape thumbnails.
+    const distance = model3d === 'lagun-42' ? '185%' : '115%';
     const angles = [
-      '45deg 75deg 115%',
-      '-45deg 75deg 115%',
-      '135deg 75deg 115%',
-      '-135deg 75deg 115%',
+      `45deg 75deg ${distance}`,
+      `-45deg 75deg ${distance}`,
+      `135deg 75deg ${distance}`,
+      `-135deg 75deg ${distance}`,
     ];
-    let done = 0;
-    const storageIds: Id<'_storage'>[] = [];
-    for (const angle of angles) {
-      viewerRef.current.cameraOrbit = angle;
+    const viewer = viewerRef.current;
+    await capturePhotoSet(angles, async (angle) => {
+      if (viewerRef.current !== viewer) throw new Error('Çekim sırasında model değişti.');
+      viewer.cameraOrbit = angle;
+      viewer.jumpCameraToGoal();
       await new Promise((resolve) => setTimeout(resolve, 600));
-      const blob = await viewerRef.current.toBlob({ idealAspect: true });
+      const blob = await viewer.toBlob({ idealAspect: true });
       if (!blob) throw new Error('Fotoğraf alınamadı.');
 
       const image = await createImageBitmap(blob);
       const canvas = document.createElement('canvas');
-      canvas.width = image.width;
+      canvas.width = model3d === 'lagun-42' ? Math.max(image.width, Math.ceil(image.height * 1.5)) : image.width;
       canvas.height = image.height;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Fotoğraf tuvali oluşturulamadı.');
       context.fillStyle = '#FFFFFF';
       context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(image, 0, 0);
+      context.drawImage(image, Math.floor((canvas.width - image.width) / 2), 0);
       image.close();
       const finalBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
       if (!finalBlob) throw new Error('WebP oluşturulamadı.');
@@ -154,14 +163,13 @@ export function AddModel() {
       const { uploadUrl, token } = await genUploadUrl({ purpose: 'catalog_photo', targetKey: String(modelId) });
       const storageId = await uploadBlobWithTimeout(uploadUrl, finalBlob, 'image/webp');
       await verifyAdminImage({ token, storageId, purpose: 'catalog_photo', targetKey: String(modelId) });
-      storageIds.push(storageId);
-      done += 1;
-      onProgress(done);
-    }
-    await setPhotos({ id: modelId, storageIds });
+      return storageId;
+    }, (storageIds) => setPhotos({ id: modelId, storageIds }),
+    () => stopBatchPhotosRef.current, onProgress);
   };
 
   const waitForViewer = async (source: string, onWaiting: (seconds: number) => void) => {
+    await import('@google/model-viewer');
     // React'in sıradaki model-viewer kaynağını DOM'a yazmasına fırsat ver.
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     const viewer = viewerRef.current;
@@ -209,7 +217,7 @@ export function AddModel() {
   const autoCapturePhotos = async (modelId: Id<'vehicleCatalog'>) => {
     setAutoPhotoStatus('Otomatik fotoğraflar çekiliyor (0/4)...');
     try {
-      await capturePhotos(modelId, (done) => setAutoPhotoStatus(`Otomatik fotoğraflar çekiliyor (${done}/4)...`));
+      await capturePhotos(modelId, slug, (done) => setAutoPhotoStatus(`Otomatik fotoğraflar çekiliyor (${done}/4)...`));
       setAutoPhotoStatus('Otomatik fotoğraflar başarıyla kaydedildi ✓');
       setTimeout(() => setAutoPhotoStatus(''), 3000);
     } catch (e) {
@@ -218,57 +226,65 @@ export function AddModel() {
     }
   };
 
-  const captureAllMissingPhotos = async () => {
-    if (batchPhotoBusy) return;
-    const missing = catalog.filter((item): item is typeof item & { modelUrl: string } => item.photos.length === 0 && Boolean(item.modelUrl));
-    const unavailable = catalog.filter((item) => item.photos.length === 0 && !item.modelUrl);
-    if (missing.length === 0) {
-      setBatchPhotoStatus(unavailable.length > 0
-        ? `${unavailable.length} modelin 3D dosyası bulunamadığı için fotoğraf çekilemiyor.`
-        : 'Fotoğrafı eksik model kalmadı ✓');
-      return;
-    }
-
+  const captureCatalogPhotos = async (all: boolean, selectedId?: Id<'vehicleCatalog'>) => {
+    if (batchLock.current || busy || photoBusy || uploadState.includes('…')) return;
+    setConfirmPhotoRefresh(false);
+    batchLock.current = true;
     stopBatchPhotosRef.current = false;
     setBatchPhotoBusy(true);
     setErr('');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
     let completed = 0;
+    let total = 0;
     const failed: string[] = [];
     try {
-      for (const item of missing) {
+      setBatchPhotoStatus('Tüm katalog yükleniyor…');
+      const catalogItems = await loadAllPhotoModels(
+        (cursor) => convex.query(api.catalog.listPaged, { paginationOpts: { cursor, numItems: 40 } }),
+        () => stopBatchPhotosRef.current,
+        (count) => setBatchPhotoStatus(`Tüm katalog yükleniyor… ${count} model`),
+      );
+      const items = selectedId
+        ? catalogItems.filter((item) => item.id === selectedId)
+        : all ? catalogItems : catalogItems.filter((item) => item.photos.length === 0);
+      const models = items.filter((item): item is typeof item & { modelUrl: string } => Boolean(item.modelUrl));
+      const unavailable = items.filter((item) => !item.modelUrl);
+      total = models.length;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      for (const [index, item] of models.entries()) {
         if (stopBatchPhotosRef.current) break;
         const title = `${item.brand} ${item.model}`;
-        setBatchPhotoModel({ id: item.id, brand: item.brand, model: item.model, modelUrl: item.modelUrl });
-        setBatchPhotoStatus(`${completed + 1}/${missing.length} · ${title} hazırlanıyor…`);
+        setBatchPhotoModel({ id: item.id, brand: item.brand, model: item.model, model3d: item.model3d, modelUrl: item.modelUrl });
+        setBatchPhotoStatus(`${index + 1}/${total} · ${title} hazırlanıyor…`);
         try {
           await waitForViewer(item.modelUrl, (seconds) => {
-            setBatchPhotoStatus(`${completed + 1}/${missing.length} · ${title} hazırlanıyor… ${seconds} sn`);
+            setBatchPhotoStatus(`${index + 1}/${total} · ${title} hazırlanıyor… ${seconds} sn`);
           });
-          await capturePhotos(item.id, (photoDone) => {
-            setBatchPhotoStatus(`${completed + 1}/${missing.length} · ${title} · fotoğraf ${photoDone}/4`);
+          await capturePhotos(item.id, item.model3d, (done) => {
+            setBatchPhotoStatus(`${index + 1}/${total} · ${title} · fotoğraf ${done}/4`);
           });
           completed += 1;
         } catch (error) {
+          if (stopBatchPhotosRef.current) break;
           console.error(error);
-          failed.push(title);
+          failed.push(`${title}: ${error instanceof Error ? error.message : 'Çekim başarısız'}`);
         }
       }
+      setBatchPhotoStatus([
+        stopBatchPhotosRef.current ? `İşlem durduruldu. ${completed}/${total} model tamamlandı.` : `${completed}/${total} modelin fotoğrafları yenilendi.`,
+        failed.length ? `Çekilemeyen (eski fotoğrafları korundu): ${failed.join(', ')}` : '',
+        unavailable.length ? `3D dosyası olmayanlar: ${unavailable.map((item) => `${item.brand} ${item.model}`).join(', ')}` : '',
+      ].filter(Boolean).join(' · '));
+    } catch (error) {
+      setBatchPhotoStatus(`Çekilemeyen: ${error instanceof Error ? error.message : 'Katalog yüklenemedi.'}`);
     } finally {
-      const stopped = stopBatchPhotosRef.current;
       setBatchPhotoModel(null);
       setBatchPhotoBusy(false);
-      if (stopped) {
-        setBatchPhotoStatus(`İşlem durduruldu. ${completed}/${missing.length} model tamamlandı.`);
-      } else if (failed.length > 0) {
-        setBatchPhotoStatus(`${completed}/${missing.length} model tamamlandı. Çekilemeyen: ${failed.join(', ')}`);
-      } else {
-        setBatchPhotoStatus(`${completed} modelin fotoğrafları tamamlandı ✓${unavailable.length > 0 ? ` · 3D dosyası olmayan ${unavailable.length} model atlandı.` : ''}`);
-      }
+      batchLock.current = false;
     }
   };
 
   const save = async () => {
+    stopBatchPhotosRef.current = false;
     setErr(''); setMsg(''); setBusy(true); setAutoPhotoStatus('');
     try {
       const savedModelId = await addModel({ id: editingId ?? undefined, brand, model, model3d: slug, category, bodyType, defaultFuel, defaultTransmission, baseMarketValue: Number(baseMarketValue) });
@@ -298,7 +314,7 @@ export function AddModel() {
     try {
       const result = await removeModel({ id });
       if (editingId === id) resetForm();
-      setMsg(result.modelFileRemoved ? `${title} ve kullanılmayan 3D dosyası silindi.` : `${title} silindi; kullanımda olan 3D dosyası korundu.`);
+      setMsg(result.modelFileRemoved ? `${title} ve kullanılmayan 3D dosyası silindi.` : `${title} silindi; 3D dosyası mevcut kullanımlar için korundu.`);
     } catch (error) { setErr(error instanceof Error ? error.message : 'Model silinemedi.'); }
   };
 
@@ -325,7 +341,7 @@ export function AddModel() {
   };
 
   return <>
-    <section className="card form">
+    <fieldset className="card form" disabled={batchPhotoBusy} style={{ minWidth: 0 }}>
       <div className="dmg-head"><h2>{editingId ? 'Katalog Modelini Düzenle' : 'Yeni Katalog Modeli'}</h2>{editingId ? <button className="btn" onClick={resetForm}>Yeni modele geç</button> : null}</div>
       <div className="row2">
         <div className="field"><label>Marka</label><input value={brand} onChange={(event) => setBrand(event.target.value)} placeholder="Renoo" /></div>
@@ -347,15 +363,16 @@ export function AddModel() {
         <div className="field"><label>Slug (boşsa marka-model)</label><input value={slug} onChange={(event) => setSlug(cleanSlug(event.target.value))} placeholder="renoo-klio" /></div>
         <div className="field"><label>Ham GLB (en fazla 80 MB)</label><input type="file" accept=".glb,model/gltf-binary" onChange={(event) => void upload3d(event.target.files?.[0] ?? null)} /></div>
       </div>
+      {batchPhotoBusy ? <p role="status">{batchPhotoStatus}</p> : null}
       {batchPhotoModel ? <p className="ok">Toplu çekim: {batchPhotoModel.brand} {batchPhotoModel.model}</p> : null}
       {viewerSource ? <div style={{ height: 360, border: '1px solid var(--line)', borderRadius: 12, overflow: 'hidden', background: '#FFFFFF', marginBottom: 16 }}>
-        <model-viewer ref={viewerRef} src={viewerSource} alt={`${viewerTitle} 3D önizleme`} camera-controls auto-rotate={batchPhotoBusy ? undefined : true} shadow-intensity="1" exposure="1" style={{ width: '100%', height: '100%', backgroundColor: '#FFFFFF' }} />
+        <model-viewer key={batchPhotoModel ? batchPhotoModel.id : viewerSource} ref={viewerRef} src={viewerSource} alt={`${viewerTitle} 3D önizleme`} camera-controls={batchPhotoBusy ? undefined : true} auto-rotate={batchPhotoBusy || busy ? undefined : true} shadow-intensity="1" exposure="1" style={{ width: '100%', height: '100%', backgroundColor: '#FFFFFF' }} />
       </div> : null}
       {uploadState ? <p className="ok">{uploadState}</p> : null}
       {autoPhotoStatus ? <p className="ok">{autoPhotoStatus}</p> : null}
       {err ? <p className="error">{err}</p> : null}{msg ? <p className="ok">{msg}</p> : null}
       <button className="btn primary big" disabled={busy || !brand || !model || !slug || uploadState.includes('…')} onClick={() => void save()}>{busy ? 'Kaydediliyor…' : editingId ? 'Değişiklikleri Kaydet' : 'Katalog Modelini Kaydet'}</button>
-    </section>
+    </fieldset>
 
     <section className="card">
       <div className="dmg-head">
@@ -363,10 +380,18 @@ export function AddModel() {
         <div className="actions" style={{ marginTop: 0 }}>
           {batchPhotoBusy
             ? <button className="btn danger" onClick={() => { stopBatchPhotosRef.current = true; }}>Çekimi durdur</button>
-            : <button className="btn primary" style={{ marginTop: 0, height: 42 }} disabled={catalogPage.status === 'LoadingFirstPage' || missingPhotoCount === 0} onClick={() => void captureAllMissingPhotos()}>Yüklenenlerde eksik fotoğrafları tamamla ({missingPhotoCount})</button>}
-          <button className="btn" disabled={batchPhotoBusy} onClick={() => void doImport()}>Mevcut katalogu içe aktar (48)</button>
+            : <button className="btn primary" style={{ marginTop: 0, height: 42 }} disabled={busy || Boolean(photoBusy) || uploadState.includes('…') || catalogPage.status === 'LoadingFirstPage'} onClick={() => void captureCatalogPhotos(false)}>Eksik fotoğrafları tamamla</button>}
+          {!batchPhotoBusy ? <button className="btn primary" disabled={busy || Boolean(photoBusy) || uploadState.includes('…')} onClick={() => setConfirmPhotoRefresh(true)}>Tüm modellerin fotoğraflarını yeniden çek</button> : null}
+          <button className="btn" disabled={batchPhotoBusy} onClick={() => void doImport()}>Mevcut katalogu içe aktar</button>
         </div>
       </div>
+      {confirmPhotoRefresh && !batchPhotoBusy ? <div role="group" aria-label="Toplu fotoğraf yenileme onayı" className="card">
+        <p>Tüm marka ve modeller için dört yeni fotoğraf çekilecek. Eski fotoğraflar, modelin dört yeni fotoğrafı hazır olduğunda değiştirilecek. Çekim bitene kadar bu sayfayı açık tut.</p>
+        <div className="actions">
+          <button className="btn primary" disabled={busy || Boolean(photoBusy) || uploadState.includes('…')} onClick={() => void captureCatalogPhotos(true)}>Yeniden çekimi başlat</button>
+          <button className="btn" onClick={() => setConfirmPhotoRefresh(false)}>Vazgeç</button>
+        </div>
+      </div> : null}
       {batchPhotoStatus ? <p className={batchPhotoStatus.includes('Çekilemeyen') ? 'error' : 'ok'}>{batchPhotoStatus}</p> : null}
       {importMsg ? <p className="muted">{importMsg}</p> : null}
       <div className="filterbar" style={{ marginBottom: 14 }}>
@@ -375,8 +400,10 @@ export function AddModel() {
       {catalogPage.status === 'LoadingFirstPage' ? <p className="muted">Yükleniyor…</p> : catalog.length === 0 ? <p className="muted">Henüz model yok.</p> : <table className="tbl">
         <thead><tr><th>Marka / Model</th><th>3D</th><th>Kategori</th><th>Foto</th><th>İşlem</th></tr></thead>
         <tbody>{catalog.map((item) => <tr key={item.id}>
-          <td>{item.brand} {item.model}</td><td><span className="muted">{item.model3d}</span><br /><small>{formatBytes(item.optimizedSize)} · {item.optimization ?? 'eski kayıt'}</small></td>
-          <td>{item.category}</td><td>{item.photos.length} 📷</td><td><button className="btn" onClick={() => beginEdit(item)}>Düzenle</button>{' '}<button className="btn" onClick={() => void deleteCatalogModel(item.id, `${item.brand} ${item.model}`)}>Sil</button></td>
+          <td>{item.brand} {item.model}</td><td><span className="muted">{item.model3d}</span><br /><small>{item.modelUrl
+            ? item.optimizedSize == null ? '3D dosyası bağlı · eski kayıtta boyut yok' : `3D dosyası bağlı · ${formatBytes(item.optimizedSize)} · ${item.optimization ?? 'eski kayıt'}`
+            : '3D dosyası bulunamadı'}</small></td>
+          <td>{item.category}</td><td>{item.photos.length} 📷</td><td><button className="btn" disabled={batchPhotoBusy} onClick={() => beginEdit(item)}>Düzenle</button>{' '}<button className="btn" disabled={batchPhotoBusy} onClick={() => void deleteCatalogModel(item.id, `${item.brand} ${item.model}`)}>Sil</button></td>
         </tr>)}</tbody>
       </table>}
       {catalogPage.status === 'CanLoadMore' ? <button className="btn load-more" onClick={() => catalogPage.loadMore(40)}>Daha fazla model yükle</button> : null}
@@ -394,28 +421,29 @@ export function AddModel() {
         <thead><tr><th>Slug</th><th>Boyut</th><th>Optimizasyon</th><th>Güncelleme</th><th>Önizleme</th></tr></thead>
         <tbody>{modelFilePage.results.map((item) => <tr key={item.slug}>
           <td><strong>{item.slug}</strong></td>
-          <td>{formatBytes(item.optimizedSize)}<small>{item.originalSize ? `Ham: ${formatBytes(item.originalSize)}` : 'Ham boyut yok'}</small></td>
+            <td>{item.optimizedSize == null ? 'Boyut kayıtlı değil' : formatBytes(item.optimizedSize)}<small>{item.originalSize ? `Ham: ${formatBytes(item.originalSize)}` : 'Ham boyut kayıtlı değil'}</small></td>
           <td>{item.optimization ?? 'Eski kayıt'}</td>
           <td>{new Date(item.updatedAt).toLocaleString('tr-TR')}</td>
-          <td>{item.url ? <button className="btn" onClick={() => { setSlug(item.slug); setPreviewUrl(item.url ?? ''); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Aç / değiştir</button> : <span className="muted">Dosya yok</span>}</td>
+          <td>{item.url ? <button className="btn" disabled={batchPhotoBusy} onClick={() => { setSlug(item.slug); setPreviewUrl(item.url ?? ''); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Aç / değiştir</button> : <span className="muted">Dosya yok</span>}</td>
         </tr>)}</tbody>
       </table>}
       {modelFilePage.status === 'CanLoadMore' ? <button className="btn load-more" onClick={() => modelFilePage.loadMore(40)}>Daha fazla 3D kaydı yükle</button> : null}
       {modelFilePage.status === 'LoadingMore' ? <p className="muted">Daha fazla 3D kaydı yükleniyor…</p> : null}
     </section>
 
-    <section className="card form">
+    <fieldset className="card form" disabled={batchPhotoBusy} style={{ minWidth: 0 }}>
       <h2>Model Fotoğrafları</h2><p className="hint">Modele fotoğraf yükle; araç/ilan üretirken otomatik eklenir.</p>
       <div className="field"><label>Model</label><select value={photoModelId} onChange={(event) => setPhotoModelId(event.target.value as Id<'vehicleCatalog'> | '')}>
         <option value="">— model seç —</option>{catalog.map((item) => <option key={item.id} value={item.id}>{item.brand} {item.model} ({item.photos.length} foto)</option>)}
       </select></div>
       {photoModel ? <>
+        {photoModel.modelUrl ? <button className="btn" type="button" disabled={Boolean(photoBusy)} onClick={() => void captureCatalogPhotos(true, photoModel.id)}>Bu modelin 4 fotoğrafını yeniden çek</button> : null}
         <div className="field"><label>Fotoğraf ekle</label><input type="file" accept="image/*" multiple onChange={(event) => void uploadPhotos(event.target.files)} /></div>
         {photoBusy ? <p className="muted">Yükleniyor {photoBusy}…</p> : null}
         <div className="photo-grid">{photoModel.photos.length === 0 ? <p className="muted">Bu modelde henüz foto yok.</p> : photoModel.photos.map((photo) => <div key={photo.id} className="photo-thumb">
           {photo.url ? <img src={photo.url} alt="" /> : null}<button className="photo-del" onClick={() => void removePhoto({ id: photoModel.id, storageId: photo.id })}>✕</button>
         </div>)}</div>
       </> : null}
-    </section>
+    </fieldset>
   </>;
 }

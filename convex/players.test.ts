@@ -6,6 +6,72 @@ import { api, internal } from "./_generated/api";
 const modules = import.meta.glob('./**/*.*s');
 
 describe("Players and Gallery System", () => {
+  test("gallery discovery finds galleries beyond non-gallery players and searches later pages", async () => {
+    const t = convexTest(schema, modules);
+    const galleryIds = await t.run(async (ctx) => {
+      const ids = [];
+      for (let index = 0; index < 42; index += 1) {
+        const userId = await ctx.db.insert("users", {});
+        const isGallery = index === 35 || index === 41;
+        const id = await ctx.db.insert("players", {
+          userId,
+          role: "player",
+          displayName: `Oyuncu ${index}`,
+          username: `oyuncu_${index}`,
+          directorySearchText: isGallery ? `oyuncu ${index} adana ${index === 41 ? 'yildiz motors' : 'merkez galeri'}` : `oyuncu ${index} adana`,
+          gallerySearchText: isGallery ? `oyuncu ${index} adana ${index === 41 ? 'yildiz motors' : 'merkez galeri'}` : '',
+          city: "Adana",
+          balance: 1_000_000,
+          xp: 0,
+          level: 25,
+          levelTitle: "Galeri Sahibi",
+          reputationRating: 5,
+          reputationReviewCount: 0,
+          purchaseCount: 0,
+          saleCount: 0,
+          successfulSaleCount: 0,
+          totalTradeVolume: 0,
+          totalProfit: 0,
+          followerCount: 0,
+          followingPlayerIds: [],
+          achievements: [],
+          profileFrame: "default",
+          unlockedProfileFrames: ["default"],
+          showcaseVehicleIds: [],
+          avatarInitials: "OY",
+          ...(isGallery ? { gallery: {
+            id: `gal-${index}`,
+            name: index === 41 ? "Yıldız Motors" : "Merkez Galeri",
+            slug: `gal-${index}`,
+            description: "",
+            foundedAt: Date.now(),
+            theme: "default",
+          } } : {}),
+          createdAt: Date.now(),
+        });
+        if (isGallery) ids.push(id);
+      }
+      return ids;
+    });
+
+    const firstPage = await t.query(api.players.galleriesPaged, { city: "Adana", paginationOpts: { numItems: 1, cursor: null } });
+    expect(firstPage.page.map((gallery) => gallery.ownerId)).toEqual([galleryIds[0]]);
+    const secondPage = await t.query(api.players.galleriesPaged, { city: "Adana", paginationOpts: { numItems: 1, cursor: firstPage.continueCursor } });
+    expect(secondPage.page.map((gallery) => gallery.ownerId)).toEqual([galleryIds[1]]);
+
+    // Release geçişinde indeks hazır işareti yalnız backfill bitince açılır.
+    await t.mutation(internal.migrations.backfillPlayerDirectorySearch.run, {});
+    await t.finishAllScheduledFunctions(() => undefined);
+    expect((await t.query(api.migrations.releaseBackfillStatus.status, {})).gallerySearchReadyAt).toBeGreaterThan(0);
+
+    const searched = await t.query(api.players.galleriesPaged, { search: "yildiz motors", paginationOpts: { numItems: 10, cursor: null } });
+    expect(searched.page.map((gallery) => gallery.ownerId)).toEqual([galleryIds[1]]);
+    const broadSearch = await t.query(api.players.galleriesPaged, { search: "adana", paginationOpts: { numItems: 1, cursor: null } });
+    expect(broadSearch.page.map((gallery) => gallery.ownerId)).toEqual([galleryIds[0]]);
+    const broadNext = await t.query(api.players.galleriesPaged, { search: "adana", paginationOpts: { numItems: 1, cursor: broadSearch.continueCursor } });
+    expect(broadNext.page.map((gallery) => gallery.ownerId)).toEqual([galleryIds[1]]);
+  });
+
   test("Can create a gallery and purchase customizations", async () => {
     const t = convexTest(schema, modules);
 
@@ -26,13 +92,13 @@ describe("Players and Gallery System", () => {
         city: "Istanbul",
         balance: 10000000, // 10m balance
         xp: 0,
-        level: 15, // High level to own gallery and customizations
+        level: 30, // Minimum level for a new gallery
         levelTitle: "Galeri Sahibi",
         reputationRating: 5,
         reputationReviewCount: 0,
         purchaseCount: 0,
         saleCount: 0,
-        successfulSaleCount: 0,
+        successfulSaleCount: 50,
         totalTradeVolume: 0,
         totalProfit: 0,
         followerCount: 0,
@@ -60,10 +126,11 @@ describe("Players and Gallery System", () => {
     let player = await t.run(async (ctx) => ctx.db.get(playerId));
     expect(player?.gallery).toBeDefined();
     expect(player?.gallery?.name).toBe("Super Motors");
+    expect(player?.gallerySearchText).toContain('super motors');
     
-    // 500.000 kuruluş bedeli düşer; bu yapay test oyuncusu daha önce Seviye 10
-    // ve galeri başarımlarını almadığı için aynı mutation'da yeni dengede 400.000 ödül kazanır.
-    expect(player?.balance).toBe(9_900_000);
+    // 5 milyon kuruluş bedeli; bu test oyuncusunun henüz alınmamış
+    // seviye, satış ve galeri başarımları ayrıca ödüllendirilir.
+    expect(player?.balance).toBe(6_850_000);
 
     // 2. Purchase a customization
     // Let's find a valid customization ID from `convex/lib/market.ts`. Assuming 'pro-store' or 'vip-border' exists.
@@ -89,6 +156,7 @@ describe("Players and Gallery System", () => {
     const renamedUser = await t.run(async (ctx) => ctx.db.get(userId));
     expect(renamedAccount?.providerAccountId).toBe("gallery_owner_new");
     expect(renamedUser?.email).toBe("gallery_owner_new");
+    expect((await t.run(async (ctx) => ctx.db.get(playerId)))?.gallerySearchText).toContain('gallery owner new');
   });
 
   test("chargeGalleryUpkeep charges maintenance fee for galleries", async () => {

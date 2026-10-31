@@ -1,0 +1,40 @@
+/* V3: separate controls over the scene, no enclosing lower panel. */
+.scene-picker{display:block;max-width:100%;color:white;font-size:10px;margin-bottom:12px;text-shadow:0 1px 4px #000}
+.scene-picker select{display:block;max-width:100%;min-height:44px;margin-top:4px;padding:8px;border:1px solid #ffffff70;border-radius:8px;background:#17231fed;color:white;font:inherit;font-size:12px}
+.scene-state{display:block;color:white;background:#233029e8;font-size:12px;margin-top:10px;padding:7px;border-radius:6px;max-width:60%}
+.scene-state:empty{display:none}
+.scene-picker select:focus-visible{outline:3px solid #ffda29;outline-offset:2px}
+#gorusme .body{padding:16px 18px 10px;background:linear-gradient(0deg,rgba(9,16,12,.52),transparent 52%)}
+#gorusme .head{min-height:50px;background:transparent;border:0;backdrop-filter:none;padding:4px 18px;text-shadow:0 1px 5px #0009}
+#gorusme .head h2{font-size:16px;font-weight:600;letter-spacing:-.2px}
+#gorusme .head .end{font-size:11px;font-variant-numeric:tabular-nums}
+#gorusme .status,#gorusme .homebar{background:transparent;backdrop-filter:none;text-shadow:0 1px 5px #0009}
+#gorusme .homebar:after{background:#fff9}
+#gorusme .phone{background-position:57% 30%;background-image:none}
+#gorusme .talk-top{min-height:260px;flex:1}
+#gorusme .npc-bubble{max-width:59%;font-size:13px;line-height:1.55;padding:13px 14px;border-radius:12px 12px 12px 3px;background:#fffef9f2;box-shadow:0 3px 14px #00000012}
+#gorusme .npc-bubble b{font-size:9px;letter-spacing:1.2px;margin-bottom:5px}
+#gorusme .dialog-dock{padding:0;background:none;border:none;border-radius:0;backdrop-filter:none;box-shadow:none;flex-shrink:0}
+#gorusme .dialog-dock>.row{padding:0 2px 8px;align-items:end;text-shadow:0 1px 5px #000,0 0 18px #0008}
+#gorusme .dialog-dock h4{font-size:14px;font-weight:650}
+#gorusme .dialog-dock .row .small{font-size:10px;display:block;margin-top:3px;color:#f1f2ef}
+#gorusme .dialog-dock .price{font-size:20px;font-weight:650;letter-spacing:-.5px;white-space:nowrap}
+#gorusme .utility-bar{display:flex;align-items:center;gap:7px;margin:0 0 9px}
+#gorusme .utility-bar>a,#gorusme .utility-bar>button{background:#152019b8;border:1px solid #ffffff35;border-radius:7px;padding:8px 10px;min-height:44px;margin:0;color:#fff;font-size:11px;text-decoration:none;cursor:pointer;flex:1;text-align:center;backdrop-filter:blur(5px);display:grid;place-items:center}
+#gorusme .dialog-dock details{margin:0}
+#gorusme .dialog-dock summary{display:none}
+#gorusme .dialog-dock .chat-log{background:#172019ec;border:1px solid #ffffff30;border-radius:9px;padding:10px;margin:0 0 9px;max-height:110px}
+#gorusme .dialog-dock .answers{gap:7px;margin:0}
+#gorusme .dialog-dock .answer{background:#fffef7ef;border:1px solid #fff8;border-radius:9px;padding:11px 12px;min-height:44px;font-size:12px;line-height:1.4;box-shadow:0 2px 7px #00000012;transition:background .12s}
+#gorusme .dialog-dock .answer:hover{background:#fff}
+#gorusme .dialog-dock .answer:disabled{opacity:.68}
+#gorusme .offer-label{display:block;font-size:10px;letter-spacing:.4px;margin-top:10px;text-shadow:0 1px 4px #000}
+#gorusme .offer-row{margin-top:5px;gap:7px}
+#gorusme .offer-row input{min-height:44px;padding:10px 12px;border:1px solid #fff7;background:#fffef7f2;border-radius:9px}
+#gorusme .offer-row button{min-height:44px;border-radius:9px;font-size:12px;padding:10px 13px}
+#gorusme #offer-note{font-size:10px;line-height:1.45;margin-top:7px;color:#fff;text-shadow:0 1px 4px #000,0 0 8px #000}
+#gorusme #offer-note:empty{display:none}
+#gorusme .preview-marker{font-size:9px;text-align:center;margin-top:9px;color:#fff9;text-shadow:0 1px 4px #000}
+#gorusme .dialog-dock.offer-closed .offer-label,#gorusme .dialog-dock.offer-closed .offer-row,#gorusme .dialog-dock.offer-closed #offer-note{display:none}
+@media(max-width:350px){#gorusme .body{padding:12px}#gorusme .npc-bubble{max-width:65%}#gorusme .talk-top{min-height:220px}#gorusme .dialog-dock .answer{font-size:12px}#gorusme .utility-bar>a,#gorusme .utility-bar>button{min-height:44px;padding:8px 5px}}
+@media(prefers-reduced-motion:reduce){#gorusme .answer{transition:none}}

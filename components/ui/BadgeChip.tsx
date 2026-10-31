@@ -1,10 +1,13 @@
-import { StyleSheet, View, ViewStyle, TextStyle } from 'react-native';
+import { Image, StyleSheet, View, ViewStyle, TextStyle } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon, AppIconName } from '@/components/ui/AppIcon';
 import { badgeById, type BadgeDef } from '@/data/badges';
+import { BADGE_ART, BADGE_RARITIES } from '@/data/badgeVisuals';
 
 export function BadgeGlyph({ badge, size = 14, color = '#9A6E00' }: { badge: BadgeDef; size?: number; color?: string }) {
+  const art = BADGE_ART[badge.id];
+  if (art) return <Image source={art.image} style={{ width: size, height: size }} resizeMode="contain" />;
   if (badge.rank) {
     const diameter = Math.round(size * 1.35);
     return (
@@ -16,12 +19,11 @@ export function BadgeGlyph({ badge, size = 14, color = '#9A6E00' }: { badge: Bad
   return <AppIcon name={badge.icon as AppIconName} size={size} color={color} />;
 }
 
-// Takılı rozeti kaliteli vektör ikon (+ isteğe bağlı etiket) olarak gösteren ortak
-// bileşen. Rozet yoksa hiçbir şey render etmez.
+// Takılı rozeti üretilmiş görseliyle (+ isteğe bağlı etiket) gösteren ortak bileşen.
 export function BadgeChip({
   badgeId,
   showLabel = true,
-  size = 10,
+  size = 16,
   style,
   textStyle,
 }: {
@@ -33,10 +35,11 @@ export function BadgeChip({
 }) {
   const badge = badgeById(badgeId);
   if (!badge) return null;
+  const rarity = BADGE_RARITIES[BADGE_ART[badge.id]?.rarity ?? 'common'];
   return (
-    <View style={[styles.chip, style]}>
+    <View style={[styles.chip, { backgroundColor: rarity.background, borderColor: rarity.color }, style]}>
       <BadgeGlyph badge={badge} size={size} />
-      {showLabel ? <Text style={[styles.label, textStyle]}>{badge.label}</Text> : null}
+      {showLabel ? <Text style={[styles.label, { color: rarity.color }, textStyle]}>{badge.label}</Text> : null}
     </View>
   );
 }

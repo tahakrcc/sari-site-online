@@ -4,6 +4,7 @@ const specificationValidator = v.object({ group: v.string(), label: v.string(), 
 const declarationValidator = v.object({
   bodyParts: v.record(v.string(), v.string()),
   damageRecordClaim: v.number(),
+  damageRecordKnown: v.optional(v.boolean()),
   airbagClaim: v.string(),
   description: v.string(),
 });
@@ -85,6 +86,7 @@ export const clientVehicleValidator = v.object({
   serialNumber: v.optional(v.string()),
   specialName: v.optional(v.string()),
   collectionKey: v.optional(v.string()),
+  collectibleOnly: v.optional(v.boolean()),
   editionNumber: v.optional(v.number()),
   editionSize: v.optional(v.number()),
   category: v.optional(v.string()),

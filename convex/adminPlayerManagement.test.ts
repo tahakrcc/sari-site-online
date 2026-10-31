@@ -15,6 +15,121 @@ const playerDoc = (userId: Id<'users'>, username: string, role: 'owner' | 'playe
 });
 
 describe('admin player management', () => {
+  it('rejects a banned buyer’s pending offer and trade, including before the cleanup job runs', async () => {
+    const t = convexTest(schema, modules);
+    const data = await t.run(async (ctx) => {
+      const ownerUserId = await ctx.db.insert('users', {});
+      const buyerUserId = await ctx.db.insert('users', {});
+      const sellerUserId = await ctx.db.insert('users', {});
+      const ownerId = await ctx.db.insert('players', playerDoc(ownerUserId, 'moderator', 'owner'));
+      const buyerId = await ctx.db.insert('players', playerDoc(buyerUserId, 'blocked_buyer', 'player'));
+      const sellerId = await ctx.db.insert('players', playerDoc(sellerUserId, 'active_seller', 'player'));
+      const sessionId = await ctx.db.insert('authSessions', { userId: ownerUserId, expirationTime: Date.now() + 60_000 });
+      await ctx.db.insert('adminWebSessions', { playerId: ownerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 60_000 });
+      const now = Date.now();
+      await ctx.db.insert('vehicles', {
+        gameId: 'moderation-target', brand: 'Test', model: 'Hedef', trim: 'Standart', year: 2025, mileage: 0,
+        color: 'black', colorName: 'Siyah', fuel: 'Benzin', transmission: 'Otomatik', marketValue: 1000,
+        lastSalePrice: 1000, rarity: 'standard', ownerType: 'player', ownerId: sellerId, ownerName: 'active_seller',
+        ownershipHistory: [], createdAt: now,
+      });
+      const offeredVehicleId = await ctx.db.insert('vehicles', {
+        gameId: 'moderation-offered', brand: 'Test', model: 'Takas', trim: 'Standart', year: 2025, mileage: 0,
+        color: 'white', colorName: 'Beyaz', fuel: 'Benzin', transmission: 'Otomatik', marketValue: 1000,
+        lastSalePrice: 1000, rarity: 'standard', ownerType: 'player', ownerId: buyerId, ownerName: 'blocked_buyer',
+        ownershipHistory: [], createdAt: now,
+      });
+      await ctx.db.insert('listings', {
+        gameId: 'moderation-listing', vehicleGameId: 'moderation-target', brand: 'Test', model: 'Hedef', trim: 'Standart',
+        year: 2025, mileage: 0, price: 1000, location: 'İstanbul', sellerType: 'player', sellerId,
+        sellerName: 'active_seller', sellerRating: 0, status: 'active', fuel: 'Benzin', transmission: 'Otomatik',
+        color: 'Siyah', postedAtLabel: 'Şimdi', publishedAt: now,
+      });
+      const offerId = await ctx.db.insert('offers', {
+        listingGameId: 'moderation-listing', vehicleGameId: 'moderation-target', buyerId, buyerName: 'blocked_buyer',
+        sellerType: 'player', sellerId, sellerName: 'active_seller', askingPrice: 1000, amount: 900,
+        status: 'pending', events: [], createdAt: now, updatedAt: now, expiresAt: now + 60_000,
+      });
+      const tradeOfferId = await ctx.db.insert('tradeOffers', {
+        listingGameId: 'moderation-listing', targetVehicleGameId: 'moderation-target', offeredVehicleGameId: 'moderation-offered',
+        proposerId: buyerId, proposerName: 'blocked_buyer', recipientId: sellerId, recipientName: 'active_seller',
+        targetVehicleTitle: 'Test Hedef', offeredVehicleTitle: 'Test Takas', targetVehicleValue: 1000, offeredVehicleValue: 1000,
+        offeredVehicleScrapHistory: false, cashAmount: 0, feeEstimate: 10, status: 'pending', events: [],
+        expiresAt: now + 60_000, createdAt: now, updatedAt: now,
+      });
+      return { ownerUserId, buyerId, sellerUserId, sessionId, offerId, tradeOfferId, offeredVehicleId };
+    });
+    const owner = t.withIdentity({ subject: `${data.ownerUserId}|${data.sessionId}` });
+    const seller = t.withIdentity({ subject: data.sellerUserId });
+    await t.run((ctx) => ctx.db.patch(data.buyerId, { banPermanent: true, banReason: 'Test banı' }));
+    await expect(seller.mutation(api.offers.respond, { offerId: data.offerId, action: 'accept' })).rejects.toThrow('askıda');
+    await expect(seller.mutation(api.tradeOffers.respond, { tradeOfferId: data.tradeOfferId, action: 'accept' })).rejects.toThrow('askıda');
+    await t.run((ctx) => ctx.db.patch(data.buyerId, { banPermanent: undefined, banReason: undefined }));
+    const ban = await owner.mutation(api.adminPanel.banPlayer, { playerId: data.buyerId, durationHours: 24, reason: 'Test banı' });
+    for (let index = 0; index < 6; index += 1) await t.mutation(internal.lib.playerModerationJobs.process, { jobId: ban.jobId });
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(data.offerId))?.status).toBe('rejected');
+      expect((await ctx.db.get(data.tradeOfferId))?.status).toBe('rejected');
+      expect((await ctx.db.get(data.offeredVehicleId))?.availability?.activeTradeOfferId).toBeUndefined();
+      expect((await ctx.db.get(ban.jobId))?.status).toBe('completed');
+    });
+  });
+
+  it('suspends consigned listings when their real owner is banned and restores only when both parties are active', async () => {
+    const t = convexTest(schema, modules);
+    const data = await t.run(async (ctx) => {
+      const adminUserId = await ctx.db.insert('users', {});
+      const galleryUserId = await ctx.db.insert('users', {});
+      const consignorUserId = await ctx.db.insert('users', {});
+      const buyerUserId = await ctx.db.insert('users', {});
+      const adminId = await ctx.db.insert('players', playerDoc(adminUserId, 'admin_consign', 'owner'));
+      const galleryId = await ctx.db.insert('players', playerDoc(galleryUserId, 'gallery_consign', 'player'));
+      const consignorId = await ctx.db.insert('players', playerDoc(consignorUserId, 'owner_consign', 'player'));
+      const buyerId = await ctx.db.insert('players', playerDoc(buyerUserId, 'buyer_consign', 'player'));
+      const sessionId = await ctx.db.insert('authSessions', { userId: adminUserId, expirationTime: Date.now() + 60_000 });
+      await ctx.db.insert('adminWebSessions', { playerId: adminId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 60_000 });
+      const now = Date.now();
+      await ctx.db.insert('vehicles', {
+        gameId: 'consigned-ban-vehicle', brand: 'Test', model: 'Consign', trim: 'Standart', year: 2025, mileage: 0,
+        color: 'black', colorName: 'Siyah', fuel: 'Benzin', transmission: 'Otomatik', marketValue: 1000,
+        lastSalePrice: 800, rarity: 'standard', ownerType: 'player', ownerId: consignorId, ownerName: 'owner_consign',
+        ownershipHistory: [], createdAt: now,
+      });
+      const listingId = await ctx.db.insert('listings', {
+        gameId: 'consigned-ban-listing', vehicleGameId: 'consigned-ban-vehicle', brand: 'Test', model: 'Consign', trim: 'Standart',
+        year: 2025, mileage: 0, price: 1000, consignedById: consignorId, listedByGalleryId: galleryId,
+        commissionRate: 0.1, consignmentMinimumSalePrice: 1000,
+        location: 'İstanbul', sellerType: 'player', sellerId: galleryId, sellerName: 'gallery_consign', sellerRating: 0,
+        status: 'active', fuel: 'Benzin', transmission: 'Otomatik', color: 'Siyah', postedAtLabel: 'Şimdi', publishedAt: now,
+      });
+      const offerId = await ctx.db.insert('offers', {
+        listingGameId: 'consigned-ban-listing', vehicleGameId: 'consigned-ban-vehicle', buyerId, buyerName: 'buyer_consign',
+        sellerType: 'player', sellerId: galleryId, sellerName: 'gallery_consign', askingPrice: 1000, amount: 1000,
+        status: 'pending', events: [], createdAt: now, updatedAt: now, expiresAt: now + 60_000,
+      });
+      return { adminUserId, galleryUserId, consignorId, galleryId, sessionId, listingId, offerId };
+    });
+    const admin = t.withIdentity({ subject: `${data.adminUserId}|${data.sessionId}` });
+    const gallery = t.withIdentity({ subject: data.galleryUserId });
+    const ban = await admin.mutation(api.adminPanel.banPlayer, { playerId: data.consignorId, durationHours: 24, reason: 'Konsinye banı' });
+    await expect(gallery.mutation(api.offers.respond, { offerId: data.offerId, action: 'accept' })).rejects.toThrow('askıda');
+    for (let index = 0; index < 6; index += 1) await t.mutation(internal.lib.playerModerationJobs.process, { jobId: ban.jobId });
+    await t.mutation(internal.offers.rejectClosedBatch, { listingGameId: 'consigned-ban-listing' });
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(data.listingId))?.status).toBe('closed');
+      expect((await ctx.db.get(data.listingId))?.suspendedByBanAt).toEqual(expect.any(Number));
+      expect((await ctx.db.get(data.offerId))?.status).toBe('rejected');
+    });
+    const galleryBan = await admin.mutation(api.adminPanel.banPlayer, { playerId: data.galleryId, durationHours: 24, reason: 'Galeri banı' });
+    for (let index = 0; index < 6; index += 1) await t.mutation(internal.lib.playerModerationJobs.process, { jobId: galleryBan.jobId });
+    const firstRestore = await admin.mutation(api.adminPanel.unbanPlayer, { playerId: data.consignorId });
+    for (let index = 0; index < 2; index += 1) await t.mutation(internal.lib.playerModerationJobs.process, { jobId: firstRestore.jobId });
+    expect((await t.run((ctx) => ctx.db.get(data.listingId)))?.status).toBe('closed');
+    const secondRestore = await admin.mutation(api.adminPanel.unbanPlayer, { playerId: data.galleryId });
+    for (let index = 0; index < 2; index += 1) await t.mutation(internal.lib.playerModerationJobs.process, { jobId: secondRestore.jobId });
+    expect((await t.run((ctx) => ctx.db.get(data.listingId)))?.status).toBe('active');
+  });
+
   it('temporarily hides listings during a ban and restores them after unban', async () => {
     const t = convexTest(schema, modules);
     const setup = await t.run(async (ctx) => {
@@ -56,7 +171,40 @@ describe('admin player management', () => {
       const targetId = await ctx.db.insert('players', playerDoc(targetUserId, 'target', 'player'));
       const sessionId = await ctx.db.insert('authSessions', { userId: ownerUserId, expirationTime: Date.now() + 60_000 });
       await ctx.db.insert('adminWebSessions', { playerId: ownerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 60_000 });
-      return { ownerUserId, ownerId, targetUserId, targetId, sessionId };
+      const now = Date.now();
+      await ctx.db.insert('vehicles', {
+        gameId: 'delete-offered-vehicle', brand: 'Test', model: 'Offered', trim: 'Standart', year: 2025,
+        mileage: 0, color: 'black', colorName: 'Siyah', fuel: 'Benzin', transmission: 'Otomatik',
+        marketValue: 1000, lastSalePrice: 1000, rarity: 'standard', ownerType: 'player', ownerId: targetId,
+        ownerName: 'target', ownershipHistory: [], createdAt: now,
+      });
+      await ctx.db.insert('vehicles', {
+        gameId: 'delete-consigned-vehicle', brand: 'Test', model: 'Consigned', trim: 'Standart', year: 2025,
+        mileage: 0, color: 'white', colorName: 'Beyaz', fuel: 'Benzin', transmission: 'Otomatik',
+        marketValue: 1000, lastSalePrice: 1000, rarity: 'standard', ownerType: 'player', ownerId: targetId,
+        ownerName: 'target', ownershipHistory: [], createdAt: now,
+      });
+      const consignedListingId = await ctx.db.insert('listings', {
+        gameId: 'delete-consigned-listing', vehicleGameId: 'delete-consigned-vehicle', brand: 'Test', model: 'Consigned',
+        trim: 'Standart', year: 2025, mileage: 0, price: 1000, location: 'İstanbul', sellerType: 'player',
+        sellerId: ownerId, sellerName: 'owner', sellerRating: 0, status: 'active', fuel: 'Benzin',
+        transmission: 'Otomatik', color: 'Beyaz', postedAtLabel: 'Şimdi', publishedAt: now,
+        consignedById: targetId, listedByGalleryId: ownerId, commissionRate: 0.1,
+        consignmentMinimumSalePrice: 1000, description: 'Özel sahip bilgisi',
+      });
+      const offerId = await ctx.db.insert('offers', {
+        listingGameId: 'delete-listing', vehicleGameId: 'delete-target-vehicle', buyerId: targetId, buyerName: 'target',
+        sellerType: 'player', sellerId: ownerId, sellerName: 'owner', askingPrice: 1000, amount: 900,
+        status: 'pending', events: [], expiresAt: now + 60_000, createdAt: now, updatedAt: now,
+      });
+      const tradeOfferId = await ctx.db.insert('tradeOffers', {
+        listingGameId: 'delete-listing', targetVehicleGameId: 'delete-target-vehicle', offeredVehicleGameId: 'delete-offered-vehicle',
+        proposerId: targetId, proposerName: 'target', recipientId: ownerId, recipientName: 'owner',
+        targetVehicleTitle: 'Test Target', offeredVehicleTitle: 'Test Offered', targetVehicleValue: 1000,
+        offeredVehicleValue: 1000, offeredVehicleScrapHistory: false, cashAmount: 0, feeEstimate: 10,
+        status: 'pending', events: [], expiresAt: now + 60_000, createdAt: now, updatedAt: now,
+      });
+      return { ownerUserId, ownerId, targetUserId, targetId, sessionId, offerId, tradeOfferId, consignedListingId };
     });
     const owner = t.withIdentity({ subject: `${setup.ownerUserId}|${setup.sessionId}` });
     const target = t.withIdentity({ subject: setup.targetUserId });
@@ -67,6 +215,28 @@ describe('admin player management', () => {
       expect((await ctx.db.get(setup.targetId))?.accountStatus).toBe('deletion_pending');
       expect(await ctx.db.query('accountDeletionJobs').withIndex('by_user', (q) => q.eq('userId', setup.targetUserId)).unique()).toMatchObject({ status: 'queued' });
       expect(await ctx.db.query('adminActions').withIndex('by_target', (q) => q.eq('targetPlayerId', setup.targetId)).collect()).toHaveLength(1);
+    });
+    const deletionJob = await t.run((ctx) => ctx.db.query('accountDeletionJobs').withIndex('by_user', (q) => q.eq('userId', setup.targetUserId)).unique());
+    if (!deletionJob?.moderationJobId) throw new Error('Moderation dependency missing');
+    await t.mutation(internal.players.processAccountDeletion, { jobId: deletionJob._id });
+    await t.run(async (ctx) => {
+      const job = await ctx.db.get(deletionJob._id);
+      const moderation = await ctx.db.get(deletionJob.moderationJobId!);
+      if (job?.phase !== 'listings' && job?.phase !== undefined) expect(moderation?.status).toBe('completed');
+    });
+    for (let index = 0; index < 6; index += 1) await t.mutation(internal.lib.playerModerationJobs.process, { jobId: deletionJob.moderationJobId! });
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(setup.offerId))?.status).toBe('rejected');
+      expect((await ctx.db.get(setup.tradeOfferId))?.status).toBe('rejected');
+      expect((await ctx.db.get(deletionJob.moderationJobId!))?.status).toBe('completed');
+    });
+    for (let index = 0; index < 3; index += 1) await t.mutation(internal.players.processAccountDeletion, { jobId: deletionJob._id });
+    expect((await t.run((ctx) => ctx.db.get(deletionJob._id)))?.status).not.toBe('failed');
+    await t.run(async (ctx) => {
+      const listing = await ctx.db.get(setup.consignedListingId);
+      expect(listing?.consignedById).toBeUndefined();
+      expect(listing?.description).toBeUndefined();
+      expect(listing?.status).toBe('closed');
     });
     await expect(target.query(api.ads.status, {})).rejects.toThrow();
     await expect(owner.mutation(api.adminPanel.deletePlayer, { playerId: setup.ownerId, reason: 'Olmaz' })).rejects.toThrow('Owner');
@@ -128,6 +298,40 @@ describe('admin player management', () => {
     });
   }, 30_000);
 
+  it('closes more than one page of buyer offers without skipping rows as statuses change', async () => {
+    const t = convexTest(schema, modules);
+    const data = await t.run(async (ctx) => {
+      const ownerUserId = await ctx.db.insert('users', {});
+      const buyerUserId = await ctx.db.insert('users', {});
+      const sellerUserId = await ctx.db.insert('users', {});
+      const ownerId = await ctx.db.insert('players', playerDoc(ownerUserId, 'owner_many', 'owner'));
+      const buyerId = await ctx.db.insert('players', playerDoc(buyerUserId, 'buyer_many', 'player'));
+      const sellerId = await ctx.db.insert('players', playerDoc(sellerUserId, 'seller_many', 'player'));
+      const sessionId = await ctx.db.insert('authSessions', { userId: ownerUserId, expirationTime: Date.now() + 60_000 });
+      await ctx.db.insert('adminWebSessions', { playerId: ownerId, authSessionId: sessionId, verifiedAt: Date.now(), verifiedUntil: Date.now() + 60_000 });
+      const now = Date.now();
+      for (let index = 0; index < 41; index += 1) {
+        await ctx.db.insert('offers', {
+          listingGameId: `buyer-many-${index}`, vehicleGameId: `buyer-many-car-${index}`,
+          buyerId, buyerName: 'buyer_many', sellerType: 'player', sellerId, sellerName: 'seller_many',
+          askingPrice: 1000, amount: 900, status: index % 2 ? 'countered' : 'pending',
+          events: [], expiresAt: now + 60_000, createdAt: now, updatedAt: now + index,
+        });
+      }
+      return { ownerUserId, buyerId, sessionId };
+    });
+    const owner = t.withIdentity({ subject: `${data.ownerUserId}|${data.sessionId}` });
+    const ban = await owner.mutation(api.adminPanel.banPlayer, { playerId: data.buyerId, durationHours: 24, reason: 'Toplu teklif testi' });
+    for (let index = 0; index < 10; index += 1) await t.mutation(internal.lib.playerModerationJobs.process, { jobId: ban.jobId });
+    await t.run(async (ctx) => {
+      const pending = await ctx.db.query('offers').withIndex('by_buyer_status_updatedAt', (q) => q.eq('buyerId', data.buyerId).eq('status', 'pending')).take(1);
+      const countered = await ctx.db.query('offers').withIndex('by_buyer_status_updatedAt', (q) => q.eq('buyerId', data.buyerId).eq('status', 'countered')).take(1);
+      expect(pending).toHaveLength(0);
+      expect(countered).toHaveLength(0);
+      expect(await ctx.db.get(ban.jobId)).toMatchObject({ status: 'completed', affected: 41 });
+    });
+  });
+
   it('removes every push registration through the deletion job', async () => {
     const t = convexTest(schema, modules);
     const setup = await t.run(async (ctx) => {
@@ -161,21 +365,122 @@ describe('admin player management', () => {
     });
   });
 
+  it('decrements each followed player once when legacy cache and edge coexist', async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, followedId } = await t.run(async ctx => {
+      const userId = await ctx.db.insert('users', {});
+      const followedUserId = await ctx.db.insert('users', {});
+      const followedId = await ctx.db.insert('players', { ...playerDoc(followedUserId, 'followed_count', 'player'), followerCount: 2 });
+      const playerId = await ctx.db.insert('players', { ...playerDoc(userId, 'deleting_follower', 'player'), followingPlayerIds: [followedId] });
+      await ctx.db.insert('playerFollows', { followerId: playerId, followedId, createdAt: Date.now() });
+      const jobId = await ctx.db.insert('accountDeletionJobs', {
+        userId, playerId, status: 'running', phase: 'legacyFollows',
+        createdAt: Date.now(), updatedAt: Date.now(), tombstoneId: 'deleted:follow-test',
+      });
+      return { jobId, followedId };
+    });
+    await t.mutation(internal.players.processAccountDeletion, { jobId });
+    expect((await t.run(ctx => ctx.db.get(followedId)))?.followerCount).toBe(2);
+    await t.mutation(internal.players.processAccountDeletion, { jobId });
+    expect((await t.run(ctx => ctx.db.get(followedId)))?.followerCount).toBe(1);
+  });
+
+  it('deletes an uploaded listing photo that was bound to an intent but never verified', async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, intentId, storageId } = await t.run(async (ctx) => {
+      const userId = await ctx.db.insert('users', {});
+      const playerId = await ctx.db.insert('players', playerDoc(userId, 'unverified_upload', 'player'));
+      const storageId = await ctx.storage.store(new Blob(['unfinished photo'], { type: 'image/jpeg' }));
+      const intentId = await ctx.db.insert('listingUploadIntents', {
+        playerId, token: 'unfinished-upload', storageId, uploadBoundRequired: true,
+        expiresAt: Date.now() + 60_000,
+      });
+      const jobId = await ctx.db.insert('accountDeletionJobs', {
+        userId, playerId, status: 'running', phase: 'uploadIntents',
+        createdAt: Date.now(), updatedAt: Date.now(), tombstoneId: 'deleted:unverified-upload',
+      });
+      return { jobId, intentId, storageId };
+    });
+    await t.mutation(internal.players.processAccountDeletion, { jobId });
+    await t.run(async (ctx) => {
+      expect(await ctx.db.get(intentId)).toBeNull();
+      expect(await ctx.db.system.get('_storage', storageId)).toBeNull();
+      expect((await ctx.db.get(jobId))?.phase).toBe('uploadUsage');
+    });
+  });
+
+  it('deletes an unconsumed admin upload while retaining consumed media during account deletion', async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, unconsumedId, consumedId, unconsumedStorageId, consumedStorageId } = await t.run(async (ctx) => {
+      const userId = await ctx.db.insert('users', {});
+      const playerId = await ctx.db.insert('players', playerDoc(userId, 'admin_upload_delete', 'owner'));
+      const authSessionId = await ctx.db.insert('authSessions', { userId, expirationTime: Date.now() + 60_000 });
+      const unconsumedStorageId = await ctx.storage.store(new Blob(['abandoned admin photo'], { type: 'image/jpeg' }));
+      const consumedStorageId = await ctx.storage.store(new Blob(['published admin photo'], { type: 'image/jpeg' }));
+      const unconsumedId = await ctx.db.insert('adminUploadIntents', {
+        adminId: playerId, authSessionId, token: 'unconsumed-admin', purpose: 'catalog_photo',
+        targetKey: 'catalog-test', expiresAt: Date.now() + 60_000, storageId: unconsumedStorageId,
+      });
+      const consumedId = await ctx.db.insert('adminUploadIntents', {
+        adminId: playerId, authSessionId, token: 'consumed-admin', purpose: 'catalog_photo',
+        targetKey: 'catalog-test', expiresAt: Date.now() + 60_000, storageId: consumedStorageId,
+        consumedAt: Date.now(),
+      });
+      const jobId = await ctx.db.insert('accountDeletionJobs', {
+        userId, playerId, status: 'running', phase: 'adminUploadIntents',
+        createdAt: Date.now(), updatedAt: Date.now(), tombstoneId: 'deleted:admin-upload',
+      });
+      return { jobId, unconsumedId, consumedId, unconsumedStorageId, consumedStorageId };
+    });
+    await t.mutation(internal.players.processAccountDeletion, { jobId });
+    await t.run(async (ctx) => {
+      expect(await ctx.db.get(unconsumedId)).toBeNull();
+      expect(await ctx.db.system.get('_storage', unconsumedStorageId)).toBeNull();
+      expect(await ctx.db.get(consumedId)).toBeNull();
+      expect(await ctx.db.system.get('_storage', consumedStorageId)).not.toBeNull();
+      expect((await ctx.db.get(jobId))?.phase).toBe('adminUploadUsage');
+    });
+  });
+
   it('removes more than 100 push registrations when a player requests deletion', async () => {
     const t = convexTest(schema, modules);
     const setup = await t.run(async (ctx) => {
       const userId = await ctx.db.insert('users', {});
       const playerId = await ctx.db.insert('players', playerDoc(userId, 'self_delete_push', 'player'));
+      const counterpartyUserId = await ctx.db.insert('users', {});
+      const counterpartyId = await ctx.db.insert('players', playerDoc(counterpartyUserId, 'self_delete_other', 'player'));
+      const now = Date.now();
+      await ctx.db.insert('vehicles', {
+        gameId: 'self-delete-offered', brand: 'Test', model: 'Offered', trim: 'Standart', year: 2025,
+        mileage: 0, color: 'black', colorName: 'Siyah', fuel: 'Benzin', transmission: 'Otomatik',
+        marketValue: 1000, lastSalePrice: 1000, rarity: 'standard', ownerType: 'player', ownerId: playerId,
+        ownerName: 'self_delete_push', ownershipHistory: [], createdAt: now,
+      });
+      const offerId = await ctx.db.insert('offers', {
+        listingGameId: 'self-delete-listing', vehicleGameId: 'self-delete-target', buyerId: playerId,
+        buyerName: 'self_delete_push', sellerType: 'player', sellerId: counterpartyId, sellerName: 'self_delete_other',
+        askingPrice: 1000, amount: 900, status: 'pending', events: [], expiresAt: now + 60_000, createdAt: now, updatedAt: now,
+      });
+      const tradeOfferId = await ctx.db.insert('tradeOffers', {
+        listingGameId: 'self-delete-listing', targetVehicleGameId: 'self-delete-target', offeredVehicleGameId: 'self-delete-offered',
+        proposerId: playerId, proposerName: 'self_delete_push', recipientId: counterpartyId,
+        recipientName: 'self_delete_other', targetVehicleTitle: 'Test Target', offeredVehicleTitle: 'Test Offered',
+        targetVehicleValue: 1000, offeredVehicleValue: 1000, offeredVehicleScrapHistory: false,
+        cashAmount: 0, feeEstimate: 10, status: 'pending', events: [], expiresAt: now + 60_000,
+        createdAt: now, updatedAt: now,
+      });
       for (let index = 0; index < 121; index += 1) {
         await ctx.db.insert('pushTokenRegistrations', { token: `self-push-${index}`, playerId, createdAt: Date.now(), updatedAt: Date.now() });
       }
-      return { userId, playerId };
+      return { userId, playerId, offerId, tradeOfferId };
     });
     await t.withIdentity({ subject: setup.userId }).mutation(api.players.requestAccountDeletion, { confirm: 'HESABIMI SİL' });
     await t.finishAllScheduledFunctions(() => undefined);
     await t.run(async (ctx) => {
       const registrations = await ctx.db.query('pushTokenRegistrations').withIndex('by_player', (q) => q.eq('playerId', setup.playerId)).collect();
       expect(registrations).toHaveLength(0);
+      expect((await ctx.db.get(setup.offerId))?.status).toBe('rejected');
+      expect((await ctx.db.get(setup.tradeOfferId))?.status).toBe('rejected');
     });
   });
 

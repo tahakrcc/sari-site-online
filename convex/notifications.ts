@@ -1,6 +1,7 @@
+import { mutation, internalMutation } from './functions';
 import { v } from 'convex/values';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
-import { mutation, query, internalMutation } from './_generated/server';
+import { query } from './_generated/server';
 import { internal } from './_generated/api';
 import { currentPlayer, requirePlayer } from './lib/players';
 import schema from './schema';
@@ -41,6 +42,20 @@ export const minePaged = query({
       .order('desc')
       .paginate(args.paginationOpts);
     return { ...result, page: result.page.map((notification) => ({ ...notification, id: notification._id })) };
+  },
+});
+
+// Ön plandaki kısa bildirim bandı geçmişi sayfalı olarak indirmez.
+export const latestForBanner = query({
+  args: {},
+  returns: v.array(schema.doc('notifications')),
+  handler: async (ctx) => {
+    const player = await currentPlayer(ctx);
+    if (!player) return [];
+    return ctx.db.query('notifications')
+      .withIndex('by_player', (q) => q.eq('playerId', player._id))
+      .order('desc')
+      .take(8);
   },
 });
 

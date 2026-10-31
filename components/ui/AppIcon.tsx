@@ -5,6 +5,7 @@ import { ColorValue, Platform, Text } from 'react-native';
 type IconSpec = { ios: string; android: string; web: string };
 
 const iconMap = {
+  camera: { ios: 'camera', android: 'photo-camera', web: 'photo_camera' },
   bell: { ios: 'bell', android: 'notifications', web: 'notifications' },
   gift: { ios: 'gift', android: 'redeem', web: 'redeem' },
   heart: { ios: 'heart', android: 'favorite_border', web: 'favorite_border' },
@@ -49,7 +50,12 @@ const iconMap = {
   trophy: { ios: 'trophy.fill', android: 'emoji_events', web: 'emoji_events' },
   diamond: { ios: 'diamond.fill', android: 'diamond', web: 'diamond' },
   chartUp: { ios: 'chart.line.uptrend.xyaxis', android: 'trending_up', web: 'trending_up' },
+  duel: { ios: 'arrow.left.arrow.right', android: 'compare-arrows', web: 'compare_arrows' },
+  dashboard: { ios: 'gauge.with.dots.needle.67percent', android: 'dashboard', web: 'dashboard' },
+  list: { ios: 'list.bullet', android: 'view_list', web: 'view_list' },
+  grid: { ios: 'square.grid.2x2', android: 'grid_view', web: 'grid_view' },
   building: { ios: 'building.columns.fill', android: 'account_balance', web: 'account_balance' },
+  map: { ios: 'map.fill', android: 'map', web: 'map' },
   star: { ios: 'star.fill', android: 'star', web: 'star' },
   megaphone: { ios: 'megaphone.fill', android: 'campaign', web: 'campaign' },
 } satisfies Record<string, IconSpec>;

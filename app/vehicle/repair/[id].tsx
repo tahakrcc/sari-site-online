@@ -37,7 +37,7 @@ import { useMyVehicleDeclarationDefaults, useVehicleById } from '@/hooks/useMark
 import { useModelUrl } from '@/hooks/useVehicleModel';
 import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 import { usePlayerStore } from '@/store/player';
-import { BodyConditionMap, BodyPartId, BodyPartStatus } from '@/types/market';
+import { BodyConditionMap, BodyPartId } from '@/types/market';
 import { errorMessage } from '@/lib/errors';
 
 type RepairStage = 'ready' | 'processing' | 'repairing' | 'complete' | 'failed';

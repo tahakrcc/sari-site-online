@@ -1,8 +1,9 @@
+import { internalMutation } from './functions';
 import { v } from 'convex/values';
 
 import { makeFunctionReference } from 'convex/server';
 
-import { internalMutation, internalQuery } from './_generated/server';
+import { internalQuery } from './_generated/server';
 
 // Kendini planlayan iş, üretilen `internal` API'sine bağlanırsa Convex tiplerinde
 // döngüsel çıkarım oluşur; referans elle kurulur.
@@ -178,7 +179,7 @@ export const recordSuccess = internalMutation({
 export const cleanupExpired = internalMutation({
   args: { cursor: v.optional(v.string()) },
   returns: v.object({ deleted: v.number(), isDone: v.boolean() }),
-  handler: async (ctx, args) => {
+  handler: async (ctx) => {
     const threshold = Date.now() - RETENTION_MS;
     const attempts = await ctx.db
       .query('authAttempts')

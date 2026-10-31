@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { useMutation, usePaginatedQuery } from 'convex/react';
+import { useMutation, usePaginatedQuery, useQuery } from 'convex/react';
 import type { FunctionReturnType } from 'convex/server';
 import { Link } from 'react-router-dom';
 
@@ -22,6 +22,8 @@ export function GenerateListings() {
   );
   const catalog = catalogPage.results;
   const generate = useMutation(api.admin.generateRandom);
+  const resumeGeneration = useMutation(api.admin.resumeRandomGeneration);
+  const cancelGeneration = useMutation(api.admin.cancelRandomGeneration);
   const purgeSystemListings = useMutation(api.admin.purgeSystemListings);
   const [purging, setPurging] = useState(false);
 
@@ -57,6 +59,8 @@ export function GenerateListings() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [jobId, setJobId] = useState<FunctionReturnType<typeof api.admin.generateRandom>['jobId']>();
+  const generation = useQuery(api.admin.randomGenerationStatus, { jobId });
 
   const perBrandTotal = Object.values(perBrand).reduce((sum, n) => sum + (Number(n) || 0), 0);
   const perModelTotal = Object.values(perModel).reduce((sum, n) => sum + (Number(n) || 0), 0);
@@ -85,10 +89,11 @@ export function GenerateListings() {
   const run = async () => {
     setErr(''); setMsg(''); setBusy(true);
     try {
-      let result: { created: number };
+      let result: FunctionReturnType<typeof api.admin.generateRandom>;
+      const idempotencyKey = `random-${Date.now()}-${crypto.randomUUID()}`;
       if (mode === 'total') {
         const count = Math.max(1, Math.min(MAX, Math.floor(Number(total) || 0)));
-        result = await generate({ kind: 'vehicle-sale', count });
+        result = await generate({ kind: 'vehicle-sale', count, idempotencyKey, batchSize: 10 });
       } else {
         const brandEntries = brands
           .map((b) => ({ brand: b.brand, count: Math.max(0, Math.floor(Number(perBrand[b.brand]) || 0)) }))
@@ -101,11 +106,14 @@ export function GenerateListings() {
         }
         result = await generate({
           kind: 'vehicle-sale',
+          idempotencyKey,
+          batchSize: 10,
           perBrand: brandEntries.length ? brandEntries : undefined,
           perModel: modelEntries.length ? modelEntries : undefined,
         });
       }
-      setMsg(`${result.created} ilan üretildi ✓ Uygulamada anında görünür.`);
+      setJobId(result.jobId);
+      setMsg(`${result.total} ilanlık üretim işi başlatıldı. İlanlar güvenli gruplar halinde eklenecek.`);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Üretim başarısız.');
     } finally {
@@ -133,6 +141,15 @@ export function GenerateListings() {
           <button className={'btn' + (mode === 'distribution' ? ' primary' : '')} onClick={() => setMode('distribution')}>Marka ve model bazlı</button>
         </div>
         <p className="hint">Km, fiyat, renk ve hasar/boya her araçta rastgele. Kayıtlı model fotoğrafları ilana eklenir. Tek seferde en fazla {MAX} ilan.</p>
+        {generation ? <div className="card" style={{ marginTop: 12 }}>
+          <strong>Üretim: {generation.created}/{generation.total}</strong>
+          {generation.failed > 0 ? <p className="error">{generation.failed} ilan oluşturulamadı{generation.lastError ? ` · Son hata: ${generation.lastError}` : ''}</p> : null}
+          <p className="hint">Durum: {generation.status === 'queued' ? 'Sırada' : generation.status === 'running' ? 'Devam ediyor' : generation.status === 'completed' ? 'Tamamlandı' : 'İptal edildi'}</p>
+          {(generation.status === 'queued' || generation.status === 'running') ? <div className="actions">
+            <button className="btn" onClick={() => resumeGeneration({ jobId: generation.jobId })}>Devam ettir</button>
+            <button className="btn danger" onClick={() => cancelGeneration({ jobId: generation.jobId })}>İptal et</button>
+          </div> : null}
+        </div> : null}
         {catalogPage.status === 'CanLoadMore' ? <button type="button" className="btn load-more" onClick={() => catalogPage.loadMore(100)}>Daha fazla katalog modeli yükle</button> : null}
       </section>
 

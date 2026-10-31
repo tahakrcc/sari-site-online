@@ -89,7 +89,7 @@ describe('cursor pagination scale guards', () => {
     const { userId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert('users', {});
       const sharedUserId = await ctx.db.insert('users', {});
-      const viewerId = await ctx.db.insert('players', playerDocument(userId, 40_000));
+      const viewerId = await ctx.db.insert('players', { ...playerDocument(userId, 40_000), role: 'admin' });
       for (let index = 0; index < 1_001; index += 1) {
         const blockedId = await ctx.db.insert('players', playerDocument(sharedUserId, 41_000 + index));
         await ctx.db.insert('playerBlocks', { blockerId: viewerId, blockedId, createdAt: index });

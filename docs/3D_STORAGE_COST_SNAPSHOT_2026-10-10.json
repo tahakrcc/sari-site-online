@@ -1,0 +1,106 @@
+{
+  "capturedAt": "2026-10-10T19:10:01.158772+00:00",
+  "target": "shocking-rabbit-956",
+  "source": "Convex CLI read-only usage, vehicleModels, _storage, insights",
+  "models": 82,
+  "modelBytes": 339308260,
+  "allStorageFiles": 1887,
+  "allStorageBytes": 461521956,
+  "catalogBytesIfTwoCandidatesPublished": 306489776,
+  "catalogReductionPercent": 9.67,
+  "usage": {
+    "actionComputeConvexGbHours": {
+      "unit": "GB-hours",
+      "usage": {
+        "current_day": 0.0007616681944444443,
+        "current_month": 0.10420028486111112
+      }
+    },
+    "actionComputeCpuGbHours": {
+      "unit": "GB-hours",
+      "usage": {
+        "current_day": 0.0007159901388888887,
+        "current_month": 0.006563261805555556
+      }
+    },
+    "actionComputeNodeJsGbHours": {
+      "unit": "GB-hours",
+      "usage": {
+        "current_day": 0.01104625,
+        "current_month": 0.10811847222222223
+      }
+    },
+    "aiGatewayCostDollars": {
+      "unit": "dollars",
+      "usage": {
+        "current_day": 0,
+        "current_month": 0
+      }
+    },
+    "dataEgressGb": {
+      "unit": "GB",
+      "usage": {
+        "current_day": 0.2820954667404294,
+        "current_month": 4.035804211162031
+      }
+    },
+    "databaseIoGb": {
+      "unit": "GB",
+      "usage": {
+        "current_day": 0.2176532531157136,
+        "current_month": 51.19125847518444
+      }
+    },
+    "functionCalls": {
+      "unit": "calls",
+      "usage": {
+        "current_day": 45466,
+        "current_month": 379885
+      }
+    },
+    "queryMutationComputeGbHours": {
+      "unit": "GB-hours",
+      "usage": {
+        "current_day": 0.014096215138888937,
+        "current_month": 0.19789112722222232
+      }
+    },
+    "searchQueryGb": {
+      "unit": "Query-GB",
+      "usage": {
+        "current_day": 0.02539603505283594,
+        "current_month": 0.11348003505283594
+      }
+    }
+  },
+  "scenarioAssumptions": "20 distinct uncached models per new device; uniform model popularity; two 1024 candidates published; decimal GB; US East Professional unit rates; R2 free quotas otherwise unused; no other costs included",
+  "scenarios": [
+    {
+      "newDevices": 1000,
+      "uniqueDownloadsPerDevice": 20,
+      "downloads": 20000,
+      "GB": 74.75,
+      "convexProfessionalEgressUSDWith50GBRemaining": 2.97,
+      "convexProfessionalEgressUSDWithNoQuotaRemaining": 8.97,
+      "r2StandardUSDWithFreeQuotaAvailable": 0
+    },
+    {
+      "newDevices": 10000,
+      "uniqueDownloadsPerDevice": 20,
+      "downloads": 200000,
+      "GB": 747.54,
+      "convexProfessionalEgressUSDWith50GBRemaining": 83.7,
+      "convexProfessionalEgressUSDWithNoQuotaRemaining": 89.7,
+      "r2StandardUSDWithFreeQuotaAvailable": 0
+    },
+    {
+      "newDevices": 100000,
+      "uniqueDownloadsPerDevice": 20,
+      "downloads": 2000000,
+      "GB": 7475.36,
+      "convexProfessionalEgressUSDWith50GBRemaining": 891.04,
+      "convexProfessionalEgressUSDWithNoQuotaRemaining": 897.04,
+      "r2StandardUSDWithFreeQuotaAvailable": 0
+    }
+  ]
+}

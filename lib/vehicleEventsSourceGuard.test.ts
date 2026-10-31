@@ -5,10 +5,11 @@ const source = readFileSync(new URL('../app/profile/events.tsx', import.meta.url
 const serverSource = readFileSync(new URL('../convex/vehicles.ts', import.meta.url), 'utf8');
 
 describe('araç olayları sayfalama koruması', () => {
-  test('kart yüksekliği değişince otomatik olarak yeni sayfa istemez', () => {
+  test('eski geçmiş bağlantısı envantere yönlenir ve geçmiş sorgusu çalıştırmaz', () => {
     expect(source).not.toContain('onEndReached=');
     expect(source).not.toContain('onEndReachedThreshold=');
-    expect(source).toContain('Daha Eski Olayları Yükle');
+    expect(source).toContain('<Redirect href="/inventory"');
+    expect(source).not.toContain('useMyVehicleEvents');
   });
 
   test('kişisel akışı doğrudan oyuncu ve olay tarihi indeksinden sayfalar', () => {

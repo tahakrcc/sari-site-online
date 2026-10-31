@@ -2,7 +2,7 @@
 import { convexTest } from 'convex-test';
 import { describe, expect, it } from 'vitest';
 
-import { internal } from './_generated/api';
+import { api, internal } from './_generated/api';
 import schema from './schema';
 import { modules } from './test.setup';
 import { getContestWeek } from './lib/contest';
@@ -51,6 +51,38 @@ async function insertContestPlayer(t: ReturnType<typeof convexTest>, index: numb
 }
 
 describe('haftalık galeri yarışması ödülleri', () => {
+  it('20. seviyede galeri olmadan oy verilebilir, katılım için 25. seviye gerekir', async () => {
+    const t = convexTest(schema, modules);
+    const ownerId = await insertContestPlayer(t, 31);
+    const voterId = await insertContestPlayer(t, 32);
+    const week = getContestWeek(Date.now());
+    const entryId = await t.run(async (ctx) => {
+      await ctx.db.patch(voterId, { level: 19, gallery: undefined, showcaseVehicleIds: [] });
+      return ctx.db.insert('contestEntries', {
+        weekKey: week.weekKey,
+        playerId: ownerId,
+        playerName: 'Galeri 31',
+        galleryName: 'Galeri 31',
+        showcaseVehicleIds: ['vehicle-31'],
+        baseVoteCount: 0,
+        joinedAt: Date.now(),
+      });
+    });
+    const voterUserId = await t.run(async (ctx) => (await ctx.db.get(voterId))!.userId);
+    const voter = t.withIdentity({ subject: voterUserId });
+
+    await expect(voter.mutation(api.garageContest.vote, { entryId })).rejects.toThrow('Seviye 20');
+    await t.run(async (ctx) => ctx.db.patch(voterId, { level: 20 }));
+    await expect(voter.mutation(api.garageContest.vote, { entryId })).resolves.toBeNull();
+    await expect(voter.mutation(api.garageContest.join, {})).rejects.toThrow('Seviye 25');
+    await t.run(async (ctx) => {
+      const votes = await ctx.db.query('contestVotes')
+        .withIndex('by_week_voter', (q) => q.eq('weekKey', week.weekKey).eq('voterId', voterId))
+        .collect();
+      expect(votes).toHaveLength(1);
+    });
+  });
+
   it('ilk üçe yükseltilmiş nakit ve XP ödülünü yalnızca bir kez verir', async () => {
     const t = convexTest(schema, modules);
     const playerIds = await Promise.all([1, 2, 3].map((index) => insertContestPlayer(t, index)));

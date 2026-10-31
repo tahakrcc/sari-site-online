@@ -1,47 +1,89 @@
-import { useMutation, useQuery } from 'convex/react';
+import { useMutation } from 'convex/react';
+import { useRewardIntentStatus } from '@/hooks/useRewardIntentStatus';
 import { useEffect, useRef, useState, ReactNode } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet } from 'react-native';
 import mobileAds, { AdEventType, AdsConsent, RewardedAd, RewardedAdEventType, TestIds } from 'react-native-google-mobile-ads';
 
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { api } from '@/convex/_generated/api';
-import { userFacingErrorMessage } from '@/lib/errorPresentation';
+import { allowsLocalTestReward, usesSampleRewardedAd } from '@/lib/rewardedAdMode';
+import { friendlyAdError } from '@/lib/rewardedAdError';
+import { startFlowTiming, type FlowStage } from '@/lib/flowPerformance';
 
-type Props = { listingGameId?: string; disabled?: boolean; onMessage: (message: string, success?: boolean) => void; style?: any; children?: ReactNode | ((busy: boolean) => ReactNode) };
+let adsInitialization: Promise<unknown> | null = null;
+let adsPreparation: Promise<void> | null = null;
+const initializeAdsOnce = () => {
+  if (!adsInitialization) {
+    adsInitialization = mobileAds().initialize().catch(error => {
+      adsInitialization = null;
+      throw error;
+    });
+  }
+  return adsInitialization;
+};
+const timeStage = async <T,>(stage: FlowStage, operation: () => Promise<T>): Promise<T> => {
+  const finish = startFlowTiming(stage);
+  try {
+    const result = await operation();
+    finish('success');
+    return result;
+  } catch (error) {
+    finish('error');
+    throw error;
+  }
+};
+const prepareAdsOnce = (sampleAd: boolean) => {
+  if (!adsPreparation) {
+    adsPreparation = (async () => {
+      if (__DEV__ && !sampleAd) await mobileAds().setRequestConfiguration({ testDeviceIdentifiers: ['EMULATOR'] });
+      // Refresh UMP once per app launch, before SDK initialization can preload ads.
+      const consent = await timeStage('rewarded_ad_consent', () =>
+        AdsConsent.gatherConsent({ tagForUnderAgeOfConsent: false }).catch(() => AdsConsent.getConsentInfo()));
+      if (!consent.canRequestAds) throw new Error('consent: reklam izni henüz hazır değil');
+      await timeStage('rewarded_ad_sdk', initializeAdsOnce);
+    })().catch(error => {
+      adsPreparation = null;
+      throw error;
+    });
+  }
+  return adsPreparation;
+};
 
-// AdMob/UMP ham (çoğunlukla İngilizce) hatalarını kullanıcı dostu Türkçe mesaja çevirir.
-// Zaten Türkçe olan kendi mesajlarımıza dokunmaz.
-function friendlyAdError(message: string): string {
-  const raw = message.toLowerCase();
-  if (raw.includes('no form') || raw.includes("publisher's account") || raw.includes('account configuration') || raw.includes('consent')) {
-    return 'Reklam altyapısı henüz tamamlanmadı (AdMob yapılandırması). Öne çıkarma kısa süre içinde aktifleşecek; şimdilik paket hakkını kullanabilirsin.';
-  }
-  if (raw.includes('no fill') || raw.includes('no ad')) {
-    return 'Şu anda gösterilecek reklam bulunamadı. Paket hakkın varsa onu kullanabilir veya biraz sonra reklamı yeniden deneyebilirsin.';
-  }
-  if (raw.includes('network') || raw.includes('timeout') || raw.includes('internet')) {
-    return 'Bağlantı sorunu nedeniyle reklam yüklenemedi. Bağlantını kontrol edip tekrar dene.';
-  }
-  return userFacingErrorMessage(message, 'Reklam şu anda başlatılamadı. Biraz sonra tekrar dene.');
-}
+type Props = { resumeNonce?: string; purpose?: 'promotion' | 'quiz' | 'chest' | 'wheel'; onBusyChange?: (busy: boolean) => void; listingGameId?: string; disabled?: boolean; onMessage: (message: string, success?: boolean) => void; style?: any; children?: ReactNode | ((busy: boolean, label: string) => ReactNode) };
 
-export function RewardedPromotionButton({ listingGameId, disabled, onMessage, style, children }: Props) {
+export function RewardedPromotionButton({ listingGameId, purpose = 'promotion', resumeNonce, onBusyChange, disabled, onMessage, style, children }: Props) {
+  const sampleAd = usesSampleRewardedAd(__DEV__, process.env.EXPO_PUBLIC_ADMOB_SSV_TEST, process.env.EXPO_PUBLIC_CONVEX_URL);
+  const localTestReward = allowsLocalTestReward(__DEV__, process.env.EXPO_PUBLIC_CONVEX_URL);
+  const completeLocalTestReward = useMutation(api.ads.completeLocalTestReward);
   const createIntent = useMutation(api.ads.createRewardIntent);
+  const createQuizIntent = useMutation(api.carQuizAds.createIntent);
+  const createChestIntent = useMutation(api.tkChests.createAdIntent);
+  const createWheelIntent = useMutation(api.dailyWheel.createAdIntent);
+  const cancelQuizIntent = useMutation(api.carQuizAds.cancelIntent);
+  const cancelChestIntent = useMutation(api.tkChests.cancelAdIntent);
+  const cancelWheelIntent = useMutation(api.dailyWheel.cancelAdIntent);
   const cancelIntent = useMutation(api.ads.cancelRewardIntent);
   const [nonce, setNonce] = useState<string>();
-  const [pollNow, setPollNow] = useState(Date.now());
   const [busy, setBusy] = useState(false);
+  const [phaseLabel, setPhaseLabel] = useState('Reklam yükleniyor…');
+  const busyRef = useRef(false);
   const [adClosed, setAdClosed] = useState(false);
   const earnedRef = useRef(false);
   const cleanupRef = useRef<() => void>(() => {});
-  const verificationTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mountedRef = useRef(true);
+  const prepareTiming = useRef<ReturnType<typeof startFlowTiming> | null>(null);
+  const loadTiming = useRef<ReturnType<typeof startFlowTiming> | null>(null);
+  // Only a newly reserved, not-yet-shown ad can be abandoned safely.
+  const abandonedLoadRef = useRef<(() => void) | null>(null);
   const messageRef = useRef(onMessage);
   messageRef.current = onMessage;
 
   const finish = (message?: string, success = false) => {
     cleanupRef.current();
-    clearTimeout(verificationTimerRef.current);
+    prepareTiming.current?.(success ? 'success' : 'error'); prepareTiming.current = null;
+    loadTiming.current?.(success ? 'success' : 'error'); loadTiming.current = null;
+    abandonedLoadRef.current = null;
+    busyRef.current = false;
     if (!mountedRef.current) return;
     setBusy(false); setNonce(undefined);
     if (message) messageRef.current(message, success);
@@ -49,95 +91,135 @@ export function RewardedPromotionButton({ listingGameId, disabled, onMessage, st
 
   useEffect(() => {
     mountedRef.current = true;
+    if (!resumeNonce) void prepareAdsOnce(sampleAd).catch(() => {});
     return () => {
       mountedRef.current = false;
+      prepareTiming.current?.('cancelled'); prepareTiming.current = null;
+      loadTiming.current?.('cancelled'); loadTiming.current = null;
+      abandonedLoadRef.current?.();
+      abandonedLoadRef.current = null;
       cleanupRef.current();
-      clearTimeout(verificationTimerRef.current);
     };
   }, []);
-  const intentStatus = useQuery(api.ads.intentStatus, nonce ? { nonce, refreshKey: Math.floor(pollNow / 2_000) } : 'skip');
-
+  useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
   useEffect(() => {
-    if (!nonce) return;
-    const timer = setInterval(() => setPollNow(Date.now()), 2_000);
-    return () => clearInterval(timer);
-  }, [nonce]);
+    if (!resumeNonce || busyRef.current) return;
+    if (sampleAd) return;
+    busyRef.current = true; setBusy(true); setNonce(resumeNonce); setAdClosed(true);
+    setPhaseLabel('Reklam onayı bekleniyor…');
+  }, [resumeNonce, sampleAd]);
+  const intentStatus = useRewardIntentStatus(nonce, purpose);
 
   useEffect(() => {
     // SSV may complete while the full-screen ad is still visible. Keep its
     // close listener alive and show the result only after returning to the app.
     if (!nonce || !adClosed) return;
+    if (sampleAd && !localTestReward) { finish('Test reklamı tamamlandı; gerçek ödül verilmedi.'); return; }
     if (intentStatus?.state === 'completed') {
-      finish('İlanınızın öne çıkarma süresine 3 saat eklendi.', true);
+      finish(purpose === 'wheel' ? 'Reklamlı çark ödülün hesabına eklendi.' : purpose === 'chest' ? 'Şehir Sandığı envanterine eklendi.' : purpose === 'quiz' ? 'Yeni beş soruluk turun açıldı.' : 'İlanınızın öne çıkarma süresine 3 saat eklendi.', true);
     } else if (intentStatus?.state === 'expired') {
-      finish();
+      finish('Reklam doğrulaması tamamlanamadı. Biraz sonra tekrar deneyebilirsin.');
     }
-  }, [intentStatus?.state, adClosed, nonce]);
+  }, [intentStatus?.state, adClosed, nonce, sampleAd, localTestReward]);
+
+  useEffect(() => {
+    if (!nonce || !adClosed || intentStatus?.state === 'completed' || intentStatus?.state === 'expired') return;
+    const timer = setTimeout(() => {
+      if (!mountedRef.current) return;
+      // Keep the live receipt subscription and prevent a second ad, but release
+      // the parent screen's busy state while Google retries its callback.
+      busyRef.current = false; setBusy(false);
+      setPhaseLabel('Onay bekleniyor · Tekrar reklam izleme');
+      messageRef.current('Reklam tamamlandı. Onay gelince ödülün otomatik eklenecek; bu sayfadan çıkabilirsin.');
+    }, 8_000);
+    return () => clearTimeout(timer);
+  }, [nonce, adClosed, intentStatus?.state]);
 
   const start = async () => {
-    if (!listingGameId || busy || nonce || disabled) return;
+    if ((purpose === 'promotion' && !listingGameId) || busyRef.current || busy || nonce || disabled) return;
+    busyRef.current = true;
+    prepareTiming.current = startFlowTiming('rewarded_ad_prepare');
+    setPhaseLabel('Reklam yükleniyor…');
+    messageRef.current('');
     let createdNonce: string | undefined;
     setBusy(true); setAdClosed(false); earnedRef.current = false;
     const cancelPending = () => {
-      if (createdNonce) void cancelIntent({ nonce: createdNonce }).catch(() => {});
+      if (createdNonce) void (purpose === 'wheel' ? cancelWheelIntent : purpose === 'chest' ? cancelChestIntent : purpose === 'quiz' ? cancelQuizIntent : cancelIntent)({ nonce: createdNonce }).catch(() => {});
     };
     // Opt-in for registered test devices using our own SSV-configured ad unit.
-    const sampleAd = __DEV__ && process.env.EXPO_PUBLIC_ADMOB_SSV_TEST !== '1';
     try {
-      if (__DEV__ && !sampleAd) await mobileAds().setRequestConfiguration({ testDeviceIdentifiers: ['EMULATOR'] });
-      // UMP can fail when no form is configured or when a previous consent
-      // response must be reused. Its own guidance says an ad request should
-      // still be attempted with the consent state from the prior session.
-      await AdsConsent.gatherConsent({ tagForUnderAgeOfConsent: false }).catch((error: unknown) => {
-        console.log('[ad-consent-warning]', error instanceof Error ? error.message : String(error));
-      });
-      await mobileAds().initialize();
+      setPhaseLabel('Reklam sistemi hazırlanıyor…');
+      await prepareAdsOnce(sampleAd);
       if (!mountedRef.current) return;
-      // Google's sample unit demonstrates playback, not our live SSV reward flow.
-      // Never reserve a real promotion right for a sample ad.
-      const intent = sampleAd ? undefined : await createIntent({ listingGameId });
+      // Reset an old local pending attempt before showing a fresh sample ad.
+      if (localTestReward && resumeNonce) await (purpose === 'wheel' ? cancelWheelIntent : purpose === 'chest' ? cancelChestIntent : purpose === 'quiz' ? cancelQuizIntent : cancelIntent)({ nonce: resumeNonce });
+      setPhaseLabel('Reklam hakkı hazırlanıyor…');
+      const intent = sampleAd && !localTestReward ? undefined : await timeStage('rewarded_ad_intent', () => purpose === 'wheel' ? createWheelIntent({}) : purpose === 'chest' ? createChestIntent({}) : purpose === 'quiz' ? createQuizIntent({}) : createIntent({ listingGameId: listingGameId! }));
       createdNonce = intent?.nonce;
-      if (!mountedRef.current) { cancelPending(); return; }
+      const resumed = !!intent && 'resumed' in intent && intent.resumed && !localTestReward;
+      if (!resumed) abandonedLoadRef.current = cancelPending;
+      if (!mountedRef.current) {
+        abandonedLoadRef.current?.(); abandonedLoadRef.current = null;
+        return;
+      }
       setNonce(createdNonce);
+      if (resumed) {
+        prepareTiming.current?.('success'); prepareTiming.current = null;
+        setAdClosed(true); setPhaseLabel('Reklam onayı bekleniyor…'); return;
+      }
       const productionUnit = Platform.OS === 'ios' ? process.env.EXPO_PUBLIC_ADMOB_REWARDED_IOS : process.env.EXPO_PUBLIC_ADMOB_REWARDED_ANDROID;
       const adUnitId = sampleAd ? TestIds.REWARDED : productionUnit;
       if (!adUnitId) throw new Error('Bu sürümde reklam birimi yapılandırılmamış.');
+      prepareTiming.current?.('success'); prepareTiming.current = null;
+      loadTiming.current = startFlowTiming('rewarded_ad_load');
+      setPhaseLabel('Reklam aranıyor…');
       const ad = RewardedAd.createForAdRequest(adUnitId, {
         requestNonPersonalizedAdsOnly: true,
-        ...(intent ? { serverSideVerificationOptions: { userId: intent.accountToken, customData: intent.nonce } } : {}),
+        ...(intent && !sampleAd ? { serverSideVerificationOptions: { userId: intent.accountToken, customData: intent.nonce } } : {}),
       });
       let loadTimer: ReturnType<typeof setTimeout>;
-      const fail = (message: string) => { cancelPending(); finish(friendlyAdError(message)); };
+      const fail = (error: unknown) => { cancelPending(); finish(friendlyAdError(error)); };
       const unsubLoaded = ad.addAdEventListener(RewardedAdEventType.LOADED, () => {
         clearTimeout(loadTimer);
-        void ad.show().catch(() => fail('Reklam gösterilemedi. Lütfen tekrar deneyin.'));
+        loadTiming.current?.('success'); loadTiming.current = null;
+        if (!mountedRef.current) return;
+        // show() may hand control to a native screen immediately. Preserve SSV
+        // from this point, even if our React screen subsequently unmounts.
+        abandonedLoadRef.current = null;
+        setPhaseLabel('Reklam gösteriliyor…');
+        void ad.show().catch(fail);
       });
       const unsubEarned = ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => { earnedRef.current = true; });
       const unsubClosed = ad.addAdEventListener(AdEventType.CLOSED, () => {
         cleanupRef.current();
         setAdClosed(true);
-        if (!earnedRef.current) { fail('Reklam tamamlanmadı; öne çıkarma hakkı kullanılmadı.'); return; }
-        if (sampleAd) { finish(); return; }
-        // Continue checking silently for late SSV approval, without a delay popup.
-        verificationTimerRef.current = setTimeout(() => {
-          if (mountedRef.current) setBusy(false);
-        }, 30_000);
+        if (!earnedRef.current) { fail('Reklam tamamlanmadı; ödül hakkı kullanılmadı.'); return; }
+        if (sampleAd) {
+          if (localTestReward && createdNonce) {
+            setPhaseLabel('Test ödülü ekleniyor…');
+            void completeLocalTestReward({ nonce: createdNonce }).catch(error => finish(friendlyAdError(error)));
+          } else finish('Test reklamı tamamlandı; gerçek ödül verilmedi.');
+          return;
+        }
+        setPhaseLabel('Ödül doğrulanıyor…');
+
       });
       const unsubError = ad.addAdEventListener(AdEventType.ERROR, (error) => {
-        fail(error.message || 'Reklam yüklenemedi.');
+        fail(error);
       });
       cleanupRef.current = () => { clearTimeout(loadTimer); unsubLoaded(); unsubEarned(); unsubClosed(); unsubError(); };
-      loadTimer = setTimeout(() => fail('Reklam yüklenemedi. Lütfen tekrar deneyin.'), 30_000);
+      loadTimer = setTimeout(() => fail({ code: 'timeout' }), 30_000);
       ad.load();
     } catch (error) {
       cancelPending();
-      finish(friendlyAdError(error instanceof Error ? error.message : 'Reklam başlatılamadı.'));
+      finish(friendlyAdError(error));
     }
   };
 
   return (
-    <Pressable accessibilityLabel="3 saat öne çıkarmak için reklam izle" disabled={!listingGameId || disabled || busy || !!nonce} onPress={start} style={style || [styles.button, (!listingGameId || disabled || busy || !!nonce) && styles.disabled]}>
-      {typeof children === 'function' ? children(busy) : children || <Text style={styles.text}>{busy ? 'Reklam doğrulanıyor…' : 'Reklam İzle · 3 Saat Öne Çıkar'}</Text>}
+    <Pressable accessibilityLabel={purpose === 'wheel' ? 'İkinci çark hakkı için reklam izle' : purpose === 'chest' ? 'Günlük ücretsiz Şehir Sandığı için reklam izle' : purpose === 'quiz' ? 'Beş soruluk ek tur için reklam izle' : '3 saat öne çıkarmak için reklam izle'} disabled={(purpose === 'promotion' && !listingGameId) || disabled || busy || !!nonce} onPress={start} style={style || [styles.button, ((purpose === 'promotion' && !listingGameId) || disabled || busy || !!nonce) && styles.disabled]}>
+      {typeof children === 'function' ? children(busy || !!nonce, phaseLabel) : children || <Text style={styles.text}>{busy || nonce ? phaseLabel : purpose === 'wheel' ? 'Reklam İzle · İkinci Çark' : purpose === 'chest' ? 'Reklam İzle · Şehir Sandığı' : purpose === 'quiz' ? 'Reklam İzle · 5 Soru Daha' : 'Reklam İzle · 3 Saat Öne Çıkar'}</Text>}
     </Pressable>
   );
 }

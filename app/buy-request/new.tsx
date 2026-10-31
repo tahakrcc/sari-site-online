@@ -36,8 +36,6 @@ export default function NewBuyRequestScreen() {
 
   const brandObj = vehicleCatalog.find((b) => b.name === brand);
   const models = brandObj?.models ?? [];
-  const modelObj = models.find((m) => m.name === model);
-  const category = modelObj?.category ?? 'automobile';
 
   const submit = async () => {
     setError(null);

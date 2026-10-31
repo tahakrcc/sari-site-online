@@ -1,5 +1,6 @@
+import { internalMutation } from '../functions';
 import { v } from 'convex/values';
-import { internalMutation } from '../_generated/server';
+
 import { incrementMarketCount } from '../lib/aggregations';
 import { insertVehicleWithMetrics } from '../lib/metrics';
 import { buildListingSearchTokens } from '../../shared/search';

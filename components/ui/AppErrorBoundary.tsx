@@ -1,8 +1,9 @@
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { Component, ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { colors, radius, spacing } from '@/constants/theme';
-import { logBackgroundError } from '@/lib/errors';
+import { reportAppError } from '@/lib/operationalReporter';
 import { BrandMark } from '@/components/ui/BrandMark';
 
 type Props = { children: ReactNode };
@@ -19,10 +20,7 @@ export class AppErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: unknown) {
-    const normalized = error instanceof Error ? error : new Error(String(error));
-    const reporter = (globalThis as typeof globalThis & { __APP_ERROR_REPORTER__?: (event: { context: string; message: string; stack?: string; errorName?: string; source?: 'render' }) => void }).__APP_ERROR_REPORTER__;
-    reporter?.({ context: 'render-boundary', message: normalized.message, stack: normalized.stack, errorName: normalized.name, source: 'render' });
-    if (!reporter) logBackgroundError('render-boundary', normalized);
+    reportAppError('render-boundary', error, 'render');
   }
 
   private reset = () => this.setState({ hasError: false });
@@ -49,6 +47,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, backgroundColor: colors.background },
   title: { color: colors.ink, fontSize: 16, fontWeight: '900', marginTop: spacing.lg },
   body: { color: colors.muted, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: spacing.sm, maxWidth: 320 },
-  button: { marginTop: spacing.xl, paddingHorizontal: spacing.xl, height: 48, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue },
+  button: { marginTop: spacing.xl, paddingHorizontal: spacing.xl, minHeight: 48, paddingVertical: 12, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue },
   buttonText: { color: colors.surface, fontSize: 13, fontWeight: '900', letterSpacing: 0.5 },
 });

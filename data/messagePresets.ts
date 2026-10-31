@@ -1,4 +1,4 @@
-import { PresetMessage } from '@/types/messaging';
+import { PresetMessage } from '../types/messaging';
 
 export const messagePresets: PresetMessage[] = [
   { id: 'hello', text: 'Merhaba.', audience: 'buyer' },
@@ -8,11 +8,14 @@ export const messagePresets: PresetMessage[] = [
   { id: 'inspection_request', text: 'Ekspertiz yaptırabilir miyim?', audience: 'buyer' },
   { id: 'review_offer', text: 'Teklifimi değerlendirebilir misiniz?', audience: 'buyer' },
   { id: 'thanks', text: 'Teşekkür ederim.', audience: 'buyer' },
+  { id: 'not_interested', text: 'Bu araçla artık ilgilenmiyorum.', audience: 'buyer' },
+  { id: 'seller_hello', text: 'Merhaba.', audience: 'seller' },
   { id: 'available_yes', text: 'Evet, ilan hâlâ aktif.', audience: 'seller' },
   { id: 'sold', text: 'İlan artık aktif değil.', audience: 'seller' },
   { id: 'some_negotiation', text: 'Biraz pazarlık olur.', audience: 'seller' },
   { id: 'final_price', text: 'Son fiyat budur.', audience: 'seller' },
-  { id: 'inspection_allowed', text: 'Ekspertiz yaptırabilirsiniz.', audience: 'seller' },
+  { id: 'inspection_allowed', text: 'Evet, bu araca ekspertiz yaptırabilirsiniz. İzin verdim.', audience: 'seller' },
+  { id: 'inspection_denied', text: 'Hayır, bu araca ekspertiz yaptırmanıza izin vermiyorum.', audience: 'seller' },
   { id: 'send_offer', text: 'Teklifinizi gönderin.', audience: 'seller' },
   { id: 'seller_thanks', text: 'Teşekkür ederim.', audience: 'seller' },
   { id: 'inspection_damage', text: 'Ekspertizde hasar çıktı.', audience: 'buyer', requiresInspection: true },

@@ -1,9 +1,20 @@
+import { mutation, internalMutation } from './functions';
 import { v } from 'convex/values';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
-import { query, mutation, internalMutation, internalQuery } from './_generated/server';
+import { query, internalQuery } from './_generated/server';
 import { requireAdmin, recordAdminAction } from './lib/admin';
 import { MODEL_OPTIMIZATION_PROFILE } from './lib/vehicleModelPolicy';
 import { createAdminUploadIntent, adminUploadPurposeValidator, consumeAdminModel } from './uploadSecurity';
+import { retainVersion } from './lib/vehicleModelRetention';
+import type { MutationCtx } from './_generated/server';
+import type { Id } from './_generated/dataModel';
+
+
+async function deleteUnusedUpload(ctx: MutationCtx, storageId: Id<'_storage'>) {
+  if (await ctx.db.query('vehicleModels').withIndex('by_storageId', q => q.eq('storageId', storageId)).first()) return;
+  if (await ctx.db.query('vehicleModelVersions').withIndex('by_storageId', q => q.eq('storageId', storageId)).first()) return;
+  await ctx.storage.delete(storageId);
+}
 
 // 3D araç modeli (glb) kayıt/erişim katmanı.
 // Yükleme mutation'ları `internalMutation` — yalnızca `npx convex run` / sunucu
@@ -17,17 +28,18 @@ export const generateUploadUrl = internalMutation({
   handler: async (ctx) => ctx.storage.generateUploadUrl(),
 });
 
-// slug → storageId eşlemesini kaydet/güncelle (upsert). Eski dosyayı temizler.
+// Replacements preserve old quiz URLs and allow rollback to a retained storage ID.
 export const register = internalMutation({
   args: { slug: v.string(), storageId: v.id('_storage') },
   returns: v.null(),
   handler: async (ctx, { slug, storageId }) => {
+    if (!await ctx.db.system.get(storageId)) throw new Error('Model dosyası bulunamadı.');
     const existing = await ctx.db
       .query('vehicleModels')
       .withIndex('by_slug', (q) => q.eq('slug', slug))
       .unique();
     if (existing) {
-      if (existing.storageId !== storageId) await ctx.storage.delete(existing.storageId);
+      if (existing.storageId !== storageId) await retainVersion(ctx, existing);
       await ctx.db.patch(existing._id, { storageId, updatedAt: Date.now() });
     } else {
       await ctx.db.insert('vehicleModels', { slug, storageId, updatedAt: Date.now() });
@@ -71,7 +83,8 @@ export const commitProcessed = internalMutation({
     const admin = await requireAdmin(ctx);
     await consumeAdminModel(ctx, admin._id, args.uploadToken, args.rawStorageId, args.slug);
     const existing = await ctx.db.query('vehicleModels').withIndex('by_slug', (q) => q.eq('slug', args.slug)).unique();
-    if (existing && existing.storageId !== args.optimizedStorageId) await ctx.storage.delete(existing.storageId);
+    if (!await ctx.db.system.get(args.optimizedStorageId)) throw new Error('Model dosyası bulunamadı.');
+    if (existing && existing.storageId !== args.optimizedStorageId) await retainVersion(ctx, existing);
     const fields = {
       storageId: args.optimizedStorageId,
       originalFileName: args.originalFileName.slice(0, 120),
@@ -82,7 +95,7 @@ export const commitProcessed = internalMutation({
     };
     if (existing) await ctx.db.patch(existing._id, fields);
     else await ctx.db.insert('vehicleModels', { slug: args.slug, ...fields });
-    if (args.rawStorageId !== args.optimizedStorageId) await ctx.storage.delete(args.rawStorageId).catch(() => undefined);
+    if (args.rawStorageId !== args.optimizedStorageId) await deleteUnusedUpload(ctx, args.rawStorageId).catch(() => undefined);
     await recordAdminAction(ctx, admin, {
       action: existing ? 'vehicle_model_replace' : 'vehicle_model_upload',
       detail: `${args.slug} · ${args.originalSize} → ${args.optimizedSize} byte`,
@@ -96,7 +109,7 @@ export const discardUpload = internalMutation({
   returns: v.null(),
   handler: async (ctx, { storageIds }) => {
     await requireAdmin(ctx);
-    for (const storageId of storageIds) await ctx.storage.delete(storageId).catch(() => undefined);
+    for (const storageId of storageIds) await deleteUnusedUpload(ctx, storageId).catch(() => undefined);
     return null;
   },
 });

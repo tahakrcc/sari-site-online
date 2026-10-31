@@ -14,6 +14,6 @@ describe('3D model yükleme ölçek koruması', () => {
   test('yerel GLB cache anahtarı sunucudaki model sürümünü içerir', () => {
     expect(cacheSource).toContain('updatedAt: number');
     expect(cacheSource).toContain('`${safeSlug}-${version}`');
-    expect(cacheSource).toContain('File.downloadFileAsync(remoteUrl, file, { idempotent: true })');
+    expect(cacheSource).toContain('File.downloadFileAsync(sources[index], partial, { idempotent: true })');
   });
 });

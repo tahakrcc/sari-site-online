@@ -26,5 +26,6 @@ export function useGalleryDeal(dealId?: string) {
 export function useGalleryDealMutations() {
   const requestToGallery = useOnlineMutation(api.galleryDeals.requestToGallery);
   const respondToGalleryDeal = useOnlineMutation(api.galleryDeals.respond);
-  return { requestToGallery, respondToGalleryDeal };
+  const resendExpiredConsignment = useOnlineMutation(api.galleryDeals.resendExpiredConsignment);
+  return { requestToGallery, respondToGalleryDeal, resendExpiredConsignment };
 }

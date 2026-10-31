@@ -18,7 +18,7 @@ export function useWithdrawGalleryDeal() {
   const withdraw = useCallback((deal: WithdrawableGalleryDeal, onSuccess?: () => void) => {
     if (busyDealIdRef.current) return;
     const message = deal.cancellationFee > 0
-      ? `${formatPrice(deal.cancellationFee)} tutarına kadar iptal komisyonu bakiyenden galeriye aktarılacak. Bakiye yetersiz olsa da teklif güvenle kapatılacak.`
+      ? `${formatPrice(deal.cancellationFee)} iptal komisyonu bakiyenden galeriye aktarılacak. Kullanılabilir bakiyen yetersizse teklif geri çekilemez.`
       : 'Bu teklif ücret kesilmeden geri çekilecek.';
     Alert.alert('Galeri teklifini geri çek', message, [
       { text: 'Vazgeç', style: 'cancel' },
@@ -30,7 +30,10 @@ export function useWithdrawGalleryDeal() {
           busyDealIdRef.current = deal.id;
           setBusyDealId(deal.id);
           void respondToGalleryDeal({ dealId: deal.id as any, action: 'cancel' })
-            .then(() => onSuccess?.())
+            .then((outcome) => {
+              if (outcome === 'expired') Alert.alert('Teklifin süresi doldu', 'Araç serbest bırakıldı ve ücret kesilmedi.');
+              else onSuccess?.();
+            })
             .catch((error) => notifyActionError('Galeri teklifi geri çekilemedi', error))
             .finally(() => {
               busyDealIdRef.current = null;

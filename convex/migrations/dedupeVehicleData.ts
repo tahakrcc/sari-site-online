@@ -1,6 +1,7 @@
+import { internalMutation } from '../functions';
 import { v } from 'convex/values';
 
-import { internalMutation } from '../_generated/server';
+
 import type { Doc } from '../_generated/dataModel';
 
 // Mükerrer araç ve kondisyon kayıtlarını temizler.

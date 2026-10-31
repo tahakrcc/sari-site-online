@@ -12,7 +12,7 @@ describe("profil kısayol sahipliği", () => {
   it("Garajım ve İlanlarım üst sayaçlarda birer kez erişilebilir kalır", () => {
     expect(occurrences(profile, 'router.push("/inventory")')).toBe(1);
     expect(occurrences(profile, 'router.push("/my-listings")')).toBe(1);
-    expect(profile).toContain('label="Garajım"');
+    expect(profile).toContain('label={player.gallery ? "Araç Stoku" : "Garajım"}');
     expect(profile).toContain('label="İlanlarım"');
   });
 

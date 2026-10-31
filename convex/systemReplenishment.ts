@@ -1,7 +1,8 @@
+import { internalMutation, mutation } from './functions';
 import { v } from 'convex/values';
 
 import { internal } from './_generated/api';
-import { internalMutation, mutation, query, type MutationCtx } from './_generated/server';
+import { query, type MutationCtx } from './_generated/server';
 import { requireAdmin } from './lib/admin';
 import { createSystemListingFromModel, relistDeletionPoolVehicle } from './lib/systemGeneration';
 
@@ -112,7 +113,8 @@ export const processBatch = internalMutation({
         const result: { source: 'active' | 'deletion_pool' | 'generated'; vehicleGameId: string; listingGameId: string } = await ctx.runMutation(
           internal.systemReplenishment.replenishSlot,
           { slotId: slot._id },
-          { transactionLimits: { documentsRead: 40, documentsWritten: 12, databaseQueries: 15 } },
+          // Includes the atomic component counter writes; still bounded per slot.
+          { transactionLimits: { documentsRead: 64, documentsWritten: 24, databaseQueries: 32 } },
         );
         if (result.source === 'deletion_pool') reusedFromPool += 1;
         if (result.source === 'generated') generated += 1;

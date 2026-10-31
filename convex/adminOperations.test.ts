@@ -29,6 +29,55 @@ async function fixture(t: ReturnType<typeof convexTest>) {
 }
 
 describe('admin operations', () => {
+  it('sends a private notification only from a verified admin and records the action', async () => {
+    const t = convexTest(schema, modules);
+    const f = await fixture(t);
+    const args = { playerId: f.playerId, title: 'Hesabın hakkında', message: 'Garajını kontrol et.' };
+    await expect(t.withIdentity({ subject: f.playerUserId }).mutation(api.adminOperations.sendPlayerNotification, args)).rejects.toThrow('admin');
+    await expect(t.withIdentity({ subject: f.adminUserId }).mutation(api.adminOperations.sendPlayerNotification, args)).rejects.toThrow('ACCESS');
+    const admin = t.withIdentity({ subject: `${f.adminUserId}|${f.sessionId}` });
+    await expect(admin.mutation(api.adminOperations.sendPlayerNotification, { ...args, message: ' ' })).rejects.toThrow('3–500');
+    const token = 'ExpoPushToken[admin_direct_test]';
+    await t.run(ctx => ctx.db.insert('pushTokenRegistrations', { token, playerId: f.playerId, createdAt: Date.now(), updatedAt: Date.now() }));
+    await admin.mutation(api.adminOperations.sendPlayerNotification, args);
+    await t.run(async (ctx) => {
+      const notices = await ctx.db.query('notifications').withIndex('by_player', q => q.eq('playerId', f.playerId)).take(10);
+      expect(notices).toMatchObject([{ title: args.title, message: args.message, targetPath: '/notifications', read: false }]);
+      const actions = await ctx.db.query('adminActions').withIndex('by_target', q => q.eq('targetPlayerId', f.playerId)).take(10);
+      expect(actions).toMatchObject([{ action: 'admin_direct_notification', detail: args.title }]);
+      const jobs = await ctx.db.system.query('_scheduled_functions').collect();
+      expect(jobs.find(job => job.name === 'push:deliver')?.args[0]).toMatchObject({ recipients: [{ playerId: f.playerId, token }], title: args.title, body: args.message });
+    });
+  });
+
+  it('adds TK tokens, seals and promotion rights only through a verified admin', async () => {
+    const t = convexTest(schema, modules);
+    const f = await fixture(t);
+    const admin = t.withIdentity({ subject: `${f.adminUserId}|${f.sessionId}` });
+    const grant = (resource: 'tk_token' | 'seal' | 'promotion_token', amount: number, reason = 'Destek telafisi') =>
+      admin.mutation(api.adminOperations.grantPlayerResource, { playerId: f.playerId, resource, amount, reason });
+    await expect(t.withIdentity({ subject: f.playerUserId }).mutation(api.adminOperations.grantPlayerResource,
+      { playerId: f.playerId, resource: 'tk_token', amount: 5, reason: 'Destek telafisi' })).rejects.toThrow('admin');
+    await expect(grant('seal', 1, ' ')).rejects.toThrow('en az 3');
+    await expect(grant('promotion_token', 21)).rejects.toThrow('1–20');
+    await grant('tk_token', 25);
+    await grant('seal', 2);
+    await grant('promotion_token', 3);
+    expect(await admin.query(api.adminOperations.playerResources, { playerId: f.playerId }))
+      .toEqual({ tkTokens: 25, seals: 2, promotionTokens: 3 });
+    await t.run(async ctx => {
+      const ledger = await ctx.db.query('tkLedger').withIndex('by_player_createdAt', q => q.eq('playerId', f.playerId)).take(10);
+      expect(ledger).toMatchObject([{ kind: 'admin_grant', amount: 25, balanceAfter: 25 }]);
+      const rights = await ctx.db.query('promotionEntitlements').withIndex('by_player_and_status', q => q.eq('playerId', f.playerId).eq('status', 'available')).take(10);
+      expect(rights).toHaveLength(3);
+      expect(rights.every(right => right.source === 'admin_grant' && right.durationHours === 3)).toBe(true);
+      const notices = await ctx.db.query('notifications').withIndex('by_player', q => q.eq('playerId', f.playerId)).take(10);
+      expect(notices).toHaveLength(3);
+      expect(notices.every(notice => notice.message.includes('Destek telafisi'))).toBe(true);
+      expect(await ctx.db.query('adminActions').withIndex('by_target', q => q.eq('targetPlayerId', f.playerId)).take(10)).toHaveLength(3);
+    });
+  });
+
   it('denies anonymous, player and unverified admin access', async () => {
     const t = convexTest(schema, modules);
     const f = await fixture(t);
@@ -102,7 +151,7 @@ describe('admin operations', () => {
       expect(vehicle?.deletionArchiveState).toBe('admin_removed');
       expect(vehicle?.eligibleForReplenishment).toBe(false);
       const notices = await ctx.db.query('notifications').withIndex('by_player', (q) => q.eq('playerId', f.playerId)).take(10);
-      expect(notices.some((notice) => notice.message === 'Admin tarafından garajınızdaki araç kaldırıldı')).toBe(true);
+      expect(notices.some((notice) => notice.message.includes('Hatalı admin eklemesi') && notice.message.includes(added.vehicleGameId))).toBe(true);
       expect(await ctx.db.query('adminActions').withIndex('by_target', (q) => q.eq('targetPlayerId', f.playerId)).take(10)).toHaveLength(2);
     });
     await t.run((ctx) => ctx.db.patch(f.playerId, { accountStatus: 'deletion_pending', deletionRequestedAt: Date.now() }));

@@ -12,35 +12,56 @@ import { ActionButton } from "@/components/ui/ActionButton";
 import { MarketHeader } from "@/components/ui/MarketHeader";
 import { colors, spacing } from "@/constants/theme";
 import { formatPrice } from "@/data/mock";
-import { useMyAlerts, useWatchlistMutations } from "@/hooks/api";
-import { useListingById } from "@/hooks/useMarketData";
+import { useMyPriceAlertForListing, useWatchlistMutations } from "@/hooks/api";
+import { useListingByIdRaw } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
 import { useListingMutations } from "@/hooks/api";
 import { KeyboardSafeForm } from "@/components/ui/keyboard-safe-layout";
+import { ListingPriceComparison } from '@/components/listing/ListingPriceComparison';
+import { useListingPriceContext } from '@/hooks/api';
 
 export default function PriceAlertScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useSafeRouter();
-  const listing = useListingById(id);
+  const listing = useListingByIdRaw(id);
   const player = usePlayerStore((state) => state.player);
-  const alerts = useMyAlerts();
+  const previous = useMyPriceAlertForListing(id);
   const { setPriceAlert } = useWatchlistMutations();
   const { updateListingPrice, removeListing } = useListingMutations();
-  const previous = alerts.find((alert) => alert.listingId === id);
   const isSeller = listing?.sellerId === player.id;
-  const [value, setValue] = useState(
-    String(
-      isSeller
-        ? (listing?.price ?? 0)
-        : (previous?.targetPrice ??
-            Math.round(((listing?.price ?? 0) * 0.95) / 1000) * 1000),
-    ),
-  );
+  const priceContext = useListingPriceContext(isSeller && !listing?.isConsignment ? id : undefined);
+  const draftKey = `${player.id}:${id}`;
+  const [draft, setDraft] = useState<{ key: string; value: string } | null>(null);
+  const value = draft?.key === draftKey ? draft.value : String(isSeller
+    ? listing?.price ?? 0
+    : previous?.targetPrice ?? Math.round(((listing?.price ?? 0) * 0.95) / 1000) * 1000);
+  const loading = listing === undefined || (listing !== null && !isSeller && previous === undefined);
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const numericValue = Number(value);
 
-  if (!listing)
+  const confirmRemove = () => {
+    if (!listing) return;
+    const gameId = listing.id;
+    Alert.alert(
+      "İlanı kaldır",
+      "İlan piyasadan kaldırılacak ve favori sahiplerine bildirim gönderilecek.",
+      [
+        { text: "Vazgeç", style: "cancel" },
+        {
+          text: "İlanı Kaldır",
+          style: "destructive",
+          onPress: async () => {
+            await removeListing({ gameId });
+            if (router.canGoBack()) router.back();
+            else router.replace("/my-listings");
+          },
+        },
+      ],
+    );
+  };
+
+  if (loading || !listing)
     return (
       <View style={styles.screen}>
         <MarketHeader
@@ -49,13 +70,34 @@ export default function PriceAlertScreen() {
           onBack={() => router.back()}
         />
         <View style={styles.missing}>
-          <Text style={styles.missingText}>İlan artık aktif değil.</Text>
+          <Text style={styles.missingText}>{loading ? 'Fiyat bilgileri yükleniyor…' : 'İlan artık aktif değil.'}</Text>
         </View>
       </View>
     );
 
+  if (isSeller && listing.isConsignment) {
+    return (
+      <View style={styles.screen}>
+        <MarketHeader title="İlan Fiyatını Yönet" compact onBack={() => router.back()} />
+        <KeyboardSafeForm contentPadding={false} contentContainerStyle={styles.content}>
+          <View style={styles.vehicle}>
+            <Text style={styles.vehicleTitle}>{listing.brand} {listing.model} {listing.trim}</Text>
+            <Text style={styles.currentLabel}>MEVCUT FİYAT</Text>
+            <Text selectable style={styles.currentPrice}>{formatPrice(listing.price)}</Text>
+          </View>
+          <View style={styles.security}>
+            <AppIcon name="lock" size={18} color={colors.brandBlue} />
+            <Text style={styles.securityText}>Konsinye ilanın fiyat değişikliği araç sahibinin açık onayıyla uygulanır. Piyasa değerini ve yeni fiyatı düzenleme ekranında görebilirsin.</Text>
+          </View>
+          <ActionButton label="İLANI DÜZENLE" onPress={() => router.replace(`/listing/edit/${listing.id}`)} style={styles.primary} />
+          <ActionButton accessibilityLabel="İlanı kaldır" label="İlanı Kaldır" tone="danger" onPress={confirmRemove} style={styles.remove} />
+        </KeyboardSafeForm>
+      </View>
+    );
+  }
+
   const save = async () => {
-    if (saving) return;
+    if (saving || !Number.isSafeInteger(numericValue) || numericValue <= 0) return;
     setMessage("");
     setSaving(true);
     try {
@@ -81,24 +123,6 @@ export default function PriceAlertScreen() {
     }
   };
 
-  const confirmRemove = () =>
-    Alert.alert(
-      "İlanı kaldır",
-      "İlan piyasadan kaldırılacak ve favori sahiplerine bildirim gönderilecek.",
-      [
-        { text: "Vazgeç", style: "cancel" },
-        {
-          text: "İlanı Kaldır",
-          style: "destructive",
-          onPress: async () => {
-            await removeListing({ gameId: listing.id });
-            if (router.canGoBack()) router.back();
-            else router.replace("/my-listings");
-          },
-        },
-      ],
-    );
-
   return (
     <View style={styles.screen}>
       <MarketHeader
@@ -115,6 +139,9 @@ export default function PriceAlertScreen() {
           <Text style={styles.currentLabel}>MEVCUT FİYAT</Text>
           <Text style={styles.currentPrice}>{formatPrice(listing.price)}</Text>
         </View>
+        {isSeller ? <ListingPriceComparison
+          marketValue={priceContext === undefined ? undefined : priceContext?.marketValue ?? null}
+          currentPrice={listing.price} newPrice={numericValue} /> : null}
         <View style={styles.form}>
           <View style={styles.formIcon}>
             <AppIcon
@@ -137,7 +164,7 @@ export default function PriceAlertScreen() {
           <TextInput
             accessibilityLabel={isSeller ? "Yeni ilan fiyatı" : "Hedef fiyat"}
             value={value}
-            onChangeText={(text) => setValue(text.replace(/[^0-9]/g, ""))}
+            onChangeText={(text) => setDraft({ key: draftKey, value: text.replace(/[^0-9]/g, "") })}
             keyboardType="number-pad"
             returnKeyType="done"
             onSubmitEditing={() => { void save(); }}
@@ -167,6 +194,7 @@ export default function PriceAlertScreen() {
           }
           icon={isSeller ? "document" : "bell"}
           busy={saving}
+          disabled={!Number.isSafeInteger(numericValue) || numericValue <= 0}
           onPress={save}
           style={styles.primary}
         />

@@ -1,26 +1,39 @@
 import { Pressable, StyleSheet, View } from "react-native";
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 import { memo, useState } from "react";
+import { useIsFocused } from 'expo-router';
 
 import { colors, radius, shadow, spacing } from "@/constants/theme";
 import { formatMileage, formatPrice } from "@/data/mock";
 import { Listing } from "@/types/market";
 import { AppIcon } from "./AppIcon";
 import { VehiclePhoto } from "./VehiclePhoto";
+import { BrandIdentityMark } from './BrandIdentityMark';
 import { useIsFavoriteListing, useWatchlistMutations, usePreviousGarageContestWinner } from "@/hooks/api";
 import { notifyActionError } from "@/lib/errors";
 import { isListingPromoted, PROMOTION_BADGE_LABEL } from '@/lib/promotion';
+import { usePlayerStore } from '@/store/player';
+import { rememberListingPreview } from '@/lib/listingPreview';
+import { formatListingPublishedAt } from '@/lib/dateTime';
 
 type Props = { listing: Listing; onPress: () => void; onEdit?: () => void; horizontal?: boolean; now?: number; championId?: string | null };
 
 export const ListingCard = memo(
   function ListingCard({ listing, onPress, onEdit, horizontal = false, now = Date.now(), championId }: Props) {
+    const isFocused = useIsFocused();
+    const openListing = () => {
+      rememberListingPreview(usePlayerStore.getState().player.id, {
+        id: listing.id, title: listing.title ?? `${listing.brand} ${listing.model}`,
+        photoUrls: listing.photoUrls, model3d: listing.model3d, price: listing.price,
+      });
+      onPress();
+    };
     // Ana liste bu bilgiyi kendi tek sunucu cevabında getirir. Kart diğer
     // ekranlarda kullanıldığında eski tek-ilan sorgusu güvenli fallback'tir.
-    const isFavorite = useIsFavoriteListing(listing.id, listing.isFavorite);
+    const isFavorite = useIsFavoriteListing(listing.id, listing.isFavorite, isFocused);
     // Haftalık galeri 1.'si: championId prop olarak geldiyse (liste ekranı bir kez
     // okur) sorgu hiç açılmaz; aksi halde tekil kart için güvenli fallback sorgu.
-    const winnerFromQuery = usePreviousGarageContestWinner(championId === undefined);
+    const winnerFromQuery = usePreviousGarageContestWinner(isFocused && championId === undefined);
     const isChampion = championId !== undefined
       ? listing.sellerId === championId
       : Boolean(winnerFromQuery && listing.sellerId === winnerFromQuery.winnerPlayerId);
@@ -45,7 +58,7 @@ export const ListingCard = memo(
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${listing.title ?? `${listing.brand} ${listing.model}`} ilanını aç`}
-            onPress={onPress}
+            onPress={openListing}
             style={({ pressed }) => [
               styles.horizontalMain,
               pressed && styles.pressed,
@@ -53,12 +66,14 @@ export const ListingCard = memo(
           >
             <VehiclePhoto
               photoUrls={listing.photoUrls}
+              model3d={listing.model3d}
               label={listing.categoryLabel}
               compact
               style={styles.thumbnail}
             />
             <View style={[styles.horizontalContent, onEdit && styles.horizontalContentWithEdit]}>
               <View style={styles.titleRow}>
+                <BrandIdentityMark brand={listing.brand} model={listing.model} size={22} />
                 {isChampion ? <Text style={styles.champion}>♛</Text> : null}
                 <Text style={styles.title} numberOfLines={1}>
                   {listing.title ?? `${listing.brand} ${listing.model}${listing.specialName ? ` ${listing.specialName}` : ""}`}
@@ -80,7 +95,7 @@ export const ListingCard = memo(
               <Text style={styles.price}>{formatPrice(listing.price)}</Text>
               <Text style={styles.meta}>
                 {listing.usageLabel ?? formatMileage(listing.mileage)} ·{" "}
-                {listing.postedAt}
+                {formatListingPublishedAt(listing.publishedAt, listing.postedAt)}
               </Text>
             </View>
           </Pressable>
@@ -118,12 +133,13 @@ export const ListingCard = memo(
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${listing.title ?? `${listing.brand} ${listing.model}`} ilanını aç`}
-          onPress={onPress}
+          onPress={openListing}
           style={({ pressed }) => [styles.cardMain, pressed && styles.pressed]}
         >
           <View>
             <VehiclePhoto
               photoUrls={listing.photoUrls}
+              model3d={listing.model3d}
               label={listing.categoryLabel}
               style={styles.coverImage}
             />
@@ -142,10 +158,10 @@ export const ListingCard = memo(
             )}
           </View>
           <View style={styles.content}>
-            <Text style={styles.title}>
+            <View style={styles.titleRow}><BrandIdentityMark brand={listing.brand} model={listing.model} size={24} /><Text style={styles.title}>
               {isChampion ? <Text style={styles.champion}>♛ </Text> : null}
               {listing.title ?? `${listing.brand} ${listing.model}${listing.specialName ? ` ${listing.specialName}` : ""} ${listing.trim}`}
-            </Text>
+            </Text></View>
 
             {listing.galleryTier === 2 && (
               <View style={styles.proBadgeVertical}>
@@ -164,7 +180,7 @@ export const ListingCard = memo(
               <Text style={styles.location} numberOfLines={1}>
                 {listing.location}
               </Text>
-              <Text style={styles.time}>{listing.postedAt}</Text>
+              <Text style={styles.time}>{formatListingPublishedAt(listing.publishedAt, listing.postedAt)}</Text>
             </View>
           </View>
         </Pressable>

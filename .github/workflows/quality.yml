@@ -27,7 +27,7 @@ jobs:
       - name: Node.js kur
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Bağımlılıkları kur
@@ -36,23 +36,5 @@ jobs:
       - name: Yönetim paneli bağımlılıklarını kur
         run: npm --prefix admin ci
 
-      - name: TypeScript kontrolü
-        run: npm run typecheck
-
-      - name: Birim testleri
-        run: npm run test:once
-
-      - name: Expo paket uyumluluğu
-        run: npx expo install --check
-
-      - name: Expo proje sağlığı
-        run: npm run doctor
-
-      - name: Yönetim panelini derle
-        run: npm run check:admin
-
-      - name: Ölçek regresyonları
-        run: npm run check:scale
-
-      - name: Yedekleme korumaları
-        run: npm run check:backup-guards
+      - name: Yerel ve CI ortak kalite kontrolleri
+        run: npm run check

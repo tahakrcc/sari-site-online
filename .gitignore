@@ -69,3 +69,8 @@ backup-artifacts/
 dist-web/
 graphify-out/
 .vercel
+
+# Yerel inceleme çıktıları ve önbellekler sürüm kaynağı değildir.
+/artifacts/
+/.playwright-cli/
+**/.vite/

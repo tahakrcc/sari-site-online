@@ -6,12 +6,11 @@ export type PlayerXpReason =
   | 'sales_milestone' | 'achievement';
 
 export const MAX_PLAYER_LEVEL = 100;
-// Daha kolay ilerleme: erken seviye eşikleri düşürüldü. Seviye 10 (galeri açılışı)
-// birkaç al-sat turuyla ulaşılabilir bir kilometre taşıdır.
+// Galeri açılışı Seviye 25'tedir. Erken seviye eşikleri korunur;
+// ilk alım-satım ödülleri ilerlemeyi dengeler.
 const earlyLevelThresholds = EARLY_LEVEL_THRESHOLDS;
 
-// Kolay ama emek-odaklı XP: sıradan işlemler makul, ZOR kazanımlar (ilk satış,
-  // satış kilometre taşı ve başarım) belirgin şekilde daha çok verir.
+// Alım-satım XP'si sunucu ve istemcide aynı paylaşılan ayardan gelir.
 export const xpRewards: Record<PlayerXpReason, number> = { ...XP_REWARDS };
 export { marketValueXpBonus };
 
@@ -44,25 +43,28 @@ export function levelTitleFor(level: number) {
   return 'Acemi Satıcı';
 }
 
-const profileFrameUnlocks: { frame: string; level: number }[] = [
+const profileFrameUnlocks: { frame: string; level: number; requiresGallery?: boolean }[] = [
   { frame: 'standard', level: 1 },
   { frame: 'silver', level: 5 },
   { frame: 'gold', level: 15 },
   { frame: 'platinum', level: 25 },
+  { frame: 'gallery-signature', level: 35, requiresGallery: true },
   { frame: 'legend', level: 50 },
   { frame: 'master', level: 70 },
   { frame: 'elite', level: 90 },
   { frame: 'admin', level: 999 },
 ];
 
-export function unlockedFramesForLevel(level: number, role: string = 'player') {
-  const frames = profileFrameUnlocks.filter((item) => level >= item.level).map((item) => item.frame);
+export function unlockedFramesForLevel(level: number, role: string = 'player', hasGallery = false) {
+  const frames = profileFrameUnlocks
+    .filter((item) => level >= item.level && (!item.requiresGallery || hasGallery))
+    .map((item) => item.frame);
   if ((role === 'admin' || role === 'owner') && !frames.includes('admin')) frames.push('admin');
   return frames;
 }
 
-export function effectiveFrameUnlocks(level: number, role: string = 'player', stored: string[] = []) {
-  const frames = new Set([...stored, ...unlockedFramesForLevel(level, role)]);
+export function effectiveFrameUnlocks(level: number, role: string = 'player', stored: string[] = [], hasGallery = false) {
+  const frames = new Set([...stored, ...unlockedFramesForLevel(level, role, hasGallery)]);
   if (role !== 'admin' && role !== 'owner') frames.delete('admin');
   return [...frames];
 }

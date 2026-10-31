@@ -1,12 +1,15 @@
+import { internalMutation, mutation } from './functions';
 import { v } from 'convex/values';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
-import { internalMutation, mutation, query, QueryCtx } from './_generated/server';
+import { query, QueryCtx } from './_generated/server';
 import { internal } from './_generated/api';
 import { currentPlayer, requirePlayer } from './lib/players';
 import { checkRateLimit } from './lib/rateLimit';
 import { assertAmount } from './lib/validate';
 import { notify } from './lib/notify';
 import { adjustListingFavoriteCount } from './lib/metrics';
+import { blockedPlayerIds } from './lib/blocks';
+import type { Id } from './_generated/dataModel';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
@@ -20,7 +23,8 @@ const favoriteClientValidator = v.object({
   title: v.string(),
   priceAtSave: v.number(),
   savedAt: v.string(),
-  status: v.union(v.literal('active'), v.literal('sold'), v.literal('removed')),
+  status: v.union(v.literal('active'), v.literal('sold'), v.literal('removed'), v.literal('blocked')),
+  priceAlert: v.optional(v.object({ active: v.boolean(), targetPrice: v.number() })),
   currentPrice: v.optional(v.number()),
   photoUrls: v.array(v.string()),
   canOpen: v.boolean(),
@@ -58,13 +62,17 @@ export const myFavoriteListingIds = query({
   },
 });
 
-async function favoriteListingDetails(ctx: QueryCtx, listingGameId: string) {
+async function favoriteListingDetails(ctx: QueryCtx, listingGameId: string, playerId: Id<'players'>) {
   const listing = await ctx.db
     .query('listings')
     .withIndex('by_gameId', (q) => q.eq('gameId', listingGameId))
     .unique();
   if (!listing) {
     return { status: 'removed' as const, photoUrls: [] as string[], canOpen: false };
+  }
+  const blocked = await blockedPlayerIds(ctx, playerId, [listing.sellerId]);
+  if (blocked.has(listing.sellerId)) {
+    return { status: 'blocked' as const, photoUrls: [] as string[], canOpen: false };
   }
 
   let photoStorageIds = listing.mediaStorageIds ?? [];
@@ -115,16 +123,22 @@ export const myFavoritesPaged = query({
       .withIndex('by_player_savedAt', (q) => q.eq('playerId', player._id))
       .order('desc')
       .paginate(args.paginationOpts);
-    const page = await Promise.all(result.page.map(async (f) => ({
-      id: f._id,
-      listingId: f.listingGameId,
-      vehicleId: f.vehicleGameId,
-      playerId: f.playerId,
-      title: f.title,
-      priceAtSave: f.priceAtSave,
-      savedAt: iso(f.savedAt),
-      ...(await favoriteListingDetails(ctx, f.listingGameId)),
-    })));
+    const page = await Promise.all(result.page.map(async (f) => {
+      const alert = await ctx.db.query('priceAlerts')
+        .withIndex('by_player_listing', q => q.eq('playerId', player._id).eq('listingGameId', f.listingGameId))
+        .order('desc').first();
+      return {
+        id: f._id,
+        listingId: f.listingGameId,
+        vehicleId: f.vehicleGameId,
+        playerId: f.playerId,
+        title: f.title,
+        priceAtSave: f.priceAtSave,
+        savedAt: iso(f.savedAt),
+        priceAlert: alert ? { active: alert.active, targetPrice: alert.targetPrice } : undefined,
+        ...(await favoriteListingDetails(ctx, f.listingGameId, player._id)),
+      };
+    }));
     return { ...result, page };
   },
 });

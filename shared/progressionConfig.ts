@@ -4,13 +4,15 @@ export const LATE_LEVEL_BASE_XP = 600;
 export const LATE_LEVEL_XP_SLOPE = 55;
 
 export const XP_REWARDS = {
-  purchase: 260,
-  sale: 340,
-  first_sale: 300,
+  purchase: 180,
+  sale: 280,
+  first_sale: 150,
   inspection: 40,
   sales_milestone: 500,
   achievement: 200,
 } as const;
+
+export const FIRST_TRADE_ACHIEVEMENT_XP = 100;
 
 export const MAX_MARKET_VALUE_XP_BONUS = 100;
 

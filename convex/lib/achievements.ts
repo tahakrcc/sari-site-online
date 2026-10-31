@@ -4,6 +4,7 @@ import { xpRewards, levelUpBonus } from './leveling';
 import { recordWeeklyActivity } from './weeklyLeaderboard';
 import { applyXpAndPatch } from './playerXp';
 import { insertNotification } from './commonCounters';
+import { FIRST_TRADE_ACHIEVEMENT_XP } from '../../shared/progressionConfig';
 
 const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
 
@@ -23,8 +24,8 @@ type PlayerStats = {
 
 // Sunucuda otomatik açılan başarımlar. Her biri açılınca XP + nakit ödül verir.
 export const ACHIEVEMENTS: { id: string; title: string; description: string; reward: number; xp?: number; when: (p: PlayerStats) => boolean }[] = [
-  { id: 'first-purchase', title: 'İlk Anahtar', description: 'İlk aracını satın aldın.', reward: 100_000, when: (p) => p.purchaseCount >= 1 },
-  { id: 'first-sale', title: 'İlk Satış', description: 'İlk aracını sattın.', reward: 150_000, when: (p) => p.saleCount >= 1 },
+  { id: 'first-purchase', title: 'İlk Anahtar', description: 'İlk aracını satın aldın.', reward: 100_000, xp: FIRST_TRADE_ACHIEVEMENT_XP, when: (p) => p.purchaseCount >= 1 },
+  { id: 'first-sale', title: 'İlk Satış', description: 'İlk aracını sattın.', reward: 150_000, xp: FIRST_TRADE_ACHIEVEMENT_XP, when: (p) => p.saleCount >= 1 },
   { id: 'ten-sales', title: 'Piyasa Isındı', description: '10 başarılı satış yaptın.', reward: 400_000, when: (p) => p.successfulSaleCount >= 10 },
   { id: 'trusted-seller', title: 'Güvenilir Satıcı', description: '4.5 üzeri itibar puanına ulaştın.', reward: 300_000, when: (p) => p.reputationReviewCount >= 1 && p.reputationRating >= 4.5 },
   { id: 'market-veteran', title: 'Pazar Ustası', description: '25 başarılı satışa ulaştın.', reward: 750_000, when: (p) => p.successfulSaleCount >= 25 },

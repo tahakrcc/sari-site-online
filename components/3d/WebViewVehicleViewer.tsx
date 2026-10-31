@@ -1,6 +1,6 @@
+import { CachedModelWebView } from './CachedModelWebView';
 import { useMemo } from 'react';
 import { View, StyleSheet, ActivityIndicator } from 'react-native';
-import { WebView } from 'react-native-webview';
 import { colors } from '@/constants/theme';
 import { escapeHtmlAttribute, isAllowedInlineNavigation, safeCssColor } from './webViewSecurity';
 import { MODEL_VIEWER_SCRIPT } from './generated/webViewVendorScripts';
@@ -40,15 +40,21 @@ function buildHtml(glbUrl: string, bg: string): string {
   camera-orbit="-30deg 75deg auto"
   touch-action="pan-y"
 ></model-viewer>
+<script>
+  const viewer = document.querySelector('model-viewer');
+  viewer.addEventListener('load', () => window.ReactNativeWebView?.postMessage('model-ready'));
+  viewer.addEventListener('error', () => window.ReactNativeWebView?.postMessage('model-error'));
+</script>
 </body></html>`;
 }
 
 type Props = {
   glbUrl?: string;
   backgroundColor?: string;
+  onLoadState?: (ready: boolean) => void;
 };
 
-export function WebViewVehicleViewer({ glbUrl, backgroundColor = '#E9EBEE' }: Props) {
+export function WebViewVehicleViewer({ glbUrl, backgroundColor = '#E9EBEE', onLoadState }: Props) {
   const html = useMemo(() => (glbUrl ? buildHtml(glbUrl, backgroundColor) : null), [glbUrl, backgroundColor]);
 
   if (!html) {
@@ -60,10 +66,12 @@ export function WebViewVehicleViewer({ glbUrl, backgroundColor = '#E9EBEE' }: Pr
   }
 
   return (
-    <WebView
+    <CachedModelWebView modelUrls={[glbUrl]}
       originWhitelist={['about:blank']}
       source={{ html }}
       onShouldStartLoadWithRequest={({ url }) => isAllowedInlineNavigation(url)}
+      onMessage={event => { if (event.nativeEvent.data === 'model-ready') onLoadState?.(true); if (event.nativeEvent.data === 'model-error') onLoadState?.(false); }}
+      onError={() => onLoadState?.(false)}
       style={{ flex: 1, backgroundColor }}
       scrollEnabled={false}
       bounces={false}

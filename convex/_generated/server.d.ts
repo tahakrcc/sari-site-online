@@ -35,6 +35,7 @@ type Env = {
   readonly ADMIN_PORTAL_PASSWORD_HASH: string | undefined;
   readonly ADMIN_PORTAL_USERNAME: string | undefined;
   readonly ADMOB_SSV_AD_UNIT_ID: string | undefined;
+  readonly ADMOB_SSV_AD_UNIT_ID_IOS: string | undefined;
   readonly ADMOB_SSV_REWARD_AMOUNT: string | undefined;
   readonly ADMOB_SSV_REWARD_ITEM: string | undefined;
   readonly APPLE_APP_ID: string | undefined;

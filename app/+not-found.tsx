@@ -1,18 +1,19 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { Link, Stack } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { colors, radius, spacing } from '@/constants/theme';
 
 export default function NotFoundScreen() {
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <Stack.Screen options={{ title: 'Sayfa bulunamadı' }} />
       <Text style={styles.code}>404</Text>
       <Text style={styles.title}>Bu sayfa bulunamadı.</Text>
       <Text style={styles.description}>Bağlantı eski bir uygulama sürümüne ait olabilir.</Text>
       <Link href="/" style={styles.link}>Ana sayfaya dön</Link>
-    </View>
+    </ScreenSafeArea>
   );
 }
 

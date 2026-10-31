@@ -1,7 +1,9 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 import { localAsset } from '@/lib/localAsset';
 
 import { useSafeRouter } from '@/lib/navigation';
+import { type Href } from 'expo-router';
 import { FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
@@ -12,53 +14,19 @@ import { colors, radius, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
-import { usePlayerGalleries } from '@/hooks/api';
+import { usePublicProfile } from '@/hooks/api';
 import { useCollectibleVehicles } from '@/hooks/useMarketData';
 import { Listing } from '@/types/market';
 import { Vehicle, VehicleRarity } from '@/types/vehicle';
 
-type GallerySummary = ReturnType<typeof usePlayerGalleries>[number];
+type GallerySummary = { ownerId: string; name: string };
 
 export default function CollectionsScreen() {
   const router = useSafeRouter();
   const vehicles = useCollectibleVehicles();
-  const vehicleIds = vehicles.map(v => v.id);
-  const listingsQuery = useQuery(api.listings.activeByVehicleIds, vehicleIds.length > 0 ? { gameIds: vehicleIds } : 'skip');
-  const listings = (listingsQuery ?? []) as unknown as Listing[];
-  const galleries = usePlayerGalleries();
-
-  const openOwner = (vehicle: Vehicle, gallery?: GallerySummary) => {
-    if (gallery) return router.push(`/gallery/${gallery.ownerId}`);
-    if (vehicle.currentOwner.type === 'player') return router.push(`/player/${vehicle.currentOwner.id}`);
-    router.push(`/vehicle/${vehicle.id}`);
-  };
-
-  const renderVehicle = ({ item: vehicle }: { item: Vehicle }) => {
-    const listing = listings.find((candidate) => candidate.vehicleId === vehicle.id);
-    const ownerGallery = galleries.find((gallery) => gallery.ownerId === vehicle.currentOwner.id);
-    const sellerGallery = listing
-      ? galleries.find((gallery) => gallery.ownerId === (listing.listedByGalleryId ?? listing.sellerId))
-      : undefined;
-    const displayGallery = sellerGallery ?? ownerGallery;
-
-    return (
-      <CollectionCard
-        gallery={displayGallery}
-        listing={listing}
-        onOpen={() => {
-          if (listing) return router.push(`/listing/${listing.id}`);
-          if (displayGallery) return router.push(`/gallery/${displayGallery.ownerId}`);
-          if (vehicle.currentOwner.type === 'player') return router.push(`/player/${vehicle.currentOwner.id}`);
-          router.push(`/vehicle/${vehicle.id}`);
-        }}
-        onOpenOwner={() => openOwner(vehicle, ownerGallery)}
-        vehicle={vehicle}
-      />
-    );
-  };
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Nadir Araçlar" compact onBack={() => router.back()} />
       <View style={styles.intro}>
         <AppIcon name="rare" size={22} color={colors.primaryDark} />
@@ -68,17 +36,53 @@ export default function CollectionsScreen() {
         </View>
         <Text style={styles.count}>{vehicles.length}</Text>
       </View>
+      <Pressable onPress={() => router.push('/tk-shop' as Href)} style={{ marginHorizontal: 16, marginTop: 12, padding: 12, borderRadius: 8, backgroundColor: '#173A32' }}>
+        <Text style={{ color: '#FFE2A0', fontWeight: '900', textAlign: 'center' }}>TK Jetonu Koleksiyon Mağazası ›</Text>
+      </Pressable>
       <FlatList
         contentContainerStyle={styles.content}
         data={vehicles}
         initialNumToRender={4}
         keyExtractor={(vehicle) => vehicle.id}
-        renderItem={renderVehicle}
+        renderItem={({ item }) => <CollectionRow vehicle={item} />}
         showsVerticalScrollIndicator={false}
         windowSize={5}
         ListEmptyComponent={<View style={styles.empty}><AppIcon name="rare" size={30} color={colors.subtle} /><Text style={styles.emptyTitle}>Koleksiyon aracı bulunmuyor</Text><Text style={styles.emptyText}>Admin tarafından oluşturulan nadir ve tekil araçlar burada görünür.</Text></View>}
       />
-    </View>
+    </ScreenSafeArea>
+  );
+}
+
+function CollectionRow({ vehicle }: { vehicle: Vehicle }) {
+  const router = useSafeRouter();
+  const ownerProfile = usePublicProfile(vehicle.currentOwner.type === 'player' ? vehicle.currentOwner.id : undefined);
+  const openOwner = (vehicle: Vehicle, gallery?: GallerySummary) => {
+    if (gallery) return router.push(`/gallery/${gallery.ownerId}`);
+    if (vehicle.currentOwner.type === 'player') return router.push(`/player/${vehicle.currentOwner.id}`);
+    router.push(`/vehicle/${vehicle.id}`);
+  };
+
+  const listings = useQuery(api.listings.activeByVehicleIds, { gameIds: [vehicle.id] });
+  const listing = (listings?.[0] ?? undefined) as Listing | undefined;
+  const ownerGallery = ownerProfile?.gallery ? { ownerId: ownerProfile.id, name: ownerProfile.gallery.name } : undefined;
+  const sellerGallery = listing?.galleryName
+    ? { ownerId: listing.listedByGalleryId ?? listing.sellerId, name: listing.galleryName }
+    : undefined;
+  const displayGallery = sellerGallery ?? ownerGallery;
+
+  return (
+    <CollectionCard
+      gallery={displayGallery}
+      listing={listing}
+      onOpen={() => {
+        if (listing) return router.push(`/listing/${listing.id}`);
+        if (displayGallery) return router.push(`/gallery/${displayGallery.ownerId}`);
+        if (vehicle.currentOwner.type === 'player') return router.push(`/player/${vehicle.currentOwner.id}`);
+        router.push(`/vehicle/${vehicle.id}`);
+      }}
+      onOpenOwner={() => openOwner(vehicle, ownerGallery)}
+      vehicle={vehicle}
+    />
   );
 }
 
@@ -111,7 +115,7 @@ function CollectionCard({ vehicle, listing, gallery, onOpen, onOpenOwner }: {
       <View style={styles.copy}>
         <Pressable accessibilityLabel={`${vehicle.brand} ${vehicle.model} bilgisinden ${action}`} onPress={onOpen}>
           <Text numberOfLines={1} style={styles.title}>{vehicle.brand} {vehicle.model}{vehicle.specialName ? ` ${vehicle.specialName}` : ''}</Text>
-          <Text style={styles.trim}>{vehicle.year} · {vehicle.trim}</Text>
+          <Text style={styles.trim}>{vehicle.collectibleOnly ? 'Numaralı koleksiyon aracı' : `${vehicle.year} · ${vehicle.trim}`}</Text>
           <Text style={styles.serial}>{vehicle.serialNumber ?? 'ÖZEL SERİ'}</Text>
         </Pressable>
 
@@ -126,7 +130,7 @@ function CollectionCard({ vehicle, listing, gallery, onOpen, onOpenOwner }: {
         </Pressable>
 
         {sellerGalleryLabel(listing, gallery) ? <Text numberOfLines={1} style={styles.sellerGallery}>{sellerGalleryLabel(listing, gallery)}</Text> : null}
-        <Text style={styles.price}>{formatPrice(listing?.price ?? vehicle.lastSalePrice)}</Text>
+        {!vehicle.collectibleOnly ? <Text style={styles.price}>{formatPrice(listing?.price ?? vehicle.marketValue)}</Text> : null}
         <Pressable accessibilityLabel={primaryLabel} onPress={onOpen} style={({ pressed }) => [styles.actionRow, pressed && styles.actionPressed]}><Text style={styles.actionText}>{action}</Text><AppIcon name="right" size={13} color={colors.brandBlue} /></Pressable>
       </View>
     </View>

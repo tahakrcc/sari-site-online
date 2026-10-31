@@ -1,6 +1,6 @@
 # Release, rollback ve secret runbook
 
-1. Deployment guard ile tam Convex hedefini sınıflandır; önce staging/dev. Migration/index backfill durumunu kontrol et, bounded backfill tamamlanmadan istemciyi açma.
+1. Deployment guard ile tam Convex hedefini sınıflandır; önce staging/dev. Yeni indeksler için [30 Eylül indeks geçişindeki](INDEX_ROLLOUT_2026-09-30.md) iki aşamayı ve migration/backfill durumunu kontrol et; bounded backfill tamamlanmadan istemciyi açma.
 2. Test/typecheck/scale, admin build ve release readiness sonrası App Store/Play sandbox purchase-refund-finalization, AdMob SSV ve Expo push ticket/receipt testi yap.
 3. İlk owner immutable kimlikle provision edilir; owner hemen TOTP + recovery kodlarını doğrular. Admin web yalnız local veya erişim kontrollü bilinmeyen domain üzerinde tutulur; public admin deployment yayınlanmaz.
 4. Staging soak sonrası Convex production deploy; ardından mağaza binary rollout’unu küçük yüzdeyle başlat. Convex Logs, operational health, IAP finalization ve push failures izlenir.

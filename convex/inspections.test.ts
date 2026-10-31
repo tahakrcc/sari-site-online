@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
 
-import { api } from './_generated/api';
+import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import schema from './schema';
 import { INSPECTION_DURATION_MS, INSPECTION_REPORT_VALIDITY_MS } from '../shared/inspection';
@@ -45,8 +45,10 @@ async function setup() {
   const ids = await t.run(async (ctx) => {
     const buyerUserId = await ctx.db.insert('users', {});
     const otherUserId = await ctx.db.insert('users', {});
+    const adminUserId = await ctx.db.insert('users', {});
     const buyerId = await ctx.db.insert('players', playerDocument(buyerUserId, 'Alıcı'));
-    await ctx.db.insert('players', playerDocument(otherUserId, 'Diğer'));
+    const sellerId = await ctx.db.insert('players', playerDocument(otherUserId, 'Diğer'));
+    const adminId = await ctx.db.insert('players', { ...playerDocument(adminUserId, 'Yönetici'), role: 'owner' as const });
     await ctx.db.insert('vehicles', {
       gameId: 'SSO-INSP-0001',
       brand: 'Test',
@@ -97,7 +99,9 @@ async function setup() {
       postedAtLabel: 'Bugün',
       publishedAt: Date.now(),
     });
-    return { buyerUserId, otherUserId, buyerId, listingId };
+    await ctx.db.insert('inspectionPermissions', { listingGameId: 'listing-inspection-1', buyerId, sellerId: adminId,
+      status: 'approved', updatedAt: Date.now() });
+    return { buyerUserId, otherUserId, buyerId, sellerId, listingId };
   });
   return {
     t,
@@ -110,8 +114,236 @@ async function setup() {
 afterEach(() => vi.useRealTimers());
 
 describe('ekspertiz tamamlama akışı', () => {
-  it('ilan işlem sırasında kapansa da raporu üretir ve ücreti yalnızca bir kez düşer', async () => {
+  it('oyuncu satıcı izin vermeden ekspertiz başlamaz; ret ve onay sohbette ayrı işler', async () => {
+    const { t, buyer, other, buyerId, sellerId, listingId } = await setup();
+    await t.run(async ctx => {
+      await ctx.db.patch(listingId, { sellerType: 'player', sellerId, sellerName: 'Diğer' });
+      const permission = await ctx.db.query('inspectionPermissions').withIndex('by_listing_buyer', q => q.eq('listingGameId', 'listing-inspection-1').eq('buyerId', buyerId)).unique();
+      if (permission) await ctx.db.delete(permission._id);
+    });
+    const threadId = await buyer.mutation(api.messaging.ensureThread, { otherPlayerId: sellerId, listingGameId: 'listing-inspection-1' });
+    expect(await buyer.query(api.inspections.permissionForListing, { listingGameId: 'listing-inspection-1' })).toBe('not_requested');
+    await expect(buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' })).rejects.toThrow('satıcının onayını');
+    await expect(other.mutation(api.messaging.sendPreset, { threadId, presetId: 'inspection_allowed', listingGameId: 'listing-inspection-1' })).rejects.toThrow('Yanıtlanacak');
+
+    await buyer.mutation(api.messaging.sendPreset, { threadId, presetId: 'inspection_request', listingGameId: 'listing-inspection-1' });
+    expect(await other.query(api.inspections.permissionForListing, { listingGameId: 'listing-inspection-1', buyerId })).toBe('pending');
+    const sellerNotification = await t.run(ctx => ctx.db.query('notifications')
+      .withIndex('by_player', q => q.eq('playerId', sellerId)).order('desc').first());
+    expect(sellerNotification?.title).toBe('Ekspertiz izni istendi');
+    expect(sellerNotification?.targetPath).toBe(`/conversation/${buyerId}?listingId=listing-inspection-1`);
+    await other.mutation(api.messaging.sendPreset, { threadId, presetId: 'inspection_denied', listingGameId: 'listing-inspection-1' });
+    expect(await buyer.query(api.inspections.permissionForListing, { listingGameId: 'listing-inspection-1' })).toBe('denied');
+    await expect(buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' })).rejects.toThrow('izin vermedi');
+
+    await buyer.mutation(api.messaging.sendPreset, { threadId, presetId: 'inspection_request', listingGameId: 'listing-inspection-1' });
+    await other.mutation(api.messaging.sendPreset, { threadId, presetId: 'inspection_allowed', listingGameId: 'listing-inspection-1' });
+    expect(await buyer.query(api.inspections.permissionForListing, { listingGameId: 'listing-inspection-1' })).toBe('approved');
+    expect((await buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' })).requestId).not.toBeNull();
+  });
+
+  it('satıcı onayı tamamlama öncesi geçersizleşirse ücret almaz ve rapor üretmez', async () => {
+    const { t, buyer, other, buyerId, sellerId, listingId } = await setup();
+    await t.run(async ctx => {
+      await ctx.db.patch(listingId, { sellerType: 'player', sellerId, sellerName: 'Diğer' });
+      const permission = await ctx.db.query('inspectionPermissions').withIndex('by_listing_buyer', q => q.eq('listingGameId', 'listing-inspection-1').eq('buyerId', buyerId)).unique();
+      if (permission) await ctx.db.delete(permission._id);
+      const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', 'SSO-INSP-0001')).unique();
+      await ctx.db.patch(vehicle!._id, { ownerType: 'player', ownerId: sellerId, ownerName: 'Diğer' });
+    });
+    const threadId = await buyer.mutation(api.messaging.ensureThread, { otherPlayerId: sellerId, listingGameId: 'listing-inspection-1' });
+    await buyer.mutation(api.messaging.sendPreset, { threadId, presetId: 'inspection_request', listingGameId: 'listing-inspection-1' });
+    await other.mutation(api.messaging.sendPreset, { threadId, presetId: 'inspection_allowed', listingGameId: 'listing-inspection-1' });
+    const request = await buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' });
+    await t.run(async ctx => {
+      const permission = await ctx.db.query('inspectionPermissions')
+        .withIndex('by_listing_buyer', q => q.eq('listingGameId', 'listing-inspection-1').eq('buyerId', buyerId)).unique();
+      await ctx.db.patch(permission!._id, { status: 'denied' });
+    });
+    vi.setSystemTime(request.readyAt);
+    await t.mutation(internal.inspections.completeScheduled, { requestId: request.requestId! });
+    expect((await t.run(ctx => ctx.db.get(buyerId)))?.balance).toBe(100_000);
+    expect(await buyer.query(api.inspections.myInspectionForListing, { listingGameId: 'listing-inspection-1' })).toBeNull();
+    expect(await buyer.query(api.inspections.myPendingForListing, { listingGameId: 'listing-inspection-1' })).toBeNull();
+  });
+
+  it('istemci kapanmışken zamanlanan iş raporu tek kez tamamlar ve yeniden açınca görünür', async () => {
+    const { t, buyer, buyerId } = await setup();
+    const request = await buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' });
+    expect(request.requestId).not.toBeNull();
+    await t.run(async (ctx) => {
+      const jobs = await ctx.db.system.query('_scheduled_functions').collect();
+      expect(jobs.some((job) => job.name === 'inspections:completeScheduled' && job.args[0].requestId === request.requestId)).toBe(true);
+    });
+    await vi.advanceTimersByTimeAsync(INSPECTION_DURATION_MS);
+    await t.finishInProgressScheduledFunctions();
+    const report = await buyer.query(api.inspections.myInspectionForListing, { listingGameId: 'listing-inspection-1' });
+    expect(report?.fee).toBe(7_500);
+    expect(await buyer.query(api.inspections.myPendingForListing, { listingGameId: 'listing-inspection-1' })).toBeNull();
+    await t.mutation(internal.inspections.completeScheduled, { requestId: request.requestId! });
+    expect(await buyer.mutation(api.inspections.runInspection, { listingGameId: 'listing-inspection-1', requestId: request.requestId! })).toBe(report?.id);
+    expect((await t.run(ctx => ctx.db.get(buyerId)))?.balance).toBe(92_500);
+  });
+
+  it('beklerken kapanan ilan sunucu zamanlayıcısında ücretsiz iptal olur', async () => {
     const { t, buyer, buyerId, listingId } = await setup();
+    const request = await buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' });
+    await t.run(ctx => ctx.db.patch(listingId, { status: 'closed' }));
+    vi.setSystemTime(request.readyAt);
+    await t.mutation(internal.inspections.completeScheduled, { requestId: request.requestId! });
+    expect((await t.run(ctx => ctx.db.get(buyerId)))?.balance).toBe(100_000);
+    expect(await buyer.query(api.inspections.myPendingForListing, { listingGameId: 'listing-inspection-1' })).toBeNull();
+    expect(await buyer.query(api.inspections.myInspectionForListing, { listingGameId: 'listing-inspection-1' })).toBeNull();
+  });
+
+  async function paidReport() {
+    const state = await setup();
+    const request = await state.buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' });
+    vi.setSystemTime(request.readyAt);
+    const reportId = await state.buyer.mutation(api.inspections.runInspection, { listingGameId: 'listing-inspection-1', requestId: request.requestId! });
+    return { ...state, reportId, inspectedAt: Date.now() };
+  }
+
+  it.each(['active', 'closed'] as const)('eski ücretli raporun kalan hakkını korur: %s ilan', async status => {
+    const { t, buyer, buyerId, listingId, reportId, inspectedAt } = await paidReport();
+    await t.run(async ctx => {
+      await ctx.db.patch(reportId, { conditionFingerprint: undefined, expired: undefined });
+      await ctx.db.patch(listingId, { status });
+    });
+    vi.setSystemTime(inspectedAt + 1000);
+    const report = await buyer.query(api.inspections.myInspectionForListing, { listingGameId: 'listing-inspection-1' });
+    expect(report?.expiresAt).toBe(inspectedAt + INSPECTION_REPORT_VALIDITY_MS);
+    expect((await buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' })).requestId).toBeNull();
+    expect(await buyer.mutation(api.inspections.runInspection, { listingGameId: 'listing-inspection-1' })).toBe(reportId);
+    expect((await t.run(ctx => ctx.db.get(buyerId)))?.balance).toBe(92_500);
+    vi.setSystemTime(inspectedAt + INSPECTION_REPORT_VALIDITY_MS);
+    expect((await buyer.query(api.inspections.myInspectionForListing, { listingGameId: 'listing-inspection-1' }))!.expiresAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  it.each(['snapshot', 'accident', 'maintenance'] as const)('gerçek değişim olan eski raporu geçerli saymaz: %s', async change => {
+    const { t, buyer, reportId, inspectedAt } = await paidReport();
+    await t.run(async ctx => {
+      await ctx.db.patch(reportId, { conditionFingerprint: undefined });
+      if (change === 'snapshot') {
+        const condition = await ctx.db.query('vehicleConditions').withIndex('by_vehicle', q => q.eq('vehicleGameId', 'SSO-INSP-0001')).unique();
+        await ctx.db.patch(condition!._id, { enginePercent: condition!.enginePercent - 1 });
+      } else {
+        await ctx.db.insert('vehicleEvents', { vehicleGameId: 'SSO-INSP-0001', type: change, title: 'Değişim', description: 'Değişim', createdAt: inspectedAt + 1 });
+      }
+    });
+    expect((await buyer.query(api.inspections.myInspectionForListing, { listingGameId: 'listing-inspection-1' }))?.expiresAt).toBe(0);
+  });
+
+  it.each([false, true])('hurda fiyatı raporu geçersiz kılmaz; eski fingerprint=%s', async oldFingerprint => {
+    const { t, buyer, reportId, inspectedAt } = await paidReport();
+    await t.run(async ctx => {
+      const condition = await ctx.db.query('vehicleConditions').withIndex('by_vehicle', q => q.eq('vehicleGameId', 'SSO-INSP-0001')).unique();
+      if (oldFingerprint) {
+        const { _id, _creationTime, vehicleGameId, ...state } = condition!;
+        await ctx.db.patch(reportId, { conditionFingerprint: JSON.stringify(Object.entries({ ...state, scrapOffer: 100 }).sort(([a], [b]) => a.localeCompare(b))) });
+      }
+      await ctx.db.patch(condition!._id, { scrapOffer: 200 });
+    });
+    expect((await buyer.query(api.inspections.myInspectionForListing, { listingGameId: 'listing-inspection-1' }))?.expiresAt).toBe(inspectedAt + INSPECTION_REPORT_VALIDITY_MS);
+  });
+
+  it('başlatma kaydı olmadan bekleme atlanamaz', async () => {
+    const { t, buyer, buyerId } = await setup();
+    await expect(buyer.mutation(api.inspections.runInspection, { listingGameId: 'listing-inspection-1' })).rejects.toThrow('önce ekspertizi başlatın');
+    expect((await t.run(ctx => ctx.db.get(buyerId)))?.balance).toBe(100_000);
+  });
+
+  it('beklerken kapanan ilana ücret veya rapor yazmaz', async () => {
+    const { t, buyer, buyerId, listingId } = await setup();
+    const request = await buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' });
+    vi.setSystemTime(request.readyAt);
+    await t.run(ctx => ctx.db.patch(listingId, { status: 'closed' }));
+    await expect(buyer.mutation(api.inspections.runInspection, { listingGameId: 'listing-inspection-1', requestId: request.requestId! })).rejects.toThrow('ücreti alınmadı');
+    await expect(buyer.mutation(api.inspections.runInspection, { listingGameId: 'listing-inspection-1', requestId: request.requestId! })).rejects.toMatchObject({ data: { code: 'INSPECTION_CANCELLED' } });
+    expect((await t.run(ctx => ctx.db.get(buyerId)))?.balance).toBe(100_000);
+    expect(await buyer.query(api.inspections.myInspectionForListing, { listingGameId: 'listing-inspection-1' })).toBeNull();
+  });
+
+  it('satıcı ücretli raporu paylaşabilir; hasar değişince paylaşım ve kişisel rapor geçersizleşir', async () => {
+    const { t, buyer, buyerId, listingId } = await setup();
+    await t.run(async ctx => {
+      const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', 'SSO-INSP-0001')).unique();
+      await ctx.db.patch(vehicle!._id, { ownerId: buyerId, ownerType: 'player' });
+      await ctx.db.patch(listingId, { sellerId: buyerId, sellerType: 'player' });
+    });
+    await expect(buyer.mutation(api.listings.setInspectionShared, { gameId: 'listing-inspection-1', shared: true })).rejects.toThrow('satın alın');
+    const request = await buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' });
+    vi.setSystemTime(request.readyAt);
+    const reportId = await buyer.mutation(api.inspections.runInspection, { listingGameId: 'listing-inspection-1', requestId: request.requestId! });
+    await buyer.mutation(api.listings.setInspectionShared, { gameId: 'listing-inspection-1', shared: true });
+    expect(await t.query(api.inspections.sharedForListing, { listingGameId: 'listing-inspection-1', now: Date.now() })).not.toBeNull();
+    await t.run(ctx => ctx.db.patch(reportId, { expired: undefined }));
+    expect(await t.query(api.inspections.sharedForListing, { listingGameId: 'listing-inspection-1', now: Date.now() })).toBeNull();
+    await t.run(ctx => ctx.db.patch(reportId, { expired: false }));
+    expect(await t.query(api.inspections.sharedForListing, { listingGameId: 'listing-inspection-1' })).toBeNull();
+    const report = await t.run(ctx => ctx.db.get(reportId));
+    vi.setSystemTime(report!.inspectedAt + INSPECTION_REPORT_VALIDITY_MS + 1);
+    expect(await t.query(api.inspections.sharedForListing, { listingGameId: 'listing-inspection-1' })).toBeNull();
+    vi.setSystemTime(report!.inspectedAt);
+    await t.run(async ctx => {
+      const condition = await ctx.db.query('vehicleConditions').withIndex('by_vehicle', q => q.eq('vehicleGameId', 'SSO-INSP-0001')).unique();
+      await ctx.db.patch(condition!._id, { damageVersion: 1 });
+    });
+    expect(await t.query(api.inspections.sharedForListing, { listingGameId: 'listing-inspection-1', now: Date.now() })).toBeNull();
+    expect((await buyer.query(api.inspections.myInspectionForListing, { listingGameId: 'listing-inspection-1' }))?.expiresAt).toBe(0);
+    await expect(buyer.mutation(api.listings.setInspectionShared, { gameId: 'listing-inspection-1', shared: true })).rejects.toThrow('satın alın');
+  });
+
+  it('kalıcı hurda kaydı eski sahiplik dizisinden bağımsız rapora eklenir', async () => {
+    const { t, buyer } = await setup();
+    await t.run(async ctx => {
+      const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', 'SSO-INSP-0001')).unique();
+      await ctx.db.patch(vehicle!._id, { availability: { hasScrapHistory: true, hasUnrepairedDamage: false, partsOnly: false, updatedAt: Date.now() } });
+    });
+    const request = await buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' });
+    vi.setSystemTime(request.readyAt);
+    await buyer.mutation(api.inspections.runInspection, { listingGameId: 'listing-inspection-1', requestId: request.requestId! });
+    expect((await buyer.query(api.inspections.myInspectionForListing, { listingGameId: 'listing-inspection-1' }))?.condition.scrapNote).toContain('hurdalık geçmişine');
+  });
+
+  it('araç maliyetini yalnız mevcut sahibi görür', async () => {
+    const { t, buyer, buyerId, other } = await setup();
+    await t.run(async ctx => {
+      const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', 'SSO-INSP-0001')).unique();
+      await ctx.db.patch(vehicle!._id, { ownerId: buyerId, ownerType: 'player' });
+    });
+    expect((await buyer.query(api.vehicles.get, { gameId: 'SSO-INSP-0001' }))?.lastSalePrice).toBe(1_000_000);
+    expect((await other.query(api.vehicles.get, { gameId: 'SSO-INSP-0001' }))?.lastSalePrice).toBe(0);
+    expect((await t.query(api.vehicles.get, { gameId: 'SSO-INSP-0001' }))?.ownershipHistory).toEqual([]);
+  });
+
+  it('eski sahip güncel hasar ve onarım bilgisini alamaz', async () => {
+    const { t, buyer, buyerId } = await setup();
+    await t.run(async ctx => {
+      await ctx.db.insert('vehicleEvents', { vehicleGameId: 'SSO-INSP-0001', playerId: buyerId, type: 'accident', title: 'Kaza', description: 'Hasar', createdAt: Date.now() });
+    });
+    const result = await buyer.query(api.vehicles.myVehicleEventsPaged, { paginationOpts: { cursor: null, numItems: 10 } });
+    expect(result.page).toEqual([]);
+    expect((await buyer.query(api.vehicles.eventsPaged, { vehicleGameId: 'SSO-INSP-0001', paginationOpts: { cursor: null, numItems: 10 } })).page).toEqual([]);
+  });
+
+  it('raporun süresi sunucuda biter, yenilenen raporu eski zamanlayıcı kapatamaz', async () => {
+    const { t, buyer } = await setup();
+    const request = await buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' });
+    vi.setSystemTime(request.readyAt);
+    const id = await buyer.mutation(api.inspections.runInspection, { listingGameId: 'listing-inspection-1', requestId: request.requestId! });
+    const oldTime = Date.now();
+    vi.setSystemTime(oldTime + INSPECTION_REPORT_VALIDITY_MS);
+    await t.mutation(internal.inspections.expireReport, { reportId: id, inspectedAt: oldTime });
+    expect((await t.run(ctx => ctx.db.get(id)))?.expired).toBe(true);
+    const next = await buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' });
+    vi.setSystemTime(next.readyAt);
+    await buyer.mutation(api.inspections.runInspection, { listingGameId: 'listing-inspection-1', requestId: next.requestId! });
+    await t.mutation(internal.inspections.expireReport, { reportId: id, inspectedAt: oldTime });
+    expect((await t.run(ctx => ctx.db.get(id)))?.expired).toBe(false);
+  });
+  it('aktif ilan için ücreti yalnızca bir kez düşer', async () => {
+    const { t, buyer, buyerId } = await setup();
     const request = await buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' });
     expect(request.requestId).not.toBeNull();
     expect((await t.run((ctx) => ctx.db.get(buyerId)))?.balance).toBe(100_000);
@@ -122,7 +354,6 @@ describe('ekspertiz tamamlama akışı', () => {
     })).rejects.toThrow('henüz tamamlanmadı');
 
     vi.setSystemTime(request.readyAt);
-    await t.run((ctx) => ctx.db.patch(listingId, { status: 'closed' }));
     const completed = await Promise.all([
       buyer.mutation(api.inspections.runInspection, { listingGameId: 'listing-inspection-1', requestId: request.requestId! }),
       buyer.mutation(api.inspections.runInspection, { listingGameId: 'listing-inspection-1', requestId: request.requestId! }),

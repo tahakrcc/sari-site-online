@@ -1,8 +1,8 @@
+import type { GalleryBuildingState } from '@/shared/galleryBuilding';
 import { Suspense } from 'react';
 import { Canvas } from '@react-three/fiber/native';
 import { OrbitControls } from '@react-three/drei/native';
 
-import { StudioEnvironment } from '@/components/3d/StudioEnvironment';
 import { GalleryBuilding } from '@/components/3d/GalleryBuilding';
 import { VehicleModel } from '@/components/3d/VehicleModel';
 import { vehicleModelSlug, vehicleModelYaw, GALLERY_CAR_HEADING } from '@/data/catalog';
@@ -18,6 +18,7 @@ export type GallerySceneVehicle = {
 };
 
 export type GallerySceneProps = {
+  buildingState?: GalleryBuildingState;
   isFocused: boolean;
   lowPower3D: boolean;
   tier: 1 | 2 | 3;
@@ -34,6 +35,7 @@ export type GallerySceneProps = {
 // of Three.js" uyarısı + ~1.78MB bundan). Native ekran bunun yerine WebViewGalleryViewer
 // kullanır ve bu bileşeni RENDER ETMEZ (yalnızca Platform.OS==='web' dalında çağrılır).
 export function GalleryScene({
+  buildingState,
   isFocused,
   lowPower3D,
   tier,
@@ -52,7 +54,7 @@ export function GalleryScene({
       <ambientLight intensity={0.5} />
       <directionalLight position={[5, 10, 5]} intensity={1.5} />
       <Suspense fallback={null}>
-        <GalleryBuilding tier={tier} name={name} monogram={monogram} customizationIds={customizationIds} />
+        <GalleryBuilding buildingState={buildingState} tier={tier} name={name} monogram={monogram} customizationIds={customizationIds} />
 
         {stagedShowcase.map((v, i) => {
           const source = showcaseSources[i];
@@ -69,7 +71,7 @@ export function GalleryScene({
           );
         })}
 
-        <StudioEnvironment />
+
       </Suspense>
       <OrbitControls
         enableZoom={false}

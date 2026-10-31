@@ -66,6 +66,85 @@ function vehicleDocument(gameId: string, playerId: Id<'players'>, archived = fal
 }
 
 describe('vehicle ownership summary', () => {
+  test('admin_tk can keep buying after ordinary garage limit while other admins cannot', async () => {
+    const t = convexTest(schema, modules);
+    const { ownerUserId, otherUserId } = await t.run(async ctx => {
+      const ownerUserId = await ctx.db.insert('users', {});
+      const ownerPlayerId = await ctx.db.insert('players', {
+        ...playerDocument(ownerUserId), role: 'owner', username: 'admin_tk',
+      });
+      await ctx.db.insert('vehicleOwnershipSummaries', {
+        playerId: ownerPlayerId, activeOwnedCount: 500, activeListedCount: 0, updatedAt: Date.now(),
+      });
+      const otherUserId = await ctx.db.insert('users', {});
+      const otherPlayerId = await ctx.db.insert('players', {
+        ...playerDocument(otherUserId), role: 'admin', username: 'another_admin',
+      });
+      await ctx.db.insert('vehicleOwnershipSummaries', {
+        playerId: otherPlayerId, activeOwnedCount: 12, activeListedCount: 0, updatedAt: Date.now(),
+      });
+      return { ownerUserId, otherUserId };
+    });
+    await expect(t.withIdentity({ subject: ownerUserId }).query(api.vehicleOwnership.capacity, {}))
+      .resolves.toEqual({ used: 500, limit: Number.MAX_SAFE_INTEGER, full: false });
+    await expect(t.withIdentity({ subject: otherUserId }).query(api.vehicleOwnership.capacity, {}))
+      .resolves.toEqual({ used: 12, limit: 12, full: true });
+  });
+
+  test('owner legacy garage is not blocked while its counter is being prepared', async () => {
+    const t = convexTest(schema, modules);
+    const userId = await t.run(async ctx => {
+      const userId = await ctx.db.insert('users', {});
+      const playerId = await ctx.db.insert('players', {
+        ...playerDocument(userId), role: 'owner', username: 'admin_tk',
+      });
+      for (let index = 0; index < 65; index += 1) {
+        await ctx.db.insert('vehicles', vehicleDocument(`OWNER-${index}`, playerId));
+      }
+      return userId;
+    });
+    await expect(t.withIdentity({ subject: userId }).query(api.vehicleOwnership.capacity, {}))
+      .resolves.toMatchObject({ limit: Number.MAX_SAFE_INTEGER, full: false });
+  });
+  test('large legacy accounts require counters, then exclude listed cars at any size', async () => {
+    const t = convexTest(schema, modules);
+    const { userId, playerId } = await t.run(async ctx => {
+      const userId = await ctx.db.insert('users', {});
+      const playerId = await ctx.db.insert('players', playerDocument(userId));
+      for (let index = 0; index < 65; index += 1) {
+        await ctx.db.insert('vehicles', vehicleDocument(`LEGACY-${index}`, playerId));
+      }
+      return { userId, playerId };
+    });
+    const client = t.withIdentity({ subject: userId });
+    await expect(client.query(api.vehicleOwnership.capacity, {})).rejects.toThrow('Garaj sayacı güncelleniyor');
+    await t.run(ctx => ctx.db.insert('vehicleOwnershipSummaries', {
+      playerId, activeOwnedCount: 1001, activeListedCount: 990, updatedAt: Date.now(),
+    }));
+    await expect(client.query(api.vehicleOwnership.capacity, {})).resolves.toEqual({ used: 11, limit: 12, full: false });
+  });
+
+  test('small legacy accounts use materialized listing state without consuming a garage slot', async () => {
+    const t = convexTest(schema, modules);
+    const userId = await t.run(async ctx => {
+      const userId = await ctx.db.insert('users', {});
+      const playerId = await ctx.db.insert('players', playerDocument(userId));
+      for (let index = 0; index < 12; index += 1) {
+        await ctx.db.insert('vehicles', {
+          ...vehicleDocument(`SMALL-${index}`, playerId),
+          availabilityVersion: 1,
+          availability: {
+            activeListingGameId: index === 0 ? 'ACTIVE' : undefined,
+            hasUnrepairedDamage: false, partsOnly: false, hasScrapHistory: false, updatedAt: Date.now(),
+          },
+        });
+      }
+      return userId;
+    });
+    await expect(t.withIdentity({ subject: userId }).query(api.vehicleOwnership.capacity, {}))
+      .resolves.toEqual({ used: 11, limit: 12, full: false });
+  });
+
   test('backfill counts all 1,001 active vehicles and excludes archived vehicles', async () => {
     const t = convexTest(schema, modules);
     const { userId } = await t.run(async (ctx) => {
@@ -95,7 +174,34 @@ describe('vehicle ownership summary', () => {
 });
 
 describe('vehicle ownership event source', () => {
-  test('1,001 ownership events are cursor-paged without a vehicle document array', async () => {
+  test('owner pages are full and exclude other owners before pagination', async () => {
+    const t = convexTest(schema, modules);
+    const userId = await t.run(async ctx => {
+      const userId = await ctx.db.insert('users', {});
+      const playerId = await ctx.db.insert('players', playerDocument(userId));
+      await ctx.db.insert('vehicles', vehicleDocument('FILTERED', playerId));
+      for (let index = 0; index < 12; index += 1) {
+        await ctx.db.insert('vehicleOwnershipEvents', {
+          eventKey: `filtered-${index}`, vehicleGameId: 'FILTERED', ownerType: 'player',
+          ownerId: index % 2 === 0 ? playerId : 'another-owner', ownerName: 'Owner',
+          acquiredAt: index, acquiredPrice: index, source: 'sale', createdAt: index,
+        });
+      }
+      return userId;
+    });
+    const client = t.withIdentity({ subject: userId });
+    const first = await client.query(api.vehicleOwnership.historyPaged, {
+      vehicleGameId: 'FILTERED', paginationOpts: { cursor: null, numItems: 3 },
+    });
+    expect(first.page.map(row => row.acquiredAt)).toEqual([10, 8, 6]);
+    expect(first.isDone).toBe(false);
+    const second = await client.query(api.vehicleOwnership.historyPaged, {
+      vehicleGameId: 'FILTERED', paginationOpts: { cursor: first.continueCursor, numItems: 3 },
+    });
+    expect(second.page.map(row => row.acquiredAt)).toEqual([4, 2, 0]);
+  });
+
+  test('public callers cannot read ownership history even with 1,001 events', async () => {
     const t = convexTest(schema, modules);
     const { gameId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert('users', {});
@@ -133,7 +239,7 @@ describe('vehicle ownership event source', () => {
       cursor = page.isDone ? null : page.continueCursor;
       if (page.isDone) break;
     } while (cursor !== null);
-    expect(seen.size).toBe(1_001);
+    expect(seen.size).toBe(0);
   });
 
   test('durable backfill resumes across pages and a completed retry stays idempotent', async () => {

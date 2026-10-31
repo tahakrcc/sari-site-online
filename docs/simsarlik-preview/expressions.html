@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Murat · İfade kontrolü</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e9eae7;color:#202822;font:14px system-ui}main{max-width:430px;margin:auto;padding:16px}h1{font-size:22px;margin:0 0 6px}p{line-height:1.5}.stage{position:relative;aspect-ratio:9/14;overflow:hidden;border-radius:12px;background:#ddd center/cover}.stage img{position:absolute;height:94%;width:auto;max-width:none;right:-24%;top:8%;opacity:0;transition:opacity 180ms ease;pointer-events:none}.stage img.active{opacity:1}.caption{position:absolute;top:16px;left:12px;max-width:43%;padding:12px;border-radius:10px;background:#fffef7;line-height:1.5;z-index:1}.controls{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}button,select{min-height:44px;border:1px solid #a9b1a9;border-radius:8px;background:white;padding:8px 12px;font:inherit}button[aria-pressed=true]{background:#253b2e;color:white}button:focus-visible,select:focus-visible{outline:3px solid #dfbb00;outline-offset:2px}#status{min-height:40px;font-size:12px}a{color:#245e48}@media(prefers-reduced-motion:reduce){.stage img{transition:none}}
+</style></head><body><main>
+<h1>Murat · İfade kontrolü</h1><p>Ayrı karakter katmanı denemesi. İfadeler araç hasarı veya satıcının dürüstlüğü hakkında bilgi vermez.</p>
+<div class="controls"><label>Satıcı <select id="seller"><option value="murat">Murat · Sanayi</option><option value="emre">Emre · Otopark</option><option value="kemal">Kemal · Apartman</option><option value="selim">Selim · Küçük galeri</option><option value="hasan">Hasan · Çiftlik</option><option value="orhan">Orhan · Oto pazarı</option></select></label></div>
+<div class="stage" id="stage"><div class="caption" id="caption">Hoş geldin. Aracı birlikte inceleyelim.</div></div>
+<div class="controls" aria-label="İfade seçimi">
+<button type="button" data-expression="neutral" aria-pressed="true">Nötr</button><button type="button" data-expression="pleased" aria-pressed="false">Memnun</button><button type="button" data-expression="skeptical" aria-pressed="false">Şüpheli</button><button type="button" data-expression="angry" aria-pressed="false">Kızgın</button><button type="button" data-expression="deal-ready" aria-pressed="false">Anlaşmaya hazır</button>
+</div>
+<label>Zemin kontrolü <select id="backdrop"><option value="scene">Mekân</option><option value="light">Açık zemin</option><option value="dark">Koyu zemin</option></select></label>
+<p id="status" role="status">Görseller hazırlanıyor…</p>
+<p>Yalnızca görsel kontrol: üretim diyalog motoruna bağlı değil.</p>
+<a href="./?screen=gorusme&scene=murat">Görüşme önizlemesine dön</a>
+</main><script type="module" src="expressions.js"></script></body></html>

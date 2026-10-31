@@ -50,7 +50,7 @@ test('materialized notification count stays exact above 1,000 and bulk read is i
 
 test('legacy sources are backfilled once without resetting live counters', async () => {
   const t = convexTest(schema, modules);
-  const { userId, playerId } = await t.run(async (ctx) => {
+  const { userId } = await t.run(async (ctx) => {
     const userId = await ctx.db.insert('users', {});
     const otherUserId = await ctx.db.insert('users', {});
     const playerId = await ctx.db.insert('players', playerDocument(userId));
@@ -78,7 +78,7 @@ test('legacy sources are backfilled once without resetting live counters', async
       messages: [], createdAt: 1, updatedAt: 1,
     });
     await insertNotification(ctx, { playerId, type: 'live', title: 'Yeni', message: 'Yeni', read: false, createdAt: 2 });
-    return { userId, playerId };
+    return { userId };
   });
   await t.mutation(internal.migrations.backfillCommonCounters.start, {});
   await t.finishAllScheduledFunctions(() => undefined);

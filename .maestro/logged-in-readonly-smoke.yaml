@@ -7,16 +7,30 @@ appId: com.sariaraba.app
       visible: "^Aç$"
     commands:
       - tapOn: "^Aç$"
+- runFlow:
+    when:
+      visible: "^Bugünkü ödülün hazır$"
+    commands:
+      - tapOn:
+          text: "^Çarkı kapat$"
+          index: 1
 - extendedWaitUntil:
     visible: "Ana Sayfa.*"
     timeout: 30000
-- assertVisible: "İlanlar.*"
-- assertVisible: "Mesajlar.*"
-- assertVisible: "Profil.*"
-- tapOn: "İlanlar.*"
-- assertVisible: "İlanlar.*"
-- tapOn: "Mesajlar.*"
-- assertVisible: "Mesajlar.*"
-- tapOn: "Profil.*"
-- assertVisible: "Profilim"
+- assertVisible: ".*İlanlar.*"
+- assertVisible: ".*Mesajlar.*"
+- assertVisible: ".*Galerim.*"
+- tapOn: ".*İlanlar.*"
+- assertVisible: ".*İlanlar.*"
+- tapOn: ".*Mesajlar.*"
+- assertVisible: ".*Mesajlar.*"
+- tapOn: ".*Galerim.*"
+- assertVisible: "Galerim"
+- tapOn: ".*Ana Sayfa.*"
+- extendedWaitUntil:
+    visible: "Kısayolları aç.*"
+    timeout: 30000
+- tapOn: "Kısayolları aç.*"
+- tapOn: "Aktiviteler.*"
+- assertVisible: "Aktiviteler"
 - takeScreenshot: "logged-in-readonly-smoke"

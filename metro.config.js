@@ -5,6 +5,6 @@ const { getDefaultConfig } = require('expo/metro-config');
 const config = getDefaultConfig(__dirname);
 
 // react-three/drei useGLTF bu uzantıları asset olarak çözebilsin.
-config.resolver.assetExts.push('glb', 'gltf');
+config.resolver.assetExts.push('glb', 'gltf', 'bin');
 
 module.exports = config;

@@ -69,6 +69,14 @@ async function setup(source: 'listing' | 'consignment' | 'trade' = 'listing') {
 }
 
 describe('satın alma sonrası değerlendirme', () => {
+  it.each([1, 3, 5])('only stores tags compatible with %s stars', async (rating) => {
+    const { t, buyer, transactionId } = await setup();
+    const id = await buyer.client.mutation(api.reviews.submitReview, {
+      transactionId, rating, tagIds: ['poor_communication', 'average_experience', 'reliable', 'invalid'],
+    });
+    const review = await t.run((ctx) => ctx.db.get(id));
+    expect(review?.tagIds).toEqual([rating === 1 ? 'poor_communication' : rating === 3 ? 'average_experience' : 'reliable']);
+  });
   it('yinelenen gönderimi tek değerlendirme ve tek itibar artışı olarak işler', async () => {
     const fixture = await setup();
     const input = {
@@ -167,4 +175,19 @@ describe('satın alma sonrası değerlendirme', () => {
       }),
     ).rejects.toThrow('uygun değil');
   });
+});
+
+it('finds an existing review beyond 250 historical reviews without exposing another reviewer', async () => {
+  const { t, buyer, seller, transactionId } = await setup();
+  await t.run(async ctx => {
+    for (let i = 0; i < 251; i++) await ctx.db.insert('reviews', {
+      transactionId: `old-${i}`, vehicleGameId: 'car', reviewerId: buyer.playerId, reviewerName: 'Buyer',
+      revieweeId: seller.playerId, revieweeName: 'Seller', rating: 5, tagIds: [], createdAt: i,
+    });
+    await ctx.db.insert('reviews', { transactionId, vehicleGameId: 'car', reviewerId: buyer.playerId, reviewerName: 'Buyer',
+      revieweeId: seller.playerId, revieweeName: 'Seller', rating: 5, tagIds: [], createdAt: 300 });
+  });
+  expect(await buyer.client.query(api.reviews.myGivenTransactionIds, {})).not.toContain(transactionId);
+  expect(await buyer.client.query(api.reviews.mineForTransaction, { transactionId })).toBe(true);
+  expect(await seller.client.query(api.reviews.mineForTransaction, { transactionId })).toBe(false);
 });

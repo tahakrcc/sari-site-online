@@ -15,9 +15,10 @@ import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
-import { useAnyListing, useListingEditMutations } from '@/hooks/api';
+import { useAnyListing, useListingEditMutations, useListingPriceContext } from '@/hooks/api';
 import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 import { KeyboardSafeForm } from '@/components/ui/keyboard-safe-layout';
+import { ListingPriceComparison } from '@/components/listing/ListingPriceComparison';
 import { errorMessage } from '@/lib/errors';
 
 export default function ListingEditScreen() {
@@ -25,6 +26,7 @@ export default function ListingEditScreen() {
   const router = useSafeRouter();
   const listing = useAnyListing(id);
   const { submitListingEdit } = useListingEditMutations();
+  const priceContext = useListingPriceContext(id);
   const [title, setTitle] = useState('');
   const [price, setPrice] = useState('');
   const [location, setLocation] = useState('');
@@ -54,6 +56,7 @@ export default function ListingEditScreen() {
   }
 
   const numericPrice = Number(price.replace(/[^0-9]/g, ''));
+  const priceChanged = numericPrice !== listing.price;
   const submit = async () => {
     if (busy) return;
     setBusy(true);
@@ -69,7 +72,9 @@ export default function ListingEditScreen() {
         },
       });
       if (result.mode === 'pending') {
-        Alert.alert('Onaya gönderildi', 'Araç sahibinin 24 saat içinde reddetmediği değişiklikler otomatik uygulanacak.');
+        Alert.alert('Onaya gönderildi', priceChanged
+          ? 'Fiyat değişikliği için araç sahibinin açık onayı gerekir. 24 saat içinde onaylanmazsa istek iptal edilir.'
+          : 'Araç sahibinin 24 saat içinde reddetmediği diğer değişiklikler otomatik uygulanır.');
         router.replace(`/listing/edit-request/${result.requestId}`);
       } else {
         Alert.alert('İlan güncellendi', 'Değişiklikler hemen uygulandı.');
@@ -94,7 +99,9 @@ export default function ListingEditScreen() {
         {listing.isConsignment ? (
           <View style={styles.notice}>
             <Text style={styles.noticeTitle}>Araç sahibinin onayı gerekir</Text>
-            <Text style={styles.noticeText}>Değişiklikler araç sahibine gönderilir. Sahibi 24 saat içinde reddetmezse otomatik onaylanır.</Text>
+            <Text style={styles.noticeText}>{priceChanged
+              ? 'Fiyat değişikliği araç sahibinin açık onayıyla uygulanır. 24 saat içinde onaylanmazsa istek iptal edilir.'
+              : 'Diğer değişiklikler araç sahibine gönderilir. Sahibi 24 saat içinde reddetmezse otomatik onaylanır.'}</Text>
           </View>
         ) : null}
 
@@ -104,6 +111,8 @@ export default function ListingEditScreen() {
         <Field label="Fiyat">
           <TextInput ref={priceRef} value={price} onChangeText={(value) => setPrice(value.replace(/[^0-9]/g, ''))} keyboardType="number-pad" returnKeyType="next" onSubmitEditing={() => locationRef.current?.focus()} style={styles.input} />
         </Field>
+        <ListingPriceComparison marketValue={priceContext === undefined ? undefined : priceContext?.marketValue ?? null}
+          currentPrice={listing.price} newPrice={numericPrice} />
         <Field label="Konum">
           <TextInput ref={locationRef} value={location} onChangeText={setLocation} maxLength={80} returnKeyType="next" onSubmitEditing={() => descriptionRef.current?.focus()} style={styles.input} />
         </Field>

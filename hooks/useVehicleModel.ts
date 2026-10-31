@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQueries, useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
-import { ensureLocalModel } from '@/lib/vehicleModelCache';
+import { ensureLocalModel, retainLocalModel } from '@/lib/vehicleModelCache';
 import { localAsset } from '@/lib/localAsset';
 
 type ModelSource = { slug: string; url: string | null; updatedAt: number };
@@ -11,6 +11,20 @@ type ModelSource = { slug: string; url: string | null; updatedAt: number };
 export function useModelUrl(slug: string | undefined): string | undefined {
   const model = useQuery(api.vehicleModels.getSource, slug ? { slug } : 'skip');
   return localAsset(model?.url ?? undefined);
+}
+
+// WebView viewers own the shared disk cache and bounded file bridge.
+export function useStudioModelSource(slug: string | undefined) {
+  return useModelUrl(slug);
+}
+
+export function useStudioModelSourceState(slug: string | undefined) {
+  const model = useQuery(api.vehicleModels.getSource, slug ? { slug } : 'skip');
+  return {
+    url: localAsset(model?.url ?? undefined),
+    isLoading: model === undefined,
+    isUnavailable: model === null,
+  };
 }
 
 function useModelSources(slugs: (string | undefined)[]): Map<string, ModelSource> {
@@ -50,10 +64,11 @@ export function useVehicleModelSource(slug: string | undefined): string | undefi
   useEffect(() => {
     if (!slug || !remoteUrl || !model) { setSource(undefined); return; }
     let alive = true;
+    const release = retainLocalModel(slug, model.updatedAt);
     ensureLocalModel(slug, remoteUrl, model.updatedAt)
       .then((uri) => { if (alive) setSource(uri); })
       .catch(() => { if (alive) setSource(remoteUrl); }); // indirme başarısızsa remote'a düş
-    return () => { alive = false; };
+    return () => { alive = false; release(); };
   }, [slug, remoteUrl, model]);
 
   return source;
@@ -75,16 +90,18 @@ export function useVehicleModelSources(slugs: (string | undefined)[]): (string |
 
   useEffect(() => {
     let alive = true;
+    const releases: Array<() => void> = [];
     slugs.forEach((slug) => {
       if (!slug) return;
       const model = models.get(slug);
       const url = localAsset(model?.url ?? undefined);
       if (!url || !model) return;
+      releases.push(retainLocalModel(slug, model.updatedAt));
       ensureLocalModel(slug, url, model.updatedAt)
         .then((uri) => { if (alive) setSources((p) => (p[slug] === uri ? p : { ...p, [slug]: uri })); })
         .catch(() => { if (alive) setSources((p) => (p[slug] ? p : { ...p, [slug]: url })); });
     });
-    return () => { alive = false; };
+    return () => { alive = false; releases.forEach((release) => release()); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [models, key]);
 

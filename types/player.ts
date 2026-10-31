@@ -5,7 +5,7 @@ export type PlayerAchievement = {
   unlockedAt?: string;
 };
 
-export type ProfileFrame = 'standard' | 'silver' | 'gold' | 'platinum' | 'legend' | 'master' | 'elite' | 'admin';
+export type ProfileFrame = 'standard' | 'silver' | 'gold' | 'platinum' | 'gallery-signature' | 'legend' | 'master' | 'elite' | 'album-collector' | 'album-collector-v2' | 'album-collector-v3' | 'bp-season-one' | 'admin';
 export type { AvatarStyle } from '@/lib/avatarProgression';
 import type { AvatarStyle } from '@/lib/avatarProgression';
 
@@ -42,6 +42,7 @@ export type Player = {
   unlockedAvatarStyles: AvatarStyle[];
   city: string;
   balance: number;
+  blockedBalance?: number;
   level: number;
   xp: number;
   nextLevelXp: number;

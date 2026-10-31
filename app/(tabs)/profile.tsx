@@ -1,7 +1,12 @@
+import { isAdminRole } from '@/shared/roles';
+import { GalleryBusinessOverview } from '@/components/gallery/GalleryBusinessOverview';
+import { GARAGE_CONTEST_VOTE_MIN_LEVEL, GALLERY_CREATION_MIN_LEVEL, GALLERY_CREATION_MIN_SALES } from '@/shared/economyConfig';
+import { GalleryIdentityMark } from '@/components/gallery/GalleryIdentityMark';
 import { runtimeLocaleTag } from "@/lib/runtimeLocale";
 
 import { useSafeRouter } from "@/lib/navigation";
 import { Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
+import { useIsFocused } from 'expo-router';
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 
 import { AppIcon, AppIconName } from "@/components/ui/AppIcon";
@@ -13,13 +18,19 @@ import { BadgeChip } from "@/components/ui/BadgeChip";
 import { colors, radius, spacing } from "@/constants/theme";
 import { formatPrice } from "@/data/mock";
 import { levelProgressPercent } from "@/data/levels";
-import { badgeById, earnedBadgeIds } from "@/data/badges";
 import { useMyActiveListingCounts } from "@/hooks/api";
 import { useVehiclesByIds } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
 import { useSettings } from "@/store/settings";
 import { GuideTarget } from "@/components/tutorial/GuideTargets";
 import { MAX_SHOWCASE_VEHICLES } from "@/shared/showcase";
+import { BRAND_MARKET_MIN_LEVEL } from '@/shared/featureUnlocks';
+import { TkTokenBalance } from '@/components/ui/TkTokenBalance';
+import { useQuery } from 'convex/react';
+import { api } from '@/convex/_generated/api';
+import { useWeeklyMissions } from '@/hooks/api/useWeeklyMissions';
+import { claimableBattlePassCount, claimableMissionCount } from '@/lib/rewardReadiness';
+import { useMinuteNow } from '@/hooks/useClockRefresh';
 
 // Satır renk paleti (sahibinden tarzı renkli ikonlar).
 const TONE = {
@@ -33,16 +44,21 @@ const TONE = {
 
 export default function ProfileScreen() {
   const router = useSafeRouter();
+  const isFocused = useIsFocused();
   const player = usePlayerStore((state) => state.player);
   const preferredFontScale = useSettings((state) => state.fontScale);
   const { width, fontScale: systemFontScale } = useWindowDimensions();
   const compactLayout = width <= 360 || systemFontScale >= 1.3 || preferredFontScale >= 1.3;
+  const refreshKey = useMinuteNow();
+  const releaseFeatures = useQuery(api.releaseFeatures.publicState, isFocused ? {} : 'skip');
+  const battlePass = useQuery(api.battlePass.status, isFocused ? { refreshKey } : 'skip');
+  const weeklyMissions = useWeeklyMissions(isFocused);
+  const missionReady = claimableMissionCount(weeklyMissions);
+  const battlePassReady = claimableBattlePassCount(battlePass)
+    + (battlePass?.active && !battlePass.checkedInToday ? 1 : 0);
 
   const vehicles = useVehiclesByIds(player.showcaseVehicleIds);
-  const successRate = player.stats.saleCount ? Math.round((player.stats.successfulSaleCount / player.stats.saleCount) * 100) : 0;
   const levelProgress = levelProgressPercent(player.xp, player.level);
-  const everChampion = player.garageContestAwards.some((award) => award.rank === 1);
-  const earnedBadges = earnedBadgeIds(player.achievements.map((a) => a.id), everChampion, player.temporaryBadgeId);
   const showcaseVehicles = player.showcaseVehicleIds
     .slice(0, MAX_SHOWCASE_VEHICLES)
     .map((id) => vehicles.find((vehicle) => vehicle.id === id))
@@ -59,29 +75,32 @@ export default function ProfileScreen() {
 
   return (
     <View style={styles.screen}>
-      <MarketHeader title="Profilim" compact />
+      <MarketHeader title={player.gallery ? "Galerim" : "Profilim"} compact />
       <ScrollView
         contentContainerStyle={[styles.content, compactLayout && styles.contentCompact]}
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
       >
         {/* ---- Markalı hero ---- */}
-        <View style={styles.hero}>
+        <View style={[styles.hero, player.gallery && styles.galleryHero]}>
           <View style={styles.heroTop}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Avatar ve çerçeve seç"
-              onPress={() => router.push("/profile/appearance")}
+              accessibilityLabel={player.gallery ? "Galeri kimliğini düzenle" : "Avatar ve çerçeve seç"}
+              onPress={() => router.push(player.gallery ? "/gallery/manage" : "/profile/appearance")}
               style={styles.avatarButton}
             >
-              <PlayerAvatar style={player.avatarStyle} frame={player.profileFrame} size={64} />
+              {player.gallery ? <GalleryIdentityMark name={player.gallery.name} logoText={player.gallery.logoText} size={48} /> : <PlayerAvatar style={player.avatarStyle} frame={player.profileFrame} size={64} />}
               <View style={styles.avatarEditBadge}>
                 <AppIcon name="settings" size={10} color={colors.ink} />
               </View>
             </Pressable>
+            {player.gallery ? <Pressable accessibilityRole="button" accessibilityLabel="Avatar, rozet ve çerçeve seç" onPress={() => router.push('/profile/appearance')} style={styles.galleryAvatarButton}>
+              <PlayerAvatar style={player.avatarStyle} frame={player.profileFrame} size={48} />
+            </Pressable> : null}
             <View style={styles.heroCopy}>
-              <Text style={styles.heroName} numberOfLines={1}>{player.displayName}</Text>
-              <Text style={styles.heroHandle} numberOfLines={1}>@{player.username} · {player.city}</Text>
+              <Text style={styles.heroName} numberOfLines={1}>{player.gallery?.name ?? player.displayName}</Text>
+              <Text style={styles.heroHandle} numberOfLines={1}>{player.gallery ? "Galeri" : `@${player.username}`} · {player.city}</Text>
               <View style={styles.heroTags}>
                 <View style={styles.levelPill}>
                   <Text style={styles.levelPillText}>Sv {player.level} · {player.levelTitle}</Text>
@@ -98,24 +117,27 @@ export default function ProfileScreen() {
           </View>
 
           <View style={styles.balanceRow}>
-            <Text style={styles.balanceLabel}>BAKİYE</Text>
+            <Text style={styles.balanceLabel}>{player.gallery ? "KULLANILABİLİR İŞLETME BAKİYESİ" : "KULLANILABİLİR BAKİYE"}</Text>
             <Text style={styles.balanceValue}>{formatPrice(player.balance)}</Text>
           </View>
+          <View style={styles.balanceRow}><Text style={styles.balanceLabel}>BLOKELİ PARA</Text><Text style={styles.balanceValue}>{formatPrice(player.blockedBalance ?? 0)}</Text></View>
+          <View style={styles.balanceRow}><Text style={styles.balanceLabel}>TOPLAM PARA</Text><Text style={styles.balanceValue}>{formatPrice(player.balance + (player.blockedBalance ?? 0))}</Text></View>
+          <TkTokenBalance enabled={isFocused} variant="profile" />
 
           {/* Hızlı sekmeler */}
-          <View style={styles.quickTabs}>
-            <QuickTab value={ownedCount} label="Garajım" onPress={() => router.push("/inventory")} />
+          {!player.gallery ? <View style={styles.quickTabs}>
+            <QuickTab value={ownedCount} label={player.gallery ? "Araç Stoku" : "Garajım"} onPress={() => router.push("/inventory")} />
             <QuickTab value={totalActiveListings ?? '—'} label="İlanlarım" onPress={() => router.push("/my-listings")} border />
             <QuickTab
               value={player.followerCount}
               label="Takipçi"
               onPress={() => router.push(`/player-connections/${player.id}?tab=followers`)}
             />
-          </View>
+          </View> : null}
         </View>
 
-        {/* ---- Seviye / XP ---- */}
-        <Pressable accessibilityRole="button" accessibilityLabel="Seviye ve XP detaylarını aç" onPress={() => router.push("/profile/level")} style={styles.levelCard}>
+        {/* ---- İşletme veya bireysel ilerleme ---- */}
+        {player.gallery ? <GalleryBusinessOverview ownedCount={ownedCount} listingCount={totalActiveListings} /> : <Pressable accessibilityRole="button" accessibilityLabel="Seviye ve XP detaylarını aç" onPress={() => router.push("/profile/level")} style={styles.levelCard}>
             <View style={styles.levelRow}>
               <Text style={styles.levelTitle}>Seviye {player.level} · {player.levelTitle}</Text>
               <Text style={styles.xp}>
@@ -129,8 +151,9 @@ export default function ProfileScreen() {
               <Text style={styles.levelFooterText}>XP geçmişi ve çerçeveler</Text>
               <AppIcon name="right" size={13} color="#C8DCE7" />
             </View>
-        </Pressable>
+        </Pressable>}
 
+        {!player.gallery ? <>
         {/* ---- İstatistikler ---- */}
         <View style={styles.stats}>
           {stats.map((stat, index) => (
@@ -154,42 +177,36 @@ export default function ProfileScreen() {
           </View>
         </GuideTarget>
 
+        </> : null}
+
         {/* ---- Galeri kartı ---- */}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={player.gallery ? "Galerimi aç" : "Galeri kur"}
           onPress={() => router.push(player.gallery ? `/gallery/${player.id}` : "/gallery/manage")}
-          style={[
-            styles.galleryLink,
-            player.gallery && player.level >= 25 && { borderColor: '#FFE4B5', borderWidth: 2, backgroundColor: '#FFFAF0' },
-            player.gallery && player.level >= 15 && player.level < 25 && { borderColor: '#B0E0E6', borderWidth: 2, backgroundColor: '#F4FAFF' }
-          ]}
+          style={styles.galleryLink}
         >
           <View style={styles.galleryIcon}><Text style={styles.galleryMonogram}>{player.gallery?.logoText ?? "SS"}</Text></View>
           <View style={styles.rowCopy}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.galleryTitle}>{player.gallery?.name ?? "Kendi galerini kur"}</Text>
+              <Text style={styles.galleryTitle}>{player.gallery ? "Galerimi ziyaret et" : "Kendi galerini kur"}</Text>
 
-              {player.gallery && player.level >= 15 && player.level < 25 && (
-                <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#F0F8FF', paddingHorizontal: 4, paddingVertical: 1, borderRadius: 4, borderWidth: 1, borderColor: '#B0E0E6' }}>
-                  <Text style={{ color: '#4682B4', fontSize: 7, fontWeight: '900' }}>PRO GALERİ</Text>
-                </View>
-              )}
+
             </View>
             <Text style={styles.gallerySub}>
               {player.gallery
-                ? `${player.gallery.slug} · Galeri profilin aktif`
-                : player.level >= 10
+                ? "Galerinin ziyaretçilere görünen hali"
+                : player.level >= GALLERY_CREATION_MIN_LEVEL && player.stats.successfulSaleCount >= GALLERY_CREATION_MIN_SALES
                   ? "Galeri adı, vitrin ve sosyal kimlik oluştur"
-                  : "Seviye 10’da açılır"}
+                  : `Seviye ${player.level}/${GALLERY_CREATION_MIN_LEVEL} · Satış ${player.stats.successfulSaleCount}/${GALLERY_CREATION_MIN_SALES}`}
             </Text>
           </View>
-          <AppIcon name={player.gallery || player.level >= 10 ? "right" : "lock"} size={15} color={colors.subtle} />
+          <AppIcon name={player.gallery || (player.level >= GALLERY_CREATION_MIN_LEVEL && player.stats.successfulSaleCount >= GALLERY_CREATION_MIN_SALES) ? "right" : "lock"} size={15} color={colors.subtle} />
         </Pressable>
 
         {/* ---- Araç Vitrinim ---- */}
         <SectionHeading
-          title="Araç Vitrinim"
+          title={player.gallery ? "Galeri Vitrini" : "Araç Vitrinim"}
           subtitle={`${showcaseVehicles.length}/${showcaseSlots} alan kullanılıyor`}
           actionLabel="Düzenle"
           onAction={() => router.push("/profile/showcase")}
@@ -215,34 +232,55 @@ export default function ProfileScreen() {
           ))}
         </ScrollView>
 
+        {player.gallery ? <>
+          <SectionLabel>GALERİ YÖNETİMİ</SectionLabel>
+          <View style={styles.group}>
+            <Row icon="dashboard" tone="blue" title="Raporlar ve kontrol merkezi" onPress={() => router.push("/gallery/dashboard")} />
+            <Row icon="building" tone="gold" title="Galeri kimliği ve görünümü" onPress={() => router.push("/gallery/manage")} />
+            <Row icon="crown" tone="purple" title="Seviye ve kazanımlar" onPress={() => router.push('/profile/level')} />
+            <Row icon="profile" tone="purple" title="Takipçiler" value={String(player.followerCount)} onPress={() => router.push(`/player-connections/${player.id}?tab=followers`)} last />
+          </View>
+          <GuideTarget id="profile.inventory">
+            <View style={[styles.financeCard, compactLayout && styles.financeCardCompact]}>
+              <FinanceItem label="Toplam işlem hacmi" value={formatPrice(player.stats.totalTradeVolume)} />
+              <View style={[styles.financeDivider, compactLayout && styles.financeDividerCompact]} />
+              <FinanceItem label="Toplam Kâr / Zarar" value={formatPrice(player.stats.totalProfit)} tone={player.stats.totalProfit < 0 ? "negative" : "positive"} />
+            </View>
+          </GuideTarget>
+        </> : null}
+
         {/* ---- Gruplu listeler ---- */}
-        <SectionLabel>ARAÇLARIM</SectionLabel>
+        <SectionLabel>{player.gallery ? "STOK & İŞLEMLER" : "ARAÇLARIM"}</SectionLabel>
         <View style={styles.group}>
-          <Row icon="warning" tone="orange" title="Araç Olayları ve Kazalar" onPress={() => router.push("/profile/events")} />
+          {player.level >= BRAND_MARKET_MIN_LEVEL ? <Row icon="chartUp" tone="green" title="Borsa Portföyüm" onPress={() => router.push("/market/portfolio" as never)} /> : null}
           <Row icon="rare" tone="purple" title="Koleksiyonlar" onPress={() => router.push("/collections")} />
           <Row icon="document" tone="blue" title="İşlem Geçmişi" onPress={() => router.push("/transaction-history" as never)} last />
         </View>
 
-        <SectionLabel>OYUN & İLERLEME</SectionLabel>
-        <View style={styles.group}>
-          <Row icon="verified" tone="green" title="Görevler" onPress={() => router.push("/missions")} />
-          <Row icon="chartUp" tone="blue" title="Liderlik Tablosu" onPress={() => router.push("/leaderboard" as never)} />
-          <Row icon="crown" tone="gold" title="Garaj Yarışması" onPress={() => router.push("/garage-contest")} last />
-        </View>
+        {(!player.gallery || player.level >= GARAGE_CONTEST_VOTE_MIN_LEVEL) ? <>
+          <SectionLabel>{player.gallery ? "GALERİ HEDEFLERİ" : "OYUN & İLERLEME"}</SectionLabel>
+          <View style={styles.group}>
+            {!player.gallery ? <Row icon="verified" tone="green" title="Görevler" badge={missionReady} onPress={() => router.push("/missions")} /> : null}
+            {!player.gallery && releaseFeatures?.battlePass ? <Row icon="crown" tone="gold" title="Battle Pass" badge={battlePassReady} onPress={() => router.push('/battle-pass' as never)} /> : null}
+            {!player.gallery ? <Row icon="chartUp" tone="blue" title="Liderlik Tablosu" onPress={() => router.push("/leaderboard" as never)} /> : null}
+            {player.level >= GARAGE_CONTEST_VOTE_MIN_LEVEL ? <Row icon="trophy" tone="gold" title="Garaj Yarışması" onPress={() => router.push("/garage-contest")} last /> : null}
+          </View>
+        </> : null}
 
         <SectionLabel>TOPLULUK</SectionLabel>
         <View style={styles.group}>
+          <Row icon="map" tone="blue" title="Şehirler Galeri" onPress={() => router.push("/gallery/district")} />
           <Row icon="building" tone="purple" title="Galeriler" onPress={() => router.push("/galleries")} />
-          <Row icon="profile" tone="blue" title="Oyuncular" onPress={() => router.push("/players")} />
+          <Row icon="profile" tone="blue" title={isAdminRole(player.role) ? "Oyuncular" : "Arkadaş ara"} onPress={() => router.push("/players")} />
           <Row icon="star" tone="orange" title="Değerlendirmeler" onPress={() => router.push("/reviews")} last />
         </View>
 
         <SectionLabel>HESAP</SectionLabel>
         <View style={styles.group}>
-          <Row icon="settings" tone="blue" title="Ayarlar" subtitle="Tercihler, destek, gizlilik ve hesap işlemleri" onPress={() => router.push("/settings" as never)} last={player.role === "player"} />
+          <Row icon="settings" tone="blue" title="Ayarlar" onPress={() => router.push("/settings" as never)} last={player.role === "player"} />
           {player.role !== "player" ? (
             <>
-              <Row icon="shield" tone="red" title="Yönetici Girişi" subtitle="Web paneli için 8 haneli geçici kod üret" onPress={() => router.push("/admin/access" as never)} last />
+              <Row icon="shield" tone="red" title="Yönetici Girişi" onPress={() => router.push("/admin/access" as never)} last />
             </>
           ) : null}
         </View>
@@ -274,21 +312,21 @@ function SectionLabel({ children }: { children: string }) {
   return <Text style={styles.sectionLabel}>{children}</Text>;
 }
 
-function Row({ icon, tone, title, subtitle, value, onPress, last }: { icon: AppIconName; tone: keyof typeof TONE; title: string; subtitle?: string; value?: string; onPress: () => void; last?: boolean }) {
+function Row({ icon, tone, title, value, badge = 0, onPress, last }: { icon: AppIconName; tone: keyof typeof TONE; title: string; value?: string; badge?: number; onPress: () => void; last?: boolean }) {
   const t = TONE[tone];
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={title}
+      accessibilityLabel={badge > 0 ? `${title}, ${badge} hazır` : title}
       onPress={onPress}
       style={({ pressed }) => [styles.row, !last && styles.rowBorder, pressed && styles.rowPressed]}
     >
       <View style={[styles.rowIcon, { backgroundColor: t.bg }]}><AppIcon name={icon} size={18} color={t.fg} /></View>
       <View style={styles.rowCopy}>
         <Text style={styles.rowTitle}>{title}</Text>
-        {subtitle ? <Text style={styles.rowSub}>{subtitle}</Text> : null}
       </View>
       {value ? <Text style={styles.rowValue}>{value}</Text> : null}
+      {badge > 0 ? <View style={styles.readyBadge}><Text style={styles.readyBadgeText}>{badge}</Text></View> : null}
       <AppIcon name="right" size={15} color={colors.subtle} />
     </Pressable>
   );
@@ -298,8 +336,12 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.lg, paddingBottom: spacing.xxxl },
   contentCompact: { paddingHorizontal: spacing.md },
+  readyBadge: { minWidth: 20, height: 20, paddingHorizontal: 5, borderRadius: 10, backgroundColor: '#D69B16', alignItems: 'center', justifyContent: 'center' },
+  readyBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '900' },
 
   // Hero
+  galleryHero: { padding: spacing.md, borderWidth: 1 },
+  galleryAvatarButton: { alignItems: 'center', justifyContent: 'center' },
   hero: { padding: spacing.lg, borderRadius: radius.md, backgroundColor: colors.ink, borderWidth: 2, borderColor: colors.primary },
   heroTop: { flexDirection: "row", alignItems: "center" },
   avatarButton: { position: "relative" },
@@ -367,7 +409,6 @@ const styles = StyleSheet.create({
   rowIcon: { width: 36, height: 36, borderRadius: 9, alignItems: "center", justifyContent: "center" },
   rowCopy: { flex: 1, minWidth: 0 },
   rowTitle: { color: colors.ink, fontSize: 12, fontWeight: "800" },
-  rowSub: { color: colors.muted, fontSize: 8, marginTop: 3 },
   rowValue: { color: colors.muted, fontSize: 12, fontWeight: "900" },
 
   // Showcase

@@ -1,3 +1,4 @@
+import { useAnimationFrameCallback } from '@/hooks/useAnimationFrameCallback';
 import { useSafeRouter } from '@/lib/navigation';
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 import { useLocalSearchParams } from 'expo-router';
@@ -55,9 +56,9 @@ export default function SupportScreen() {
   const remainingMessages = thread?.playerMessagesRemaining ?? 3;
   const canCompose = Boolean(thread && !isClosed && (isAdmin || remainingMessages > 0));
 
-  const scrollToLatest = useCallback((animated: boolean) => {
-    requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated }));
-  }, []);
+  const scrollToLatest = useAnimationFrameCallback((animated: boolean) => {
+    listRef.current?.scrollToEnd({ animated });
+  });
 
   const handleMessageScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;

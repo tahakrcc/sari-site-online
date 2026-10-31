@@ -1,5 +1,6 @@
 import { useQuery, useMutation, usePaginatedQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
+import type { Id } from '@/convex/_generated/dataModel';
 import { useMinuteNow } from '@/hooks/useClockRefresh';
 
 export function useMyReports() {
@@ -9,7 +10,8 @@ export function useMyReports() {
 }
 
 export function useSharedReport(listingGameId?: string) {
-  return useQuery(api.inspections.sharedForListing, listingGameId ? { listingGameId } : 'skip');
+  const now = useMinuteNow();
+  return useQuery(api.inspections.sharedForListing, listingGameId ? { listingGameId, now } : 'skip');
 }
 
 // Tek ilanın ekspertiz raporu — tüm rapor listesini indirmeden hedefli okur.
@@ -20,6 +22,15 @@ export function useMyInspectionForListing(listingGameId?: string) {
   if (report === undefined) return undefined;
   if (report === null) return null;
   return { ...report, isExpired: now >= report.expiresAt };
+}
+
+export function useMyPendingInspectionForListing(listingGameId?: string) {
+  return useQuery(api.inspections.myPendingForListing, listingGameId ? { listingGameId } : 'skip');
+}
+
+export function useInspectionPermission(listingGameId?: string, buyerId?: Id<'players'>) {
+  return useQuery(api.inspections.permissionForListing,
+    listingGameId ? { listingGameId, ...(buyerId ? { buyerId } : {}) } : 'skip');
 }
 
 export function useInspectionMutations() {

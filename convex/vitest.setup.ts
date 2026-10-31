@@ -1,3 +1,19 @@
+import { vi } from 'vitest';
+
+// Register real component implementations in every isolated Convex test app.
+vi.mock('convex-test', async importOriginal => {
+  const actual = await importOriginal<typeof import('convex-test')>();
+  const aggregate = (await import('@convex-dev/aggregate/test')).default;
+  const counters = (await import('@convex-dev/sharded-counter/test')).default;
+  const convexTest = ((...args: Parameters<typeof actual.convexTest>) => {
+    const t = actual.convexTest(...args);
+    aggregate.register(t, 'galleryHistory');
+    counters.register(t, 'metricCounters');
+    return t;
+  }) as typeof actual.convexTest;
+  return { ...actual, convexTest };
+});
+
 import { exportJWK, exportPKCS8, generateKeyPair } from 'jose';
 
 // Convex Auth oturum jetonu üretmek için imza anahtarı ister. Testlerde gerçek

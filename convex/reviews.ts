@@ -1,15 +1,17 @@
+import { mutation } from './functions';
 import { v } from 'convex/values';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
-import { mutation, query } from './_generated/server';
+import { query } from './_generated/server';
 import { Id } from './_generated/dataModel';
 import { currentPlayer, requirePlayer } from './lib/players';
 import { checkAchievements } from './lib/achievements';
 import { blockedPlayerIds } from './lib/blocks';
+import { patchPlayerWithMetrics } from './lib/metrics';
 import { notify } from './lib/notify';
 import { canBuyerReviewSeller, canSellerRequestReview } from '../shared/reviewEligibility';
 
 const iso = (ms: number) => new Date(ms).toISOString();
-const ALLOWED_TAGS = ['reliable', 'accurate_listing', 'fast_transfer', 'good_communication'];
+import { normalizeReviewTags } from '../shared/reviewTags';
 const reviewClientValidator = v.object({
   id: v.id('reviews'),
   transactionId: v.string(),
@@ -101,7 +103,7 @@ export const submitReview = mutation({
     const reviewee = await ctx.db.get(revieweeIdStr as Id<'players'>);
     if (!reviewee) throw new Error('Değerlendirilecek oyuncu bulunamadı.');
 
-    const tagIds = [...new Set(args.tagIds)].filter((t) => ALLOWED_TAGS.includes(t)).slice(0, 3);
+    const tagIds = normalizeReviewTags(args.rating, args.tagIds);
     const now = Date.now();
     const id = await ctx.db.insert('reviews', {
       transactionId: args.transactionId,
@@ -118,7 +120,7 @@ export const submitReview = mutation({
     // itibar ortalamasını güncelle
     const reviewCount = reviewee.reputationReviewCount + 1;
     const average = (reviewee.reputationRating * reviewee.reputationReviewCount + args.rating) / reviewCount;
-    await ctx.db.patch(reviewee._id, { reputationReviewCount: reviewCount, reputationRating: Math.round(average * 10) / 10 });
+    await patchPlayerWithMetrics(ctx, reviewee, { reputationReviewCount: reviewCount, reputationRating: Math.round(average * 10) / 10 });
     await checkAchievements(ctx, reviewee._id);
     return id;
   },

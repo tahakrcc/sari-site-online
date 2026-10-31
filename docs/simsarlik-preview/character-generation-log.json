@@ -1,0 +1,151 @@
+{
+  "neutral": [
+    {
+      "id": "emre",
+      "source": "apartment-owner-b-v1.png",
+      "prompt": "Use case: background-extraction and identity-preserve. Input is an approved fictional seller photo. Extract ONLY this exact man into a standalone photorealistic character sprite. Preserve identity, age, face, hair, clothing, proportions, hand posture and neutral attentive expression. Remove all environment completely; real transparent alpha background. Reframe as a centered head-to-upper-thigh portrait on 1024x1536 canvas, small margin above hair, both shoulders and hands visible. Natural original light, no added shadow/backdrop, no text, no logo, no props. This will be the canonical neutral pose for facial expression variations."
+    },
+    {
+      "id": "kemal",
+      "source": "apartment-owner-v1.png",
+      "prompt": "Use case: background-extraction and identity-preserve. Input is an approved fictional seller photo. Extract ONLY this exact man into a standalone photorealistic character sprite. Preserve identity, age, face, hair, clothing, proportions, hand posture and neutral attentive expression. Remove all environment completely; real transparent alpha background. Reframe as a centered head-to-upper-thigh portrait on 1024x1536 canvas, small margin above hair, both shoulders and hands visible. Natural original light, no added shadow/backdrop, no text, no logo, no props. This will be the canonical neutral pose for facial expression variations."
+    },
+    {
+      "id": "selim",
+      "source": "small-dealer-v1.png",
+      "prompt": "Use case: background-extraction and identity-preserve. Input is an approved fictional seller photo. Extract ONLY this exact man into a standalone photorealistic character sprite. Preserve identity, age, face, hair, clothing, proportions, hand posture and neutral attentive expression. Remove all environment completely; real transparent alpha background. Reframe as a centered head-to-upper-thigh portrait on 1024x1536 canvas, small margin above hair, both shoulders and hands visible. Natural original light, no added shadow/backdrop, no text, no logo, no props. This will be the canonical neutral pose for facial expression variations."
+    },
+    {
+      "id": "hasan",
+      "source": "farm-owner-v1.png",
+      "prompt": "Use case: background-extraction and identity-preserve. Input is an approved fictional seller photo. Extract ONLY this exact man into a standalone photorealistic character sprite. Preserve identity, age, face, hair, clothing, proportions, hand posture and neutral attentive expression. Remove all environment completely; real transparent alpha background. Reframe as a centered head-to-upper-thigh portrait on 1024x1536 canvas, small margin above hair, both shoulders and hands visible. Natural original light, no added shadow/backdrop, no text, no logo, no props. This will be the canonical neutral pose for facial expression variations."
+    },
+    {
+      "id": "orhan",
+      "source": "market-owner-v1.png",
+      "prompt": "Use case: background-extraction and identity-preserve. Input is an approved fictional seller photo. Extract ONLY this exact man into a standalone photorealistic character sprite. Preserve identity, age, face, hair, clothing, proportions, hand posture and neutral attentive expression. Remove all environment completely; real transparent alpha background. Reframe as a centered head-to-upper-thigh portrait on 1024x1536 canvas, small margin above hair, both shoulders and hands visible. Natural original light, no added shadow/backdrop, no text, no logo, no props. This will be the canonical neutral pose for facial expression variations."
+    }
+  ],
+  "expressions": [
+    {
+      "id": "emre",
+      "expression": "angry",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral emre transparent sprite. Change ONLY facial expression: Restrained displeasure: drawn eyebrows, firm gaze and pressed lips, no shouting. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/emre/angry-v1.png"
+    },
+    {
+      "id": "emre",
+      "expression": "pleased",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral emre transparent sprite. Change ONLY facial expression: Slightly pleased: soft eyes and subtle closed-mouth smile. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/emre/pleased-v1.png"
+    },
+    {
+      "id": "emre",
+      "expression": "skeptical",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral emre transparent sprite. Change ONLY facial expression: Evaluating skeptically: slightly furrowed brow, questioning eyes, no head movement. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/emre/skeptical-v1.png"
+    },
+    {
+      "id": "emre",
+      "expression": "deal-ready",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral emre transparent sprite. Change ONLY facial expression: Ready to agree: relaxed brow, confident warm closed-mouth smile, no gestures. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/emre/deal-ready-v1.png"
+    },
+    {
+      "id": "kemal",
+      "expression": "skeptical",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral kemal transparent sprite. Change ONLY facial expression: Evaluating skeptically: slightly furrowed brow, questioning eyes, no head movement. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/kemal/skeptical-v1.png"
+    },
+    {
+      "id": "selim",
+      "expression": "pleased",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral selim transparent sprite. Change ONLY facial expression: Slightly pleased: soft eyes and subtle closed-mouth smile. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/selim/pleased-v1.png"
+    },
+    {
+      "id": "kemal",
+      "expression": "deal-ready",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral kemal transparent sprite. Change ONLY facial expression: Ready to agree: relaxed brow, confident warm closed-mouth smile, no gestures. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/kemal/deal-ready-v1.png"
+    },
+    {
+      "id": "selim",
+      "expression": "skeptical",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral selim transparent sprite. Change ONLY facial expression: Evaluating skeptically: slightly furrowed brow, questioning eyes, no head movement. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/selim/skeptical-v1.png"
+    },
+    {
+      "id": "kemal",
+      "expression": "pleased",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral kemal transparent sprite. Change ONLY facial expression: Slightly pleased: soft eyes and subtle closed-mouth smile. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/kemal/pleased-v1.png"
+    },
+    {
+      "id": "kemal",
+      "expression": "angry",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral kemal transparent sprite. Change ONLY facial expression: Restrained displeasure: drawn eyebrows, firm gaze and pressed lips, no shouting. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/kemal/angry-v1.png"
+    },
+    {
+      "id": "selim",
+      "expression": "angry",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral selim transparent sprite. Change ONLY facial expression: Restrained displeasure: drawn eyebrows, firm gaze and pressed lips, no shouting. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/selim/angry-v1.png"
+    },
+    {
+      "id": "selim",
+      "expression": "deal-ready",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral selim transparent sprite. Change ONLY facial expression: Ready to agree: relaxed brow, confident warm closed-mouth smile, no gestures. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/selim/deal-ready-v1.png"
+    },
+    {
+      "id": "hasan",
+      "expression": "skeptical",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral hasan transparent sprite. Change ONLY facial expression: Evaluating skeptically: slightly furrowed brow, questioning eyes, no head movement. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/hasan/skeptical-v1.png"
+    },
+    {
+      "id": "hasan",
+      "expression": "deal-ready",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral hasan transparent sprite. Change ONLY facial expression: Ready to agree: relaxed brow, confident warm closed-mouth smile, no gestures. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/hasan/deal-ready-v1.png"
+    },
+    {
+      "id": "hasan",
+      "expression": "pleased",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral hasan transparent sprite. Change ONLY facial expression: Slightly pleased: soft eyes and subtle closed-mouth smile. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/hasan/pleased-v1.png"
+    },
+    {
+      "id": "hasan",
+      "expression": "angry",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral hasan transparent sprite. Change ONLY facial expression: Restrained displeasure: drawn eyebrows, firm gaze and pressed lips, no shouting. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/hasan/angry-v1.png"
+    },
+    {
+      "id": "orhan",
+      "expression": "skeptical",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral orhan transparent sprite. Change ONLY facial expression: Evaluating skeptically: slightly furrowed brow, questioning eyes, no head movement. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/orhan/skeptical-v1.png"
+    },
+    {
+      "id": "orhan",
+      "expression": "angry",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral orhan transparent sprite. Change ONLY facial expression: Restrained displeasure: drawn eyebrows, firm gaze and pressed lips, no shouting. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/orhan/angry-v1.png"
+    },
+    {
+      "id": "orhan",
+      "expression": "pleased",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral orhan transparent sprite. Change ONLY facial expression: Slightly pleased: soft eyes and subtle closed-mouth smile. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/orhan/pleased-v1.png"
+    },
+    {
+      "id": "orhan",
+      "expression": "deal-ready",
+      "prompt": "Use case: identity-preserve. Input is the canonical neutral orhan transparent sprite. Change ONLY facial expression: Ready to agree: relaxed brow, confident warm closed-mouth smile, no gestures. Keep exact identity, head angle and placement, hair silhouette, clothes and every fold, hands, body shape, pose, camera, crop and scale unchanged. Same 1024x1536 canvas. Preserve actual transparent alpha outside person, no visible dark matte, no background, no props, text or UI. Natural subtle photorealism. Only eyebrows/eyes/cheeks/mouth should differ.",
+      "destination": "assets/images/brokerage/characters/orhan/deal-ready-v1.png"
+    }
+  ]
+}

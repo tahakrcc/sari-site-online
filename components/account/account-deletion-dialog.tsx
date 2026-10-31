@@ -1,5 +1,6 @@
+import { AppModal as Modal } from '@/components/ui/AppModal';
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { useAuthActions } from "@convex-dev/auth/react";
 
 import { KeyboardSafeForm } from "@/components/ui/keyboard-safe-layout";
@@ -123,10 +124,10 @@ const styles = StyleSheet.create({
   confirmPhrase: { fontWeight: "900" },
   confirmInput: { marginTop: spacing.sm, minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: spacing.md, color: colors.ink, textAlign: "center", fontSize: 12, fontWeight: "700" },
   error: { marginTop: spacing.sm, color: ACCESSIBLE_DANGER, fontSize: 9, lineHeight: 14, textAlign: "center" },
-  actions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.lg },
-  cancel: { flex: 1, minHeight: 48, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.lg },
+  cancel: { flex: 1, flexBasis: 140, minWidth: 0, minHeight: 48, paddingVertical: 10, paddingHorizontal: 8, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border },
   cancelText: { color: colors.muted, fontSize: 10, fontWeight: "800" },
-  confirm: { flex: 1, minHeight: 48, alignItems: "center", justifyContent: "center", backgroundColor: ACCESSIBLE_DANGER },
+  confirm: { flex: 1, flexBasis: 140, minWidth: 0, minHeight: 48, paddingVertical: 10, paddingHorizontal: 8, alignItems: "center", justifyContent: "center", backgroundColor: ACCESSIBLE_DANGER },
   confirmDisabled: { opacity: 0.5 },
   confirmText: { color: colors.surface, fontSize: 9, fontWeight: "900" },
   pressed: { opacity: 0.7 },

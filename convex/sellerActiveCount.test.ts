@@ -2,7 +2,7 @@
 import { convexTest } from 'convex-test';
 import { describe, expect, it } from 'vitest';
 
-import { api } from './_generated/api';
+import { api, internal } from './_generated/api';
 import schema from './schema';
 
 const modules = import.meta.glob('./**/*.*s');
@@ -24,12 +24,12 @@ describe('galeri aktif ilan sayısı', () => {
         fuel: 'Benzin', transmission: 'Otomatik', color: 'Sarı', location: 'İstanbul',
         postedAtLabel: 'Şimdi', publishedAt: Date.now(),
       };
-      for (let index = 0; index < 25; index += 1) {
+      for (let index = 0; index < 525; index += 1) {
         await ctx.db.insert('listings', {
           ...base,
           gameId: `active-${index}`,
           vehicleGameId: `vehicle-${index}`,
-          brand: index < 13 ? 'Marka A' : 'Marka B',
+          brand: index < 513 ? 'Marka A' : 'Marka B',
           status: 'active',
           rarity: index < 4 ? 'rare' : 'standard',
           consignedById: index < 3 ? playerId : undefined,
@@ -41,9 +41,22 @@ describe('galeri aktif ilan sayısı', () => {
       return playerId;
     });
 
-    expect(await t.query(api.listings.sellerActiveCount, { sellerId })).toBe(25);
-    expect(await t.query(api.listings.sellerActiveCount, { sellerId, brand: 'Marka A' })).toBe(13);
+    expect(await t.query(api.listings.sellerActiveCount, { sellerId })).toBe(525);
+    expect(await t.query(api.listings.sellerActiveCount, { sellerId, brand: 'Marka A' })).toBe(513);
     expect(await t.query(api.listings.sellerActiveCount, { sellerId, collection: 'rare' })).toBe(4);
     expect(await t.query(api.listings.sellerActiveCount, { sellerId, collection: 'consignment' })).toBe(3);
+    expect(await t.query(api.listings.sellerBrands, { sellerId })).toEqual(['Marka A', 'Marka B']);
+
+    let page = await t.mutation(internal.migrations.backfillListingSellerBrandStats.run, {});
+    while (!page.isDone) {
+      page = await t.mutation(internal.migrations.backfillListingSellerBrandStats.run, { cursor: page.continueCursor });
+    }
+    expect(await t.run(ctx => ctx.db.query('listingSellerBrandStatsState').withIndex('by_key', q => q.eq('key', 'global')).unique()))
+      .toMatchObject({ ready: true });
+    expect(await t.query(api.listings.sellerActiveCount, { sellerId })).toBe(525);
+    expect(await t.query(api.listings.sellerActiveCount, { sellerId, brand: 'Marka A', collection: 'rare' })).toBe(4);
+    expect(await t.query(api.listings.sellerActiveCount, { sellerId, brand: 'Marka B' })).toBe(12);
+    expect(await t.query(api.listings.sellerBrands, { sellerId })).toEqual(['Marka A', 'Marka B']);
   });
+
 });

@@ -1,8 +1,10 @@
+import { internalMutation } from '../functions';
 import { v } from 'convex/values';
 
 import { internal } from '../_generated/api';
-import { internalMutation } from '../_generated/server';
+
 import { buildListingSearchTokens } from '../../shared/search';
+import { setReleaseBackfillReady } from '../lib/metrics';
 
 const BATCH = 200;
 
@@ -12,6 +14,7 @@ export const run = internalMutation({
   args: { cursor: v.optional(v.string()) },
   returns: v.object({ scanned: v.number(), updated: v.number(), isDone: v.boolean() }),
   handler: async (ctx, args) => {
+    if (args.cursor === undefined) await setReleaseBackfillReady(ctx, 'listingSearchReadyAt', false);
     const page = await ctx.db.query('listings').paginate({ cursor: args.cursor ?? null, numItems: BATCH });
     let updated = 0;
     for (const listing of page.page) {
@@ -25,7 +28,8 @@ export const run = internalMutation({
       await ctx.db.patch(listing._id, { searchTokens });
       updated += 1;
     }
-    if (!page.isDone) {
+    if (page.isDone) await setReleaseBackfillReady(ctx, 'listingSearchReadyAt', true);
+    else {
       await ctx.scheduler.runAfter(0, internal.migrations.backfillListingSearchTokens.run, {
         cursor: page.continueCursor,
       });

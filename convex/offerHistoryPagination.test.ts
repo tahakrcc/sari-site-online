@@ -45,9 +45,34 @@ async function collectPages<T>(load: (cursor: string | null) => Promise<{ page: 
 }
 
 describe('Teklif geçmişi sayfalama', () => {
+  test('ilan ekranı 100 yeni yabancı teklif gelse de alıcının kendi açık teklifini gösterir', async () => {
+    const t = convexTest(schema, modules);
+    const { buyerUserId, ownId } = await t.run(async (ctx) => {
+      const buyerUserId = await ctx.db.insert('users', {});
+      const sellerUserId = await ctx.db.insert('users', {});
+      const otherUserId = await ctx.db.insert('users', {});
+      const buyerId = await ctx.db.insert('players', playerData(buyerUserId, 'Alıcı'));
+      const sellerId = await ctx.db.insert('players', playerData(sellerUserId, 'Satıcı'));
+      const otherId = await ctx.db.insert('players', playerData(otherUserId, 'Diğer'));
+      const base = {
+        listingGameId: 'CROWDED-LISTING', vehicleGameId: 'CROWDED-VEHICLE', sellerType: 'player' as const,
+        sellerId, sellerName: 'Satıcı', askingPrice: 900_000, amount: 800_000,
+        status: 'pending' as const, events: [], expiresAt: Date.now() + 86_400_000,
+      };
+      const ownId = await ctx.db.insert('offers', { ...base, buyerId, buyerName: 'Alıcı', createdAt: 1, updatedAt: 1 });
+      for (let index = 0; index < 110; index += 1) {
+        await ctx.db.insert('offers', { ...base, buyerId: otherId, buyerName: 'Diğer', createdAt: index + 2, updatedAt: index + 2 });
+      }
+      return { buyerUserId, ownId };
+    });
+    const offers = await t.withIdentity({ subject: buyerUserId }).query(api.offers.forListing, { listingGameId: 'CROWDED-LISTING' });
+    expect(offers.map((offer) => offer._id)).toContain(ownId);
+    expect(offers).toHaveLength(1);
+  });
+
   test('100 kaydı aşan fiyat ve takas geçmişini iki rolden eksiksiz getirir', async () => {
     const t = convexTest(schema, modules);
-    const { userId, playerId } = await t.run(async (ctx) => {
+    const { userId, playerId, otherId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert('users', {});
       const otherUserId = await ctx.db.insert('users', {});
       const playerId = await ctx.db.insert('players', playerData(userId, 'Geçmiş Sahibi'));
@@ -91,24 +116,49 @@ describe('Teklif geçmişi sayfalama', () => {
           updatedAt: index + 1,
         });
       }
-      return { userId, playerId };
+      return { userId, playerId, otherId };
     });
     const client = t.withIdentity({ subject: userId });
 
-    const [bought, sold, proposed, received] = await Promise.all([
+    const [bought, sold, proposed, received, rejectedBought, rejectedSold] = await Promise.all([
       collectPages((cursor) => client.query(api.offers.mineAsBuyerPaged, { paginationOpts: { numItems: 17, cursor } })),
       collectPages((cursor) => client.query(api.offers.mineAsSellerPaged, { paginationOpts: { numItems: 17, cursor } })),
       collectPages((cursor) => client.query(api.tradeOffers.mineAsProposerPaged, { paginationOpts: { numItems: 17, cursor } })),
       collectPages((cursor) => client.query(api.tradeOffers.mineAsRecipientPaged, { paginationOpts: { numItems: 17, cursor } })),
+      collectPages((cursor) => client.query(api.offers.mineByStatusPaged, { role: 'buyer', status: 'rejected', paginationOpts: { numItems: 17, cursor } })),
+      collectPages((cursor) => client.query(api.offers.mineByStatusPaged, { role: 'seller', status: 'rejected', paginationOpts: { numItems: 17, cursor } })),
     ]);
     const offers = [...bought, ...sold].sort((a, b) => b.updatedAt - a.updatedAt);
     const trades = [...proposed, ...received].sort((a, b) => b.updatedAt - a.updatedAt);
     expect(offers).toHaveLength(135);
+    expect([...rejectedBought, ...rejectedSold]).toHaveLength(135);
+    expect(new Set([...rejectedBought, ...rejectedSold].map((offer) => offer._id)).size).toBe(135);
     expect(trades).toHaveLength(135);
     expect(new Set(offers.map((offer) => offer._id)).size).toBe(135);
     expect(new Set(trades.map((offer) => offer._id)).size).toBe(135);
     expect(offers[0]?.updatedAt).toBe(135);
     expect(trades[0]?.updatedAt).toBe(135);
     expect(offers.every((offer) => offer.buyerId === playerId || offer.sellerId === playerId)).toBe(true);
+
+    const firstPage = await client.query(api.offers.mineByStatusPaged, {
+      role: 'buyer', status: 'rejected', paginationOpts: { numItems: 10, cursor: null },
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.insert('offers', {
+        listingGameId: 'NEW-ARRIVAL', vehicleGameId: 'NEW-VEHICLE',
+        buyerId: playerId, buyerName: 'Geçmiş Sahibi', sellerType: 'player',
+        sellerId: otherId, sellerName: 'Diğer Oyuncu', askingPrice: 900_000,
+        amount: 800_000, status: 'rejected', events: [], createdAt: 1_000,
+        updatedAt: 1_000,
+      });
+    });
+    const nextPage = await client.query(api.offers.mineByStatusPaged, {
+      role: 'buyer', status: 'rejected', paginationOpts: { numItems: 10, cursor: firstPage.continueCursor },
+    });
+    const refreshed = await client.query(api.offers.mineByStatusPaged, {
+      role: 'buyer', status: 'rejected', paginationOpts: { numItems: 10, cursor: null },
+    });
+    expect(refreshed.page[0]?.listingGameId).toBe('NEW-ARRIVAL');
+    expect(nextPage.page.some((offer) => firstPage.page.some((old) => old._id === offer._id))).toBe(false);
   });
 });

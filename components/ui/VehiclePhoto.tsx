@@ -10,6 +10,8 @@ import { colors, radius } from '@/constants/theme';
 type Props = {
   // İlan (mediaStorageIds) veya araç katalog fotoğraflarının çözülmüş URL'leri.
   photoUrls?: string[];
+  /** Katalog fotoğrafı henüz yüklenmediyse paket içindeki model önizlemesini kullanır. */
+  model3d?: string;
   compact?: boolean;
   // Fotoğraf yokken yer tutucuda gösterilecek kısa etiket (ör. "ATV", "Fotoğraf yok").
   label?: string;
@@ -17,21 +19,27 @@ type Props = {
   resizeMode?: 'cover' | 'contain';
 };
 
+const BUNDLED_VEHICLE_PREVIEWS: Record<string, number> = {
+  'bmv-m4': require('../../assets/images/vehicle-previews/bmv-m4.jpg'),
+};
+
 // İlan/araç görselini gösterir: gerçek fotoğraf varsa ilk fotoğrafı (cover),
 // yoksa nötr bir yer tutucu (gri zemin + kamera ikonu). Eski 2D araç çizimi
 // (VehicleArtwork) bu bileşenle değiştirildi — her yerde gerçek ilan fotoğrafı.
-export const VehiclePhoto = memo(function VehiclePhoto({ photoUrls, compact = false, label, style, resizeMode = 'cover' }: Props) {
+export const VehiclePhoto = memo(function VehiclePhoto({ photoUrls, model3d, compact = false, label, style, resizeMode = 'cover' }: Props) {
   const uri = localAsset(photoUrls?.[0]);
+  const bundledSource = model3d ? BUNDLED_VEHICLE_PREVIEWS[model3d] : undefined;
+  const source = uri ? { uri } : bundledSource;
   return (
     <View style={[styles.canvas, compact && styles.canvasCompact, style]}>
-      {uri ? (
+      {source ? (
         // expo-image: memory-disk cache (ikinci açılışta yeniden indirmez) + görüntülenen
         // boyuta göre decode (liste kartında tam çözünürlük decode edilmez) + recycle anahtarı.
         <Image
-          source={{ uri }}
+          source={source}
           contentFit={resizeMode}
           cachePolicy="memory-disk"
-          recyclingKey={uri}
+          recyclingKey={uri ?? model3d}
           priority={compact ? 'high' : 'normal'}
           transition={compact ? 0 : 80}
           style={styles.image}

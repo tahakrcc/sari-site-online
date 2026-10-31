@@ -2,18 +2,33 @@ import { cronJobs, makeFunctionReference } from 'convex/server';
 import { internal } from './_generated/api';
 
 const crons = cronJobs();
+crons.interval('prepare daily car quiz', { hours: 1 }, internal.carQuiz.prepareDailyPacks, {});
+crons.interval('clean expired car quiz records', { hours: 1 }, internal.carQuiz.cleanup, {});
+// 15:00 UTC = 18:00 Türkiye. Hatırlatmalar yalnızca açıkça izin veren hesaplara gider.
+crons.cron('send optional daily activity reminders', '0 15 * * *', makeFunctionReference<'mutation', { cursor?: string; dayKey?: string }, null>('activityReminderNotifications:sendDue'), {});
+crons.interval('sync fictional brand markets', { minutes: 5 }, internal.brandMarket.syncBrands, { cursor: undefined });
+crons.interval('move fictional brand markets', { minutes: 5 }, internal.brandMarket.tick, { cursor: undefined });
 const resumeSafeMigration = makeFunctionReference<'mutation', {}, null>('migrations/safeTransition:run');
 const recoverListingReportCleanup = makeFunctionReference<'mutation', {}, number>('lib/listingReportCleanup:recoverStale');
 
 // Süresi biten garaj yarışmalarını saatte bir sonuçlandır.
 crons.interval('finalize garage contest', { hours: 1 }, internal.garageContest.finalizeDue, {});
 crons.interval('backfill garage contest scores', { hours: 1 }, internal.garageContest.backfillScores, {});
+crons.cron('prepare automatic daily duels', '5 19 * * *', internal.dailyDuels.prepareAutomaticEntries, {});
+crons.interval('finalize daily vehicle duels', { minutes: 5 }, internal.dailyDuels.finalizeDue, {});
+// Türkiye saatiyle 00.05 = 21.05 UTC. Önceki akşam seçilen araçları eşleştir.
+crons.cron('match daily vehicle duels', '5 21 * * *', internal.dailyDuels.matchDailyEntries, {});
+// Deploy veya geçici kesinti tam zamanlı işi kaçırırsa idempotent kurtarma turu çalışır.
+crons.interval('recover daily vehicle duel matching', { minutes: 5 }, internal.dailyDuels.matchDailyEntries, {});
 
 // Eski bildirimleri günde bir temizle (tablo sınırsız büyümesin).
 crons.interval('prune old notifications', { hours: 24 }, internal.notifications.pruneOld, {});
 
 // Süresi dolan galeri alım taleplerini saatte bir kapat.
 crons.interval('expire buy requests', { hours: 1 }, internal.buyRequests.expireDue, {});
+// Eski açık konsinye tekliflerine 24 saatlik bitişi kaldığı yerden uygular.
+crons.interval('backfill legacy consignment expiry', { minutes: 5 }, internal.galleryDeals.ensureLegacyExpiryBackfill, {});
+crons.interval('expire wanted requests', { minutes: 15 }, makeFunctionReference<'mutation', {}, { processed: number; isDone: boolean }>('wantedRequests:expireDue'), {});
 
 // Süresi dolan aktif takas tekliflerini 15 dakikada bir 'expired'a çek (Paket 12:
 // zaman-bağlı durum bayatlığı). Teklif listeleri + sunulan aracın uygunluğu reaktif
@@ -65,6 +80,11 @@ crons.interval('cleanup expired upload intents', { hours: 1 }, internal.uploadSe
 
 // Kapanan/satılan sistem ilanlarının hedef slotlarını küçük, idempotent batchlerle doldur.
 crons.interval('replenish system market slots', { minutes: 15 }, internal.systemReplenishment.trigger, { reason: 'cron' });
+crons.interval('publish due brokerage sale stock', { minutes: 15 },
+  makeFunctionReference<'mutation', {}, number>('brokerageSaleStock:publishDue'), {});
+crons.interval('evaluate stale player listings for system buyer', { minutes: 15 }, internal.systemBuyer.tick, {});
+// Yeniden satış ayrı aşamadır; satın alma botu kendi başına ilan açmaz.
+crons.interval('expire system buyer offers', { minutes: 15 }, internal.systemBuyer.expireOffers, {});
 
 // Kimlik doğrulama deneme sayaçları ve hız sınırı kayıtları günlük temizlenir;
 // aksi hâlde her kullanıcı adı/aksiyon için satır birikerek sınırsız büyürler.
@@ -78,6 +98,7 @@ crons.interval('cleanup admin access state', { minutes: 1 }, internal.adminAcces
 
 // Uygulama içi hata kayıtlarını 30 günlük saklama süresi sonunda küçük partilerle temizle.
 crons.interval('cleanup operational incidents', { hours: 6 }, internal.operationalEvents.cleanupExpired, {});
+crons.interval('cleanup player activity markers', { hours: 6 }, internal.playerActivity.cleanupExpired, {});
 
 // Hata alan veya scheduler zinciri kesilen bildirim fan-out işlerini yeniden
 // başlatır; kalıcı hatalar sınırlı denemeden sonra failed durumuna geçer.
@@ -91,5 +112,9 @@ crons.interval('recover listing report cleanup jobs', { minutes: 5 }, recoverLis
 crons.interval('reconcile google play voided purchases', { hours: 6 }, internal.storeVerification.reconcileGoogleVoidedPurchases, {});
 
 crons.interval('acil-ilan-uretimi', { minutes: 1 }, internal.emergencyListings.tick, {});
+crons.interval('acik-artirma-durum-ve-otomatik-uretim', { minutes: 1 }, internal.auctions.tick, {});
+crons.interval('acik-artirma-duyuru-kurtarma', { minutes: 5 }, internal.auctions.recoverBroadcast, {});
+
+crons.interval('recover google play finalizations', { minutes: 1 }, internal.store.recoverFinalizations, {});
 
 export default crons;

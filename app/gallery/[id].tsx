@@ -1,3 +1,7 @@
+import { modularGalleryEnabled } from '@/shared/galleryBuildingRelease';
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
+import { AppModal as Modal } from '@/components/ui/AppModal';
+import { reviewTagLabel } from '@/data/reputation';
 import { useSafeRouter } from '@/lib/navigation';
 import { useLocalSearchParams } from "expo-router";
 import { useGo } from "@/lib/useGo";
@@ -5,22 +9,25 @@ import { Platform, Pressable, ScrollView, FlatList, StyleSheet, useWindowDimensi
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 
 import { AppIcon } from "@/components/ui/AppIcon";
+import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
+import { BadgeChip } from "@/components/ui/BadgeChip";
+import type { AvatarStyle, ProfileFrame } from '@/types/player';
 import { VehiclePhoto } from "@/components/ui/VehiclePhoto";
 import { ListingCard } from "@/components/ui/ListingCard";
 import { MarketHeader } from "@/components/ui/MarketHeader";
+import { ScreenState } from '@/components/ui/ScreenState';
 import { GalleryScene } from "@/components/3d/GalleryScene";
-import { getGalleryTier } from "@/components/3d/galleryTier";
 import { GalleryTiersPreview } from "@/components/gallery/GalleryTiersPreview";
 import { vehicleModelSlug } from "@/data/catalog";
 import { useVehicleModelSources, useVehicleModelUrls } from "@/hooks/useVehicleModel";
 import { WebViewGalleryViewer } from "@/components/3d/WebViewGalleryViewer";
 import { useEffect, useState } from "react";
 import { usePowerState } from "expo-battery";
-import { Modal } from "react-native";
+
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useIsFocused } from "@/hooks/useIsFocused";
 import { colors, spacing, radius } from "@/constants/theme";
-import { usePublicProfile, usePreviousGarageContestWinner, useToggleFollowMutation } from "@/hooks/api";
+import { usePublicProfile, usePreviousGarageContestWinner, useToggleFollowMutation, useToggleBlockMutation, usePlayerReviews } from "@/hooks/api";
 import { useSellerActiveListingCount, useSellerListingsPaged, useSellerBrands, useVehiclesByIds } from "@/hooks/useMarketData";
 import { ContentReportButton } from "@/components/ui/ReportDialog";
 import { LocalizedAlert as Alert } from "@/lib/localizedAlert";
@@ -39,12 +46,17 @@ export default function GalleryProfileScreen() {
   const go = useGo();
   const profile = usePublicProfile(id);
   const toggleFollowPlayer = useToggleFollowMutation();
+  const toggleBlockPlayer = useToggleBlockMutation();
+  const reviews = usePlayerReviews(id);
   const promotionNow = useMinuteNow();
 
   const showcaseIds = (profile?.showcaseVehicleIds ?? []).slice(0, MAX_SHOWCASE_VEHICLES);
   const vehicles = useVehiclesByIds(showcaseIds);
   const isOwn = profile?.isSelf ?? false;
   const gallery = profile?.gallery;
+  const garageVehicles = useVehiclesByIds(modularGalleryEnabled && gallery?.garageVehicleId ? [gallery.garageVehicleId] : []);
+  const garageVehicle = garageVehicles.find(vehicle => vehicle.currentOwner.id === id);
+  const garageUrls = useVehicleModelUrls(modularGalleryEnabled && Platform.OS !== 'web' && garageVehicle ? [garageVehicle.model3d ?? vehicleModelSlug(garageVehicle.brand, garageVehicle.model)] : []);
   const isFollowing = profile?.isFollowing ?? false;
   const [showTiersModal, setShowTiersModal] = useState(false);
   const [collection, setCollection] = useState<
@@ -54,7 +66,7 @@ export default function GalleryProfileScreen() {
 
   const uniqueBrands = useSellerBrands(id as string);
 
-  const { items: displayListings, loadMore, canLoadMore, status } = useSellerListingsPaged(id, filterBrand, collection, 20);
+  const { items: displayListings, loadMore, canLoadMore } = useSellerListingsPaged(id, filterBrand, collection, 20);
   const activeListingCount = useSellerActiveListingCount(id, filterBrand, collection);
 
   const isFocused = useIsFocused();
@@ -73,8 +85,8 @@ export default function GalleryProfileScreen() {
     .slice(0, MAX_SHOWCASE_VEHICLES);
   const stagedShowcase = showcaseForModels.slice(0, lowPower3D ? 1 : visibleModelCount);
   const showcaseSlugs = stagedShowcase.map((vehicle) => vehicle?.model3d ?? vehicleModelSlug(vehicle?.brand, vehicle?.model));
-  const showcaseSources = useVehicleModelSources(showcaseSlugs); // web r3f (yerel dosya)
-  const showcaseUrls = useVehicleModelUrls(showcaseSlugs); // native WebView (Convex URL)
+  const showcaseSources = useVehicleModelSources(Platform.OS === "web" ? showcaseSlugs : []); // web r3f (yerel dosya)
+  const showcaseUrls = useVehicleModelUrls(Platform.OS === "web" ? [] : showcaseSlugs); // native WebView (Convex URL)
 
   useEffect(() => {
     if (!isFocused || lowPower3D) {
@@ -93,7 +105,7 @@ export default function GalleryProfileScreen() {
     (profile.isBlocked || profile.blockedByProfile)
   )
     return (
-      <View style={styles.screen}>
+      <ScreenSafeArea style={styles.screen}>
         <MarketHeader
           title="Galeri Profili"
           compact
@@ -116,11 +128,18 @@ export default function GalleryProfileScreen() {
             </Pressable>
           ) : null}
         </View>
-      </View>
+      </ScreenSafeArea>
+    );
+  if (id && profile === undefined)
+    return (
+      <ScreenSafeArea style={styles.screen}>
+        <MarketHeader title="Galeri Profili" compact onBack={() => router.back()} />
+        <ScreenState kind="loading" title="Galeri yükleniyor" />
+      </ScreenSafeArea>
     );
   if (!profile || !gallery)
     return (
-      <View style={styles.screen}>
+      <ScreenSafeArea style={styles.screen}>
         <MarketHeader
           title="Galeri Profili"
           compact
@@ -129,17 +148,16 @@ export default function GalleryProfileScreen() {
         <View style={styles.missing}>
           <Text style={styles.missingTitle}>Galeri bulunamadı.</Text>
         </View>
-      </View>
+      </ScreenSafeArea>
     );
-  const owner = displayListings.length > 0 ? displayListings[0].seller : profile;
-  const ownerProfile = typeof owner === 'string' ? profile : owner;
+  const ownerProfile = profile;
   const showcase = showcaseIds
     .map((vehicleId) => vehicles.find((vehicle) => vehicle.id === vehicleId))
     .filter((vehicle) => vehicle?.currentOwner.id === id);
   const rating = (ownerProfile as any)?.rating ?? 5.0;
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title={gallery?.name ?? "Galeri"} compact onBack={() => router.back()} />
       <FlatList
         data={displayListings}
@@ -166,9 +184,10 @@ export default function GalleryProfileScreen() {
                 Native'de galeri logosu ile sade bir hero gösterilir. */}
             {Platform.OS === "web" ? (
             <GalleryScene
+              buildingState={gallery}
               isFocused={isFocused}
               lowPower3D={lowPower3D}
-              tier={getGalleryTier((ownerProfile as any).level)}
+              tier={((ownerProfile as any).gallery?.benefits?.tier ?? 1)}
               name={gallery.name}
               monogram={gallery.logoText}
               customizationIds={gallery.equippedCustomizationIds ?? []}
@@ -178,10 +197,14 @@ export default function GalleryProfileScreen() {
             />
             ) : (
               <WebViewGalleryViewer
+                buildingState={gallery}
+                garageUrl={garageUrls[0]}
+                garageCategory={garageVehicle?.category}
                 carUrls={showcaseUrls.filter((u): u is string => !!u)}
+                carCategories={stagedShowcase.filter((_, index) => !!showcaseUrls[index]).map((vehicle) => vehicle?.category ?? 'automobile')}
                 galleryName={gallery.name}
                 monogram={gallery.logoText}
-                tier={getGalleryTier((ownerProfile as any).level)}
+                tier={((ownerProfile as any).gallery?.benefits?.tier ?? 1)}
                 customizationIds={gallery.equippedCustomizationIds ?? []}
               />
             )}
@@ -195,6 +218,7 @@ export default function GalleryProfileScreen() {
             <View style={styles.logo}>
               <Text style={styles.logoText}>{gallery.logoText ?? "SS"}</Text>
             </View>
+            <PlayerAvatar style={profile.avatarStyle as AvatarStyle} frame={profile.profileFrame as ProfileFrame} size={46} />
             <View style={styles.profileTexts}>
               <View
                 style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
@@ -213,22 +237,16 @@ export default function GalleryProfileScreen() {
                   <Text style={styles.championBadgeText}>♛ HAFTANIN GALERİSİ</Text>
                 </View>
               ) : null}
-              <Pressable
-                accessibilityLabel={`${(ownerProfile as any).displayName} oyuncu profilini aç`}
-                onPress={() => go(`/player/${(ownerProfile as any).id}`)}
-                style={styles.ownerRowBlack}
-              >
-                {gallery.verified ? (
-                  <AppIcon name="verified" size={14} color={colors.success} />
-                ) : null}
+              <View style={styles.ownerRowBlack}>
+                {gallery.verified ? <AppIcon name="verified" size={14} color={colors.success} /> : null}
                 <Text style={styles.ownerTextBlack}>
-                  {(ownerProfile as any).displayName} · @{(ownerProfile as any).username}
-                  {gallery.trustScore !== undefined
-                    ? ` · Güven ${gallery.trustScore}`
-                    : ""}
+                  {profile.city}{gallery.trustScore !== undefined ? ` · Güven ${gallery.trustScore}` : ''}
                 </Text>
-                <AppIcon name="right" size={13} color={colors.subtle} />
-              </Pressable>
+              </View>
+              <View style={styles.ownerRowBlack}>
+                <Text style={styles.ownerTextBlack} numberOfLines={1}>{profile.displayName} · Sv {profile.level} {profile.levelTitle}</Text>
+                <BadgeChip badgeId={profile.equippedBadgeId} showLabel={false} size={15} />
+              </View>
             </View>
           </View>
           <Text style={styles.descriptionBlack}>{gallery.description}</Text>
@@ -292,6 +310,9 @@ export default function GalleryProfileScreen() {
                   <Text style={styles.sellButtonText}>Araç Sat</Text>
                 </Pressable>
               </View>
+              <Pressable accessibilityLabel="Galeriyi engelle" style={styles.secondaryAction} onPress={() => Alert.alert('Galeriyi engelle', 'Bu galerinin içerikleri gizlenecek ve takipleşme kaldırılacak.', [{ text: 'Vazgeç', style: 'cancel' }, { text: 'Engelle', style: 'destructive', onPress: () => { void toggleBlockPlayer({ targetPlayerId: id as any }).catch((error) => Alert.alert('Engellenemedi', errorMessage(error))); } }])}>
+                <Text style={styles.secondaryActionText}>Galeriyi Engelle</Text>
+              </Pressable>
               <ContentReportButton
                 targetType="gallery"
                 targetPlayerId={id}
@@ -311,6 +332,13 @@ export default function GalleryProfileScreen() {
           />
           <Stat value={`${activeListingCount ?? displayListings.length}`} label="aktif ilan" />
         </View>
+        {reviews.length > 0 ? <View style={{ padding: spacing.lg, gap: spacing.sm }}>
+          <Text style={styles.sectionTitle}>Müşteri Değerlendirmeleri</Text>
+          {reviews.slice(0, 3).map((review) => <View key={review.id} style={{ padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+            <Text style={{ color: colors.ink, fontWeight: '700', fontSize: 12 }}>{review.reviewerName} · {'★'.repeat(review.rating)}{'☆'.repeat(5 - review.rating)}</Text>
+            <Text style={{ color: colors.muted, fontSize: 11, marginTop: 5 }}>{review.tagIds.map((tagId) => reviewTagLabel(tagId as any)).join(' · ')}</Text>
+          </View>)}
+        </View> : null}
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Vitrin Araçları</Text>
           <Text style={styles.sectionCount}>
@@ -469,10 +497,10 @@ export default function GalleryProfileScreen() {
             compact
             onBack={() => setShowTiersModal(false)}
           />
-          <GalleryTiersPreview currentTier={getGalleryTier((ownerProfile as any).level)} />
+          <GalleryTiersPreview currentTier={((ownerProfile as any).gallery?.benefits?.tier ?? 1)} />
         </SafeAreaView>
       </Modal>
-    </View>
+    </ScreenSafeArea>
   );
 }
 

@@ -1,10 +1,10 @@
+import { internalMutation } from '../functions';
 import { v } from 'convex/values';
 
-import { internalMutation } from '../_generated/server';
+
 import { internal } from '../_generated/api';
-import { galleryListingFields } from '../lib/galleryDenorm';
+import { refreshActiveListingGalleryIdentity } from '../lib/galleryDenorm';
 import type { Doc, Id } from '../_generated/dataModel';
-import { adjustActiveListingCount, listingUsesGalleryQuota } from '../lib/listingSellerStats';
 
 // Mevcut ilanlara galeri alanlarını (galleryName / galleryPlateText / galleryTier)
 // bir defaya mahsus işler. Bu alanlar eklenmeden önce oluşmuş ilanlar aksi hâlde
@@ -28,32 +28,15 @@ export const run = internalMutation({
     const sellerCache = new Map<string, Doc<'players'> | null>();
     let updated = 0;
     for (const listing of page.page) {
-      if (listing.sellerType !== 'player') continue;
-      let seller = sellerCache.get(listing.sellerId);
+      if (listing.sellerType !== 'player' || listing.status !== 'active') continue;
+      const identityId = listing.consignedById ? listing.listedByGalleryId : listing.sellerId;
+      if (!identityId) continue;
+      let seller = sellerCache.get(identityId);
       if (seller === undefined) {
-        seller = await ctx.db.get(listing.sellerId as Id<'players'>).catch(() => null);
-        sellerCache.set(listing.sellerId, seller ?? null);
+        seller = await ctx.db.get(identityId as Id<'players'>).catch(() => null);
+        sellerCache.set(identityId, seller ?? null);
       }
-      const fields = galleryListingFields(seller);
-      if (
-        listing.galleryName === fields.galleryName
-        && listing.galleryPlateText === fields.galleryPlateText
-        && listing.galleryTier === fields.galleryTier
-      ) continue;
-      const statsSellerId = listing.sellerId as Id<'players'>;
-      const wasGalleryQuota = listingUsesGalleryQuota(listing, statsSellerId);
-      const nextListing = { ...listing, ...fields };
-      const willUseGalleryQuota = listingUsesGalleryQuota(nextListing, statsSellerId);
-      if (listing.status === 'active' && listing.sellerStatsCounted && wasGalleryQuota !== willUseGalleryQuota) {
-        await adjustActiveListingCount(ctx, listing, -1);
-        await adjustActiveListingCount(ctx, nextListing, 1);
-      }
-      await ctx.db.patch(listing._id, {
-        galleryName: fields.galleryName,
-        galleryPlateText: fields.galleryPlateText,
-        galleryTier: fields.galleryTier,
-      });
-      updated += 1;
+      if (await refreshActiveListingGalleryIdentity(ctx, listing, seller ?? null)) updated += 1;
     }
     if (!page.isDone) {
       await ctx.scheduler.runAfter(0, internal.migrations.backfillListingGalleryFields.run, {

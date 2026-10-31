@@ -21,6 +21,7 @@ const GLB = (slug) =>
 const VEHICLES = [
   { slug: "chevrol-corvet-c7", file: "corvette-c7" },
   { slug: "bmv-320i",          file: "bmw-320i" },
+  { slug: "bmv-m4",            file: "bmv-m4" },
   { slug: "tesva-modul-y",     file: "tesla-model-y" },
   { slug: "aurin-q5",          file: "audi-q5" },
   { slug: "yamaho-r25",        file: "yamaha-r25" },

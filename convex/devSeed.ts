@@ -1,8 +1,12 @@
+import { internalMutation } from './functions';
 import { v } from 'convex/values';
-import { internalMutation } from './_generated/server';
+
 import { synthesizeCondition, BODY_PARTS } from './lib/inspection';
 import { buildListingSearchTokens, normalizeSearchText } from '../shared/search';
+import { wantedVehicleKey } from '../shared/wantedMatching';
+import { dailyDuelSchedule } from '../shared/dailyDuels';
 import { CATALOG_SEED } from './lib/catalogSeed';
+import { catalogSearchText } from './lib/catalogSearch';
 
 
 // Katalogdaki 48 model (glb'si olanlar). brand/model istemcideki vehicleModelSlug ile
@@ -88,7 +92,7 @@ const MODELS: Row[] = [
   { brand: 'Lamborni', model: 'Aventor', category: 'automobile', bodyType: 'Spor', fuel: 'Benzin', price: 65_000_000 },
   { brand: 'Bugarti', model: 'Charon', category: 'automobile', bodyType: 'Spor', fuel: 'Benzin', price: 250_000_000 },
   { brand: 'Tovas', model: 'Sahin', category: 'automobile', bodyType: 'Sedan', fuel: 'Benzin', price: 300_000 },
-  { brand: 'Chevron', model: 'Impalo 1967', category: 'classic', bodyType: 'Klasik', fuel: 'Benzin', price: 4_000_000 },
+  { brand: 'Chevrol', model: 'Impalo 1967', category: 'classic', bodyType: 'Klasik', fuel: 'Benzin', price: 4_000_000 },
   { brand: 'Dodgo', model: 'Charjer 1970', category: 'classic', bodyType: 'Klasik', fuel: 'Benzin', price: 8_000_000 },
   { brand: 'Harvin', model: 'Road King', category: 'motorcycle', bodyType: 'Cruiser', fuel: 'Benzin', price: 1_700_000 },
 ];
@@ -262,6 +266,7 @@ export const reseedFull = internalMutation({
           ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı',
           ownershipHistory: [{ id: `own-${gameId}`, ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı', acquiredAt: now, acquiredPrice: price }],
           searchText: normalizeSearchText(`${row.brand} ${row.model} ${trim} ${year}`),
+          wantedMatchKey: wantedVehicleKey(row.brand, row.model),
           createdAt: now,
         });
         await ctx.db.insert('vehicleConditions', { vehicleGameId: gameId, ...cond });
@@ -339,6 +344,7 @@ export const reseedShowroom = internalMutation({
         ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı',
         ownershipHistory: [{ id: `own-${gameId}`, ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı', acquiredAt: now, acquiredPrice: row.price }],
         searchText: normalizeSearchText(`${row.brand} ${row.model} Standart ${year}`),
+        wantedMatchKey: wantedVehicleKey(row.brand, row.model),
         createdAt: now,
       });
       await ctx.db.insert('vehicleConditions', {
@@ -366,6 +372,112 @@ export const reseedShowroom = internalMutation({
   },
 });
 
+// Yerel/sunum önizlemesi: bugünün düello ekranını gerçek kullanıcı verisine
+// dokunmadan doldurur. Aynı gün yeniden çalıştırıldığında önce kendi ürettiği
+// kayıtları temizlediği için kartlar çoğalmaz.
+export const seedDailyDuelPreview = internalMutation({
+  args: { username: v.string() },
+  handler: async (ctx, args) => {
+    const player = await ctx.db.query('players')
+      .withIndex('by_username', (q) => q.eq('username', args.username))
+      .unique();
+    if (!player) throw new Error(`Oyuncu bulunamadı: ${args.username}`);
+
+    const schedule = dailyDuelSchedule(Date.now());
+    const existingEntry = await ctx.db.query('dailyDuelEntries')
+      .withIndex('by_day_player', (q) => q.eq('dayKey', schedule.dayKey).eq('playerId', player._id))
+      .unique();
+    if (!existingEntry) throw new Error('Önce düello aracını seçmelisin.');
+
+    const selectedVehicle = await ctx.db.query('vehicles')
+      .withIndex('by_gameId', (q) => q.eq('gameId', existingEntry.vehicleGameId))
+      .unique();
+    if (!selectedVehicle) throw new Error('Seçili düello aracı bulunamadı.');
+
+    const players = (await ctx.db.query('players').take(100))
+      .filter((candidate) => candidate._id !== player._id && candidate.accountStatus !== 'deleted');
+    if (players.length < 2) throw new Error('Önizleme için en az iki rakip oyuncu gerekli.');
+
+    const vehicles = (await ctx.db.query('vehicles').take(200))
+      .filter((vehicle) => !vehicle.deletionArchiveState && !vehicle.availability?.partsOnly);
+    if (vehicles.length < 15) throw new Error('Önizleme için yeterli araç bulunamadı.');
+
+    const vehicleSnapshot = (vehicle: typeof selectedVehicle) => ({
+      gameId: vehicle.gameId,
+      brand: vehicle.brand,
+      model: vehicle.model,
+      trim: vehicle.trim,
+      year: vehicle.year,
+      mileage: vehicle.mileage,
+      marketValue: vehicle.marketValue,
+      category: vehicle.category ?? vehicle.bodyType ?? 'vehicle',
+    });
+    const brandKey = (brand: string) => brand.trim().normalize('NFKC').toLocaleLowerCase('tr-TR');
+    const differentBrandVehicle = (vehicle: typeof selectedVehicle, startAt = 0) => {
+      for (let offset = 0; offset < vehicles.length; offset += 1) {
+        const candidate = vehicles[(startAt + offset) % vehicles.length];
+        if (brandKey(candidate.brand) !== brandKey(vehicle.brand)) return candidate;
+      }
+      throw new Error('Önizleme için farklı markalarda en az iki araç gerekli.');
+    };
+
+    const existingMatches = await ctx.db.query('dailyDuelMatches')
+      .withIndex('by_day_status', (q) => q.eq('dayKey', schedule.dayKey).eq('status', 'open'))
+      .take(100);
+    for (const match of existingMatches) {
+      if (match.pairKey.startsWith('preview:')) await ctx.db.delete(match._id);
+    }
+
+    if (existingEntry.matchId) {
+      const previousOwnMatch = await ctx.db.get(existingEntry.matchId);
+      if (previousOwnMatch?.pairKey.startsWith('preview:')) await ctx.db.delete(previousOwnMatch._id);
+    }
+
+    const now = Date.now();
+    const closesAt = Math.max(schedule.closesAt, now + 6 * 60 * 60 * 1_000);
+    const ownOpponent = players[0];
+    const ownOpponentVehicle = vehicles.find((vehicle) => vehicle.ownerId === ownOpponent._id && brandKey(vehicle.brand) !== brandKey(selectedVehicle.brand))
+      ?? differentBrandVehicle(selectedVehicle);
+    const ownMatchId = await ctx.db.insert('dailyDuelMatches', {
+      dayKey: schedule.dayKey,
+      pairKey: `preview:own:${player._id}:${ownOpponent._id}`,
+      playerAId: player._id,
+      playerBId: ownOpponent._id,
+      vehicleA: vehicleSnapshot(selectedVehicle),
+      vehicleB: vehicleSnapshot(ownOpponentVehicle),
+      voteCountA: 0,
+      voteCountB: 0,
+      status: 'open',
+      closesAt,
+      createdAt: now,
+    });
+    await ctx.db.patch(existingEntry._id, { status: 'matched', matchId: ownMatchId });
+
+    const feedMatchIds = [];
+    for (let index = 0; index < 7; index += 1) {
+      const first = vehicles[(index * 2 + 1) % vehicles.length];
+      const second = differentBrandVehicle(first, index * 2 + 2);
+      const playerA = players[index % players.length];
+      const playerB = players[(index + 1) % players.length];
+      feedMatchIds.push(await ctx.db.insert('dailyDuelMatches', {
+        dayKey: schedule.dayKey,
+        pairKey: `preview:feed:${schedule.dayKey}:${index}`,
+        playerAId: playerA._id,
+        playerBId: playerB._id,
+        vehicleA: vehicleSnapshot(first),
+        vehicleB: vehicleSnapshot(second),
+        voteCountA: index % 3,
+        voteCountB: (index + 1) % 3,
+        status: 'open',
+        closesAt,
+        createdAt: now + index,
+      }));
+    }
+
+    return { dayKey: schedule.dayKey, ownMatchId, feedMatchIds, totalMatches: 8 };
+  },
+});
+
 export const importCatalog = internalMutation({
   args: {},
   returns: v.number(),
@@ -378,6 +490,7 @@ export const importCatalog = internalMutation({
         brand: s.brand,
         model: s.model,
         normalizedKey: s.brand.toLowerCase() + '_' + s.model.toLowerCase(),
+        searchText: catalogSearchText(s.brand, s.model),
         model3d: s.model3d,
         category: s.category,
         bodyType: s.bodyType,

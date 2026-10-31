@@ -38,10 +38,11 @@ describe('teklif, takas ve açılır pencere klavye korumaları', () => {
     const location = read('components/ui/LocationPicker.tsx');
     const vehicle = read('components/vehicle/GalleryVehiclePickerModal.tsx');
 
-    expect(location).toContain('automaticOffset');
+    expect(location).toContain('KeyboardModalFrame');
     expect(location).toContain('keyboardShouldPersistTaps="handled"');
     expect(vehicle).toContain('keyboardDismissMode="on-drag"');
     expect(vehicle).toContain('keyboardShouldPersistTaps="handled"');
-    expect(vehicle).toContain('insets.bottom + spacing.lg');
+    expect(vehicle).toContain('<ScreenSafeArea');
+    expect(vehicle).toContain('automaticOffset');
   });
 });

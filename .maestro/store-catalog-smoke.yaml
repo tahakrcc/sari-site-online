@@ -12,6 +12,13 @@ appId: com.sariaraba.app
       visible: "^Aç$"
     commands:
       - tapOn: "^Aç$"
+- runFlow:
+    when:
+      visible: "^Bugünkü ödülün hazır$"
+    commands:
+      - tapOn:
+          text: "^Çarkı kapat$"
+          index: 1
 - extendedWaitUntil:
     visible: "Oyun Parası"
     timeout: 30000

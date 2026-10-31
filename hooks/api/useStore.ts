@@ -11,5 +11,5 @@ export function useVerifyStorePurchase() {
 }
 
 export function useStoreHistory() {
-  return useQuery(api.store.history) ?? [];
+  return useQuery(api.store.history, { previewOnly: true }) ?? [];
 }

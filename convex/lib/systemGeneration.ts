@@ -7,9 +7,16 @@ import { listingPhotoOrder, listingPhotoSequenceFromKey } from '../../shared/lis
 import { buildListingSearchTokens } from '../../shared/search';
 import { insertVehicleWithMetrics, recordVehicleOwnerTypeChange, recordVehicleOwnershipChange } from './metrics';
 import { recordOwnershipTransition } from './vehicleOwnershipEvents';
+import { adjustedSystemVehicleValue } from './brandMarketValue';
 
 const CITIES = ['İstanbul, Kadıköy', 'İstanbul, Beşiktaş', 'Ankara, Çankaya', 'İzmir, Bornova', 'Bursa, Nilüfer', 'Antalya, Muratpaşa'];
 const COLORS = [{ v: 'graphite', n: 'Grafit Gri' }, { v: 'blue', n: 'Lacivert' }, { v: 'red', n: 'Kırmızı' }, { v: 'white', n: 'Beyaz' }, { v: 'green', n: 'Yeşil' }];
+const CATEGORY_LABELS: Record<string, string> = {
+  automobile: 'Otomobil', suv: 'Arazi, SUV & Pickup', electric: 'Elektrikli Araçlar',
+  motorcycle: 'Motosiklet', commercial: 'Ticari Araçlar', marine: 'Deniz Araçları',
+  caravan: 'Karavan', classic: 'Klasik Araçlar', atv: 'ATV', utv: 'UTV', scrap: 'Hurda Araçlar',
+};
+const categoryLabelFor = (category: string) => CATEGORY_LABELS[category] ?? 'Otomobil';
 const pick = <T,>(values: T[]): T => values[Math.floor(Math.random() * values.length)];
 const rnd = (min: number, max: number, step = 1) => Math.round((min + Math.random() * (max - min)) / step) * step;
 
@@ -60,10 +67,11 @@ export async function createSystemListingFromModel(
     }
   }
   const mileage = rnd(5_000, 180_000, 1_000);
-  const price = rnd(Math.round(baseMarketValue * 0.85), Math.round(baseMarketValue * 1.1), 5_000);
+  const adjustedBaseValue = await adjustedSystemVehicleValue(ctx, model.brand, baseMarketValue);
+  const price = rnd(Math.round(adjustedBaseValue * 0.85), Math.round(adjustedBaseValue * 1.1), 5_000);
   const trim = pick(['Prime', 'Elite', 'Sport', 'Comfort']);
   const vehicleGameId = await uniqueVehicleGameId(ctx);
-  const categoryLabel = model.category === 'electric' ? 'Elektrikli Araçlar' : model.category === 'suv' ? 'Arazi, SUV & Pickup' : 'Otomobil';
+  const categoryLabel = categoryLabelFor(model.category);
   const condition = synthesizeCondition({ gameId: vehicleGameId, rarity: 'standard', mileage });
   const orderedPhotos = listingPhotoOrder(
     model.photos ?? [],
@@ -96,6 +104,33 @@ export async function createSystemListingFromModel(
   });
   await incrementMarketCount(ctx, model.brand, model.model, 1, model.category, 'system');
   return { vehicleGameId, listingGameId };
+}
+
+// Açık artırma aracı hiçbir zaman normal pazar ilanı olarak yayınlanmaz.
+export async function createSystemAuctionVehicleFromModel(
+  ctx: MutationCtx, model: Doc<'vehicleCatalog'>, now: number,
+): Promise<string> {
+  const gameId = await uniqueVehicleGameId(ctx);
+  const yearData = model.yearsData?.length ? pick(model.yearsData) : undefined;
+  const year = yearData?.year ?? rnd(2016, 2025);
+  const marketValue = await adjustedSystemVehicleValue(ctx, model.brand, yearData?.marketValue ?? model.baseMarketValue);
+  const mileage = rnd(5_000, 180_000, 1_000);
+  const color = pick(COLORS);
+  const condition = synthesizeCondition({ gameId, rarity: 'standard', mileage });
+  await insertVehicleWithMetrics(ctx, {
+    gameId, brand: model.brand, model: model.model, trim: 'Standart', year, mileage,
+    color: color.v, colorName: color.n, fuel: model.defaultFuel,
+    transmission: model.defaultTransmission, marketValue, lastSalePrice: marketValue,
+    rarity: 'standard', category: model.category,
+    categoryLabel: categoryLabelFor(model.category),
+    bodyType: model.bodyType, model3d: model.model3d,
+    usageLabel: `${mileage.toLocaleString('tr-TR')} km`,
+    ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı',
+    ownershipHistory: [{ id: `own-${gameId}`, ownerType: 'system', ownerId: 'system-market', ownerName: 'Sistem Pazarı', acquiredAt: now, acquiredPrice: marketValue }],
+    createdAt: now,
+  });
+  await ctx.db.insert('vehicleConditions', { vehicleGameId: gameId, ...condition });
+  return gameId;
 }
 
 export async function relistDeletionPoolVehicle(

@@ -1,7 +1,9 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
+import { usePlayerStore } from '@/store/player';
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
 import { useSafeRouter } from '@/lib/navigation';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
@@ -15,15 +17,24 @@ export default function BuyRequestsScreen() {
   const router = useSafeRouter();
   const requestState = useBuyRequestsState();
   const requests = requestState.items;
+  const playerId = usePlayerStore(state => state.player.id);
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Galeri Alım Talepleri" compact onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.intro}>Galeriler belirli araçları almak istiyor. Uygun aracın varsa teklif verip galeriye satabilirsin.</Text>
-        {requestState.isLoading ? <ScreenState kind="loading" title="Alım talepleri yükleniyor" description="Galerilerin güncel talepleri hazırlanıyor." /> : requests.length === 0 ? (
+      <FlatList
+        data={requests}
+        keyExtractor={item => item.id}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={5}
+        contentContainerStyle={styles.content}
+        ListHeaderComponent={
+        <Text style={styles.intro}>Galeriler belirli araçları almak istiyor. Uygun aracın varsa teklif verip galeriye satabilirsin.</Text>}
+        ListEmptyComponent={requestState.isLoading ? <ScreenState kind="loading" title="Alım talepleri yükleniyor" description="Galerilerin güncel talepleri hazırlanıyor." /> : (
           <View style={styles.empty}><Text style={styles.emptyText}>Şu anda aktif alım talebi yok.</Text></View>
-        ) : requests.map((r: any) => (
+        )}
+        renderItem={({ item: r }) => (
           <View key={r.id} style={styles.card}>
             <View style={styles.top}>
               <Pressable onPress={() => router.push(`/gallery/${r.galleryOwnerId}`)}><Text style={styles.gallery}>{r.galleryName}</Text></Pressable>
@@ -32,20 +43,20 @@ export default function BuyRequestsScreen() {
             <Text style={styles.criteria}>
               {[r.brand, r.model].filter(Boolean).join(' ') || 'Marka/model farketmez'}
               {r.minYear || r.maxYear ? ` · ${r.minYear ?? '…'}-${r.maxYear ?? '…'}` : ''}
-              {r.maxMileage ? ` · ≤${new Intl.NumberFormat(runtimeLocaleTag()).format(r.maxMileage)} km` : ''}
+              {r.maxMileage !== undefined ? ` · ≤${new Intl.NumberFormat(runtimeLocaleTag()).format(r.maxMileage)} km` : ''}
             </Text>
             {r.note ? <Text style={styles.note}>{r.note}</Text> : null}
-            <Pressable
+            {r.galleryOwnerId === playerId ? <Text style={styles.note}>Bu senin galerinin alım talebi.</Text> : <Pressable
               accessibilityLabel="Bu talebe aracımla teklif ver"
               onPress={() => router.push({ pathname: '/gallery/sell', params: { galleryId: r.galleryOwnerId, buyRequestId: r.id, maxPrice: String(r.maxPrice) } })}
               style={styles.respond}
             >
               <AppIcon name="right" size={14} color={colors.surface} />
               <Text style={styles.respondText}>Aracımla Teklif Ver</Text>
-            </Pressable>
+            </Pressable>}
           </View>
-        ))}
-        {requestState.canLoadMore ? (
+        )}
+        ListFooterComponent={requestState.canLoadMore ? (
           <Pressable
             accessibilityLabel="Daha fazla alım talebi yükle"
             disabled={requestState.isLoadingMore}
@@ -55,8 +66,8 @@ export default function BuyRequestsScreen() {
             <Text style={styles.loadMoreText}>{requestState.isLoadingMore ? 'Yükleniyor…' : 'Daha fazla göster'}</Text>
           </Pressable>
         ) : null}
-      </ScrollView>
-    </View>
+      />
+    </ScreenSafeArea>
   );
 }
 

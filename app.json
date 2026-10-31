@@ -3,7 +3,7 @@
     "name": "Sarı Araba",
     "slug": "sari-araba",
     "description": "Gerçek zamanlı araç alım-satım, koleksiyon ve galeri yönetimi oyunu.",
-    "version": "1.0.2",
+    "version": "1.1.0",
     "platforms": [
       "ios",
       "android"
@@ -15,6 +15,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.sariaraba.app",
+      "appStoreUrl": "https://apps.apple.com/tr/app/id6804392168",
       "privacyManifests": {
         "NSPrivacyAccessedAPITypes": [
           {
@@ -31,6 +32,7 @@
     },
     "android": {
       "package": "com.sariaraba.app",
+      "playStoreUrl": "https://play.google.com/store/apps/details?id=com.sariaraba.app",
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#000000",

@@ -1,3 +1,4 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { useEffect } from 'react';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
@@ -42,13 +43,13 @@ export default function VehicleSearchHandler() {
   }, [searchResult, router]);
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Araç Aranıyor..." compact onBack={() => router.back()} />
       <View style={styles.center}>
         <ActivityIndicator size="large" color={colors.brandBlue} />
         <Text style={styles.loadingText}>Araç durumu sorgulanıyor...</Text>
       </View>
-    </View>
+    </ScreenSafeArea>
   );
 }
 

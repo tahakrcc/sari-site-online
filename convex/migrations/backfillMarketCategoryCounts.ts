@@ -1,7 +1,9 @@
+import { assertLegacyMetricRebuildAllowed } from '../lib/shardedMetrics';
+import { internalMutation } from '../functions';
 import { v } from 'convex/values';
 import { makeFunctionReference } from 'convex/server';
 
-import { internalMutation } from '../_generated/server';
+
 
 // Ana sayfa kategori özet sayaçlarını mevcut marketAggregations satırlarından
 // yeniden inşa eder. Baştan (cursor yok) çağrıldığında önce tüm kategori
@@ -17,6 +19,7 @@ export const run = internalMutation({
   args: { cursor: v.optional(v.string()) },
   returns: v.object({ scanned: v.number(), isDone: v.boolean() }),
   handler: async (ctx, args) => {
+    await assertLegacyMetricRebuildAllowed(ctx);
     if (!args.cursor) {
       const existing = await ctx.db.query('marketCategoryCounts').collect();
       for (const row of existing) await ctx.db.delete(row._id);

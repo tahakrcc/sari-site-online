@@ -1,5 +1,7 @@
+import { useScreenNow } from '@/hooks/useScreenNow';
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
-import { useEffect, useState } from 'react';
+
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
@@ -13,15 +15,11 @@ import { formatRelativeTime } from '@/lib/dateTime';
 export default function MarketActivityScreen() {
   const router = useSafeRouter();
   const activity = useMarketActivity();
-  const [now, setNow] = useState(Date.now());
+  const now = useScreenNow(10_000);
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 10_000);
-    return () => clearInterval(timer);
-  }, []);
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Canlı Piyasa" compact onBack={() => router.back()} />
       <View style={styles.status}><View style={styles.dot} /><Text style={styles.statusTitle}>CANLI AKIŞ</Text><Text style={styles.statusMeta}>Yalnızca gerçek oyun işlemleri</Text></View>
       <ScrollView contentContainerStyle={styles.content}>
@@ -34,7 +32,7 @@ export default function MarketActivityScreen() {
         ))}
         {activity.length === 0 && <View style={styles.empty}><AppIcon name="document" size={30} color={colors.subtle} /><Text style={styles.emptyTitle}>Henüz piyasa hareketi yok</Text><Text style={styles.emptyText}>Bir araç satın alındığında veya uygulama içinden yeni ilan yayınlandığında canlı akış burada başlayacak.</Text></View>}
       </ScrollView>
-    </View>
+    </ScreenSafeArea>
   );
 }
 

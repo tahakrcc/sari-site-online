@@ -21,3 +21,4 @@ export * from './useDailyReward';
 export * from './useDailyWheel';
 export * from './useWeeklyMissions';
 export * from './useStore';
+export * from './useAppFeedback';

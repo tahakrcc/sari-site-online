@@ -1,5 +1,5 @@
 import { convexTest } from 'convex-test';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
@@ -46,6 +46,24 @@ function playerDocument(userId: Id<'users'>, name: string, gallery = false) {
 }
 
 describe('alım talebi sunucu zamanı', () => {
+  test('yeni talep yedi günlük son tarihte cron beklemeden kapanır', async () => {
+    vi.useFakeTimers();
+    try {
+      const t = convexTest(schema, modules);
+      const userId = await t.run(async ctx => {
+        const id = await ctx.db.insert('users', {});
+        await ctx.db.insert('players', playerDocument(id, 'Scheduled', true));
+        return id;
+      });
+      const gallery = t.withIdentity({ subject: userId });
+      const requestId = await gallery.mutation(api.buyRequests.create, { maxPrice: 100_000 });
+      await t.mutation(internal.buyRequests.expireOne, { requestId });
+      expect(await gallery.query(api.buyRequests.getActive, { requestId })).not.toBeNull();
+      await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+      expect(await gallery.query(api.buyRequests.getActive, { requestId })).toBeNull();
+      expect((await gallery.query(api.buyRequests.browsePaged, { paginationOpts: { numItems: 10, cursor: null } })).page).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
   test('istemci saati almadan aktif talebi döndürür, süre sonu görevi kapatır', async () => {
     const t = convexTest(schema, modules);
     const { galleryUserId } = await t.run(async (ctx) => {

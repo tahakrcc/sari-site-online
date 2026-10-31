@@ -1,10 +1,13 @@
 {
   "name": "sahibinden-oyun",
   "main": "expo-router/entry",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "dependencies": {
     "@apple/app-store-server-library": "^3.1.0",
+    "@convex-dev/aggregate": "^0.3.2",
     "@convex-dev/auth": "^0.0.95",
+    "@convex-dev/presence": "^0.4.0",
+    "@convex-dev/sharded-counter": "^0.2.3",
     "@expo/vector-icons": "^15.0.2",
     "@gltf-transform/core": "^4.5.0",
     "@gltf-transform/extensions": "^4.5.0",
@@ -14,30 +17,33 @@
     "@react-three/drei": "^10.7.8",
     "@react-three/fiber": "^9.7.0",
     "convex": "^1.46.0",
-    "expo": "~57.0.24",
-    "expo-asset": "~57.0.16",
+    "convex-helpers": "^0.1.128",
+    "expo": "~57.0.31",
+    "expo-application": "~57.0.3",
+    "expo-asset": "~57.0.20",
     "expo-audio": "~57.0.5",
     "expo-battery": "~57.0.3",
     "expo-blur": "~57.0.3",
-    "expo-build-properties": "~57.0.21",
+    "expo-build-properties": "~57.0.22",
     "expo-clipboard": "~57.0.2",
-    "expo-constants": "~57.0.17",
-    "expo-crypto": "~57.0.3",
-    "expo-dev-client": "~57.0.19",
+    "expo-constants": "~57.0.22",
+    "expo-crypto": "~57.0.4",
+    "expo-dev-client": "~57.0.20",
     "expo-file-system": "~57.0.5",
     "expo-font": "~57.0.3",
     "expo-gl": "~57.0.2",
     "expo-haptics": "~57.0.3",
     "expo-iap": "^5.3.2",
     "expo-image": "~57.0.5",
-    "expo-image-manipulator": "~57.0.19",
-    "expo-linking": "~57.0.10",
-    "expo-notifications": "~57.0.20",
-    "expo-router": "~57.0.22",
+    "expo-image-manipulator": "~57.0.21",
+    "expo-linking": "~57.0.13",
+    "expo-notifications": "~57.0.24",
+    "expo-router": "~57.0.29",
     "expo-secure-store": "~57.0.4",
-    "expo-sharing": "~57.0.21",
-    "expo-splash-screen": "~57.0.9",
+    "expo-sharing": "~57.0.24",
+    "expo-splash-screen": "~57.0.10",
     "expo-status-bar": "~57.0.1",
+    "expo-store-review": "~57.0.3",
     "expo-symbols": "~57.0.3",
     "expo-system-ui": "~57.0.4",
     "expo-web-browser": "~57.0.3",
@@ -46,6 +52,7 @@
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-native": "0.86.3",
+    "react-native-gesture-handler": "~2.32.0",
     "react-native-google-mobile-ads": "16.3.4",
     "react-native-keyboard-controller": "1.21.9",
     "react-native-reanimated": "4.5.1",
@@ -56,7 +63,7 @@
     "react-native-web": "~0.21.0",
     "react-native-webview": "13.16.1",
     "react-native-worklets": "0.10.1",
-    "sharp": "0.35.4",
+    "sharp": "0.35.5",
     "three": "^0.185.1",
     "zustand": "^5.0.14"
   },
@@ -66,20 +73,23 @@
     "@types/react": "~19.2.4",
     "babel-plugin-transform-import-meta": "^2.2.1",
     "convex-test": "^0.0.55",
+    "ignore": "7.0.5",
     "typescript": "~6.0.3",
-    "vite": "8.2.1",
-    "vitest": "^4.1.10"
+    "vite": "8.2.4",
+    "vitest": "^4.1.12"
   },
   "overrides": {
     "decode-uri-component": "0.5.0",
     "uuid": "11.1.1",
-    "sharp": "0.35.4"
+    "sharp": "0.35.5",
+    "shell-quote": "1.12.0",
+    "source-map-js": "1.2.2"
   },
   "engines": {
-    "node": ">=20.9.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
-    "dev": "trap 'kill 0' EXIT; convex dev & expo start",
+    "dev": "node scripts/dev.mjs",
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
@@ -89,7 +99,7 @@
     "typecheck": "tsc --noEmit",
     "check:backup-guards": "node scripts/check-backup-guards.mjs",
     "doctor": "npx expo-doctor@latest",
-    "check": "npm run typecheck && npm run test:once && npx expo install --check && npm run doctor",
+    "check": "node scripts/run-quality-checks.mjs",
     "check:scale": "node scripts/check-scale-regressions.mjs",
     "test:scale": "npm run check:scale && vitest run convex/paginationScale.test.ts convex/catalog.test.ts convex/watchlist.test.ts convex/weeklyMissionMetrics.test.ts convex/garageContest.test.ts convex/notificationFanout.test.ts convex/adminPlayerManagement.test.ts convex/safeTransition.test.ts",
     "loadtest:market": "node scripts/load-test-market.mjs",
@@ -97,8 +107,23 @@
     "e2e:mobile:smoke": "maestro test .maestro/smoke-auth.yaml",
     "e2e:mobile": "test -n \"$E2E_USERNAME\" && test -n \"$E2E_PASSWORD\" && maestro test -e E2E_USERNAME=\"$E2E_USERNAME\" -e E2E_PASSWORD=\"$E2E_PASSWORD\" .maestro/critical-market.yaml",
     "check:release": "RELEASE_CHECK=1 node scripts/check-release-readiness.mjs",
+    "test:release-gate": "node --test scripts/release-backfill-gate.test.mjs",
+    "eas-build-pre-install": "RELEASE_BUILD_CHECK=1 node scripts/check-release-readiness.mjs",
+    "backfill:release": "node scripts/run-release-backfills.mjs",
     "check:admin": "npm --prefix admin run build",
-    "build:admin-site": "node scripts/build-admin-site.mjs"
+    "build:admin-site": "node scripts/build-admin-site.mjs",
+    "postinstall": "node scripts/apply-security-patches.mjs",
+    "test:security-patches": "node --test scripts/security-patches.test.cjs",
+    "check:test-discovery": "node scripts/check-test-discovery.mjs",
+    "test:node": "node scripts/run-node-tests.mjs",
+    "check:packaging": "node scripts/check-build-packaging.mjs"
   },
-  "private": true
+  "private": true,
+  "expo": {
+    "autolinking": {
+      "exclude": [
+        "expo-gl"
+      ]
+    }
+  }
 }

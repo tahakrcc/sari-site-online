@@ -1,6 +1,7 @@
+import { internalMutation, mutation } from './functions';
 import { ConvexError, v } from 'convex/values';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
-import { mutation, query } from './_generated/server';
+import { query } from './_generated/server';
 import { Doc, Id } from './_generated/dataModel';
 import type { MutationCtx, QueryCtx } from './_generated/server';
 import { currentPlayer, requirePlayer } from './lib/players';
@@ -9,7 +10,10 @@ import { checkRateLimit } from './lib/rateLimit';
 import { hasInspectionAccess } from './lib/inspectionAccess';
 import { blockedPlayerIds } from './lib/blocks';
 import { systemMarketAdmin } from './lib/systemAccounts';
-import { insertNotification, syncMessageThreadSummary } from './lib/commonCounters';
+import { syncMessageThreadSummary } from './lib/commonCounters';
+import { notify } from './lib/notify';
+import { internal } from './_generated/api';
+import { sellerReplyDelayMs } from '../shared/systemSellerPolicy';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const THREAD_LIST_LIMIT = 100;
@@ -105,7 +109,7 @@ async function toClient(ctx: QueryCtx, thread: Doc<'messageThreads'>, viewerId?:
         otherAvatar = otherPlayer.avatarStyle;
         otherFrame = otherPlayer.profileFrame;
         otherBadge = otherPlayer.equippedBadgeId;
-        otherName = otherPlayer.displayName; // in case it changed
+        otherName = (otherPlayer.gallery?.name ?? otherPlayer.displayName); // in case it changed
       }
     }
   }
@@ -334,10 +338,10 @@ export const ensureThread = mutation({
     if (!otherPlayer) throw new ConvexError(isSystem ? 'Sistem Pazarı mesajlarını yönetecek admin hesabı bulunamadı.' : 'Kullanıcı bulunamadı.');
     const resolvedOtherPlayerId = otherPlayer._id;
     if (player._id === resolvedOtherPlayerId) throw new ConvexError('Kendinizle mesajlaşamazsınız.');
-    const otherDisplayName = otherPlayer.displayName;
+    const otherDisplayName = isSystem ? 'Sistem Pazarı' : (otherPlayer.gallery?.name ?? otherPlayer.displayName);
 
     const { p1Id, p1Name, p2Id, p2Name } = getOrderedParticipants(
-      player._id, player.displayName,
+      player._id, (player.gallery?.name ?? player.displayName),
       resolvedOtherPlayerId, otherDisplayName
     );
 
@@ -395,10 +399,14 @@ export const sendPreset = mutation({
     const thread = await ctx.db.get(args.threadId);
     if (!thread) throw new ConvexError('Konuşma bulunamadı.');
     if (player._id !== thread.participant1Id && player._id !== thread.participant2Id) throw new ConvexError('Bu konuşmaya mesaj gönderemezsiniz.');
+    const listingForManualReply = args.listingGameId
+      ? await ctx.db.query('listings').withIndex('by_gameId', q => q.eq('gameId', args.listingGameId!)).unique() : null;
+    const isSystemAdminReply = listingForManualReply?.sellerType === 'system'
+      && (player.role === 'admin' || player.role === 'owner');
 
     // Spam check: ard arda 3 mesaj engeli
     const lastThree = thread.messages.slice(-3);
-    if (lastThree.length === 3 && lastThree.every((m: ThreadMessage) => m.senderId === player._id)) {
+    if (!isSystemAdminReply && lastThree.length === 3 && lastThree.every((m: ThreadMessage) => m.senderId === player._id)) {
       throw new ConvexError('Ard arda en fazla 3 mesaj gönderebilirsiniz. Lütfen karşı tarafın yanıt vermesini bekleyin.');
     }
 
@@ -418,6 +426,8 @@ export const sendPreset = mutation({
     let listingTitle;
     let vehicleGameId;
     const activeListingGameId = args.listingGameId ?? thread.activeListingGameId;
+    const inspectionDecision = preset.id === 'inspection_allowed' || preset.id === 'inspection_denied';
+    const inspectionMessage = preset.id === 'inspection_request' || inspectionDecision;
     if (activeListingGameId) {
       const vehicleListing = await ctx.db
         .query('listings')
@@ -434,8 +444,37 @@ export const sendPreset = mutation({
         if (preset.audience !== expectedAudience) throw new ConvexError('Bu hazır mesaj işlemdeki rolünüze uygun değil.');
         listingTitle = vehicleListing.title ?? `${vehicleListing.brand} ${vehicleListing.model} ${vehicleListing.trim}`;
         vehicleGameId = vehicleListing.vehicleGameId;
+        if (inspectionMessage && vehicleListing.status !== 'active') throw new ConvexError('İlan artık aktif değil.');
+        if (inspectionMessage) {
+          const buyerId = inspectionDecision ? otherId : player._id;
+          const sellerId = inspectionDecision ? player._id : otherId;
+          const systemAdmin = vehicleListing.sellerType === 'system' ? await systemMarketAdmin(ctx) : null;
+          const expectedSellerId = systemAdmin?._id ?? vehicleListing.sellerId;
+          if (expectedSellerId !== sellerId || buyerId.startsWith('system-')) {
+            throw new ConvexError('Ekspertiz izni yalnızca ilan sahibi ve ilgili alıcı arasında verilebilir.');
+          }
+          const existing = await ctx.db.query('inspectionPermissions')
+            .withIndex('by_listing_buyer', q => q.eq('listingGameId', vehicleListing.gameId).eq('buyerId', buyerId as Id<'players'>)).unique();
+          if (inspectionDecision && (!existing || existing.status !== 'pending' || existing.sellerId !== player._id)) {
+            throw new ConvexError('Yanıtlanacak bir ekspertiz isteği bulunamadı.');
+          }
+          if (!inspectionDecision && existing?.status === 'pending') {
+            throw new ConvexError('Ekspertiz isteğiniz için satıcının yanıtı bekleniyor.');
+          }
+          if (!inspectionDecision && existing?.status === 'approved') {
+            throw new ConvexError('Satıcı zaten ekspertize izin verdi.');
+          }
+          const status = inspectionDecision ? preset.id === 'inspection_allowed' ? 'approved' : 'denied' : 'pending';
+          if (existing) await ctx.db.patch(existing._id, { status, sellerId: sellerId as Id<'players'>, updatedAt: Date.now() });
+          else await ctx.db.insert('inspectionPermissions', { listingGameId: vehicleListing.gameId, buyerId: buyerId as Id<'players'>, sellerId: sellerId as Id<'players'>, status, updatedAt: Date.now() });
+          if (inspectionDecision && vehicleListing.sellerType === 'system')
+            await ctx.db.insert('systemSellerActions', { listingGameId: vehicleListing.gameId, kind: 'inspection',
+              actor: 'admin', outcome: status, reason: `${player.gallery?.name ?? player.displayName} ekspertiz iznini manuel yanıtladı.`,
+              buyerId: buyerId as Id<'players'>, threadId: thread._id, createdAt: Date.now() });
+        }
       }
     }
+    if (inspectionMessage && !listingTitle) throw new ConvexError('Ekspertiz isteği için geçerli bir ilan seçin.');
 
     if (preset.requiresInspection) {
       if (!activeListingGameId) throw new ConvexError('Bu mesaj için bir ilan seçilmelidir.');
@@ -451,7 +490,7 @@ export const sendPreset = mutation({
       presetId: preset.id,
       text: preset.text,
       senderId: player._id,
-      senderName: player.displayName,
+      senderName: (player.gallery?.name ?? player.displayName),
       sentAt: now,
       readByIds: [player._id as string],
       listingGameId: activeListingGameId,
@@ -516,17 +555,72 @@ export const sendPreset = mutation({
     await syncMessageThreadSummary(ctx, thread, participant1UnreadCount, participant2UnreadCount);
 
     if (otherId && !otherId.startsWith('system-')) {
-      await insertNotification(ctx, {
+      await notify(ctx, {
         playerId: otherId as Id<'players'>,
         listingGameId: activeListingGameId,
         vehicleGameId,
         type: 'message',
-        title: 'Yeni mesaj',
-        message: `${player.displayName}: ${preset.text}`,
-        read: false,
-        createdAt: now
+        title: preset.id === 'inspection_request' ? 'Ekspertiz izni istendi'
+          : inspectionDecision ? 'Ekspertiz izni yanıtlandı' : 'Yeni mesaj',
+        message: `${(player.gallery?.name ?? player.displayName)}: ${preset.text}`,
+        data: { url: inspectionMessage && activeListingGameId
+          ? `/conversation/${player._id}?listingId=${encodeURIComponent(activeListingGameId)}`
+          : `/conversation/${player._id}` },
+        now,
       });
     }
+    if (activeListingGameId && preset.audience === 'buyer' && preset.id !== 'not_interested') {
+      const activeListing = await ctx.db.query('listings').withIndex('by_gameId', q => q.eq('gameId', activeListingGameId)).unique();
+      if (activeListing?.sellerType === 'system' && activeListing.status === 'active') {
+        const settings = await ctx.db.query('systemSellerSettings').withIndex('by_key', q => q.eq('key', 'default')).unique();
+        if (settings?.enabled) {
+          if (preset.id === 'inspection_request' && settings.autoInspection) await ctx.scheduler.runAfter(3_000,
+            internal.systemSeller.approveInspection, { listingGameId: activeListingGameId, buyerId: player._id, threadId: thread._id });
+          else if (preset.id !== 'inspection_request') await ctx.scheduler.runAfter(
+            sellerReplyDelayMs(message.id, settings.minimumReplySeconds, settings.maximumReplySeconds),
+            internal.systemSeller.replyToMessage, { listingGameId: activeListingGameId, threadId: thread._id, messageId: message.id });
+        }
+      }
+    }
+    return null;
+  },
+});
+
+export const sendSystemSellerMessage = internalMutation({
+  args: { listingGameId: v.string(), buyerId: v.id('players'), presetId: v.string(), text: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { listingGameId, buyerId, presetId, text }) => {
+    const [listing, buyer, seller] = await Promise.all([
+      ctx.db.query('listings').withIndex('by_gameId', q => q.eq('gameId', listingGameId)).unique(),
+      ctx.db.get(buyerId), systemMarketAdmin(ctx),
+    ]);
+    if (!listing || listing.status !== 'active' || listing.sellerType !== 'system' || !buyer || !seller || text.length > 240) return null;
+    const control = await ctx.db.query('systemSellerControls').withIndex('by_listing', q => q.eq('listingGameId', listingGameId)).unique();
+    if (control?.mode === 'manual') return null;
+    const { p1Id, p1Name, p2Id, p2Name } = getOrderedParticipants(buyerId, buyer.displayName, seller._id, 'Sistem Pazarı');
+    const existing = newestThread(await ctx.db.query('messageThreads').withIndex('by_pair', q =>
+      q.eq('participant1Id', p1Id).eq('participant2Id', p2Id)).order('desc').take(THREAD_LIST_LIMIT));
+    const now = Date.now();
+    const threadId = existing?._id ?? await ctx.db.insert('messageThreads', { participant1Id: p1Id, participant1Name: p1Name,
+      participant2Id: p2Id, participant2Name: p2Name, activeListingGameId: listingGameId, messages: [],
+      messagesNormalizedAt: now, participant1UnreadCount: 0, participant2UnreadCount: 0,
+      summaryCounted: true, createdAt: now, updatedAt: now });
+    const thread = existing ?? await ctx.db.get(threadId);
+    if (!thread) return null;
+    const message = { id: `message-${crypto.randomUUID()}`, presetId, text, senderId: seller._id as string,
+      senderName: 'Sistem Pazarı', sentAt: now, readByIds: [seller._id as string], listingGameId,
+      listingTitle: listing.title ?? `${listing.brand} ${listing.model} ${listing.trim}` };
+    await ctx.db.insert('marketMessages', { threadId, messageId: message.id, presetId, text,
+      senderId: message.senderId, senderName: message.senderName, sentAt: now, readByIds: message.readByIds,
+      listingGameId, listingTitle: message.listingTitle });
+    const nextP1 = (thread.participant1UnreadCount ?? 0) + (p1Id === buyerId ? 1 : 0);
+    const nextP2 = (thread.participant2UnreadCount ?? 0) + (p2Id === buyerId ? 1 : 0);
+    await ctx.db.patch(threadId, { updatedAt: now, activeListingGameId: listingGameId,
+      messages: [...thread.messages, message].slice(-3), participant1UnreadCount: nextP1,
+      participant2UnreadCount: nextP2, hiddenForIds: [] });
+    await syncMessageThreadSummary(ctx, thread, nextP1, nextP2);
+    await notify(ctx, { playerId: buyerId, listingGameId, vehicleGameId: listing.vehicleGameId, type: 'message',
+      title: 'Sistem Pazarı yanıtladı', message: text, data: { url: `/conversation/${seller._id}?listingId=${encodeURIComponent(listingGameId)}` }, now });
     return null;
   },
 });

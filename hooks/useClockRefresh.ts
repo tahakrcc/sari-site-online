@@ -4,15 +4,35 @@ const SECOND = 1_000;
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
-function useClockValue<T>(read: () => T, intervalMs: number): T {
+// List rows share one scheduler per cadence. Activity effect cleanup removes
+// subscribers in the background; the final subscriber also releases the timer.
+const clocks = new Map<number, { listeners: Set<() => void>; timer: ReturnType<typeof setInterval> }>();
+function subscribeClock(intervalMs: number, refresh: () => void) {
+  let clock = clocks.get(intervalMs);
+  if (!clock) {
+    const listeners = new Set<() => void>();
+    clock = { listeners, timer: setInterval(() => listeners.forEach(notify => notify()), intervalMs) };
+    clocks.set(intervalMs, clock);
+  }
+  clock.listeners.add(refresh);
+  return () => {
+    if (!clock.listeners.delete(refresh)) return;
+    if (!clock.listeners.size) {
+      clearInterval(clock.timer);
+      clocks.delete(intervalMs);
+    }
+  };
+}
+
+function useClockValue<T>(read: () => T, intervalMs: number, enabled = true): T {
   const [value, setValue] = useState(read);
 
   useEffect(() => {
+    if (!enabled) return;
     const refresh = () => setValue(read());
     refresh();
-    const timer = setInterval(refresh, intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs, read]);
+    return subscribeClock(intervalMs, refresh);
+  }, [enabled, intervalMs, read]);
 
   return value;
 }
@@ -60,14 +80,18 @@ export function useIstanbulWeekRefreshKey() {
   return useClockValue(istanbulWeekKey, MINUTE);
 }
 
-export function useMinuteRefreshKey() {
-  return useClockValue(minuteKey, MINUTE);
+export function useMinuteRefreshKey(enabled = true) {
+  return useClockValue(minuteKey, MINUTE, enabled);
 }
 
-export function useMinuteNow() {
-  return useMinuteRefreshKey() * MINUTE;
+export function useMinuteNow(enabled = true) {
+  return useMinuteRefreshKey(enabled) * MINUTE;
 }
 
 export function useSecondNow() {
   return useClockValue(secondNow, SECOND);
+}
+
+export function useClockNow(intervalMs: number, enabled = true) {
+  return useClockValue(secondNow, intervalMs, enabled);
 }

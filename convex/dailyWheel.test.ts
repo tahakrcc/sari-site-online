@@ -2,9 +2,9 @@ import { convexTest } from 'convex-test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import schema from './schema';
-import { api } from './_generated/api';
+import { api, internal } from './_generated/api';
 import { modules } from './test.setup';
-import { DAILY_WHEEL_REWARDS, istanbulDayIndex, nextIstanbulMidnight, wheelRewardIndex } from './dailyWheel';
+import { AD_WHEEL_REWARDS, DAILY_WHEEL_REWARDS, istanbulDayIndex, nextIstanbulMidnight, wheelRewardIndex } from './dailyWheel';
 
 async function createPlayer(t: ReturnType<typeof convexTest>) {
   const userId = await t.run((ctx) => ctx.db.insert('users', { email: 'wheel@example.com' }));
@@ -64,6 +64,44 @@ describe('günlük şans çarkı', () => {
     const midnight = Date.parse('2026-09-07T21:00:00.000Z');
     expect(istanbulDayIndex(midnight)).toBe(istanbulDayIndex(beforeMidnight) + 1);
     expect(nextIstanbulMidnight(beforeMidnight)).toBe(midnight);
+  });
+
+  it('reklamlı çarkın devredilemeyen XP oranları yüzde 100 eder', () => {
+    expect(AD_WHEEL_REWARDS.map((reward) => reward.amount)).toEqual([75, 100, 150, 200, 300, 500, 1_000, 2_000]);
+    expect(AD_WHEEL_REWARDS.map((reward) => reward.chancePercent)).toEqual([30, 25, 20, 12, 7, 4, 1, 1]);
+    expect(AD_WHEEL_REWARDS.reduce((sum, reward) => sum + reward.chancePercent, 0)).toBe(100);
+    expect(AD_WHEEL_REWARDS.every((reward) => reward.kind === 'xp')).toBe(true);
+    expect(wheelRewardIndex(0, AD_WHEEL_REWARDS)).toBe(0);
+    expect(wheelRewardIndex(0.999999, AD_WHEEL_REWARDS)).toBe(7);
+  });
+
+  it('ücretsiz dönüşten sonra doğrulanmış reklamı yalnız bir kez ödüllendirir', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const t = convexTest(schema, modules);
+    const player = await createPlayer(t);
+    await expect(player.client.mutation(api.dailyWheel.createAdIntent, {})).rejects.toThrow('Önce ücretsiz');
+    await player.client.mutation(api.dailyWheel.spin, {});
+    const intent = await player.client.mutation(api.dailyWheel.createAdIntent, {});
+    const callback = { nonce: intent.nonce, accountToken: intent.accountToken, providerTransactionId: 'wheel-test-transaction', callbackTimestamp: Date.now() };
+    expect(await t.mutation(internal.dailyWheel.grantAdSpin, callback)).toMatchObject({ duplicate: false });
+    expect(await t.mutation(internal.dailyWheel.grantAdSpin, callback)).toMatchObject({ duplicate: true });
+    const updated = await t.run((ctx) => ctx.db.get(player.playerId));
+    expect(updated?.xp).toBe(75);
+    expect(updated?.balance).toBe(1_050_000);
+    const status = await player.client.query(api.dailyWheel.status, { refreshDay: istanbulDayIndex(Date.now()) });
+    expect(status).toMatchObject({ canSpin: false, canAdSpin: false, adRewardIndex: 0 });
+    await expect(player.client.mutation(api.dailyWheel.createAdIntent, {})).rejects.toThrow('Bugünkü reklamlı');
+    await expect(t.mutation(internal.dailyWheel.grantAdSpin, { ...callback, providerTransactionId: 'another-transaction' })).rejects.toThrow();
+  });
+
+  it('başka hesaptan gelen reklamı reddeder', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const t = convexTest(schema, modules);
+    const player = await createPlayer(t);
+    await player.client.mutation(api.dailyWheel.spin, {});
+    const intent = await player.client.mutation(api.dailyWheel.createAdIntent, {});
+    await expect(t.mutation(internal.dailyWheel.grantAdSpin, { nonce: intent.nonce, accountToken: 'wrong-account', providerTransactionId: 'wrong-account-transaction', callbackTimestamp: Date.now() })).rejects.toThrow('Reklam hesabı eşleşmiyor');
+    expect((await t.run((ctx) => ctx.db.get(player.playerId)))?.xp).toBe(0);
   });
 
   it('ödülü hesaba ekler ve aynı gün ikinci dönüşü engeller', async () => {

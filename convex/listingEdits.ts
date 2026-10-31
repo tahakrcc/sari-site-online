@@ -1,9 +1,10 @@
+import { internalMutation, mutation } from './functions';
 import { v } from 'convex/values';
 
 import { internal } from './_generated/api';
 import { Doc, Id } from './_generated/dataModel';
-import { internalMutation, mutation, MutationCtx, query } from './_generated/server';
-import { ensureVehicleCondition } from './lib/inspection';
+import { MutationCtx, query } from './_generated/server';
+import { requireShareableInspection, shareableInspection } from './lib/inspection';
 import { notify } from './lib/notify';
 import { currentPlayer, requirePlayer } from './lib/players';
 import { assertAmount } from './lib/validate';
@@ -58,17 +59,14 @@ async function applyListingEdit(
   listing: Doc<'listings'>,
   proposed: ProposedEdit,
 ) {
-  if (proposed.inspectionShared && !listing.inspectionShared) {
-    const vehicle = await ctx.db
-      .query('vehicles')
-      .withIndex('by_gameId', (q) => q.eq('gameId', listing.vehicleGameId))
-      .unique();
-    if (vehicle) await ensureVehicleCondition(ctx, vehicle);
-  }
+  if (proposed.inspectionShared) await requireShareableInspection(ctx, listing);
 
   await ctx.db.patch(listing._id, {
     title: proposed.title,
     price: proposed.price,
+    ...(listing.consignedById && proposed.price !== listing.price
+      ? { consignmentMinimumSalePrice: proposed.price }
+      : {}),
     location: proposed.location,
     description: proposed.description,
     inspectionShared: proposed.inspectionShared,
@@ -119,6 +117,20 @@ async function resolvePending(
   resolution: 'approved' | 'auto_approved',
 ) {
   if (request.status !== 'pending') return request.status;
+  if (resolution === 'auto_approved' && request.proposed.price !== request.original.price) {
+    const now = Date.now();
+    await ctx.db.patch(request._id, { status: 'cancelled', resolvedAt: now });
+    await notify(ctx, {
+      playerId: request.requesterId,
+      listingGameId: request.listingGameId,
+      vehicleGameId: request.vehicleGameId,
+      type: 'gallery_update',
+      title: 'Fiyat değişikliği onaylanmadı',
+      message: 'Araç sahibi süre içinde açık onay vermediği için konsinye ilan fiyatı değişmedi.',
+      data: { url: `/listing/${request.listingGameId}` },
+    });
+    return 'cancelled' as const;
+  }
   const listing = await ctx.db
     .query('listings')
     .withIndex('by_gameId', (q) => q.eq('gameId', request.listingGameId))
@@ -131,6 +143,7 @@ async function resolvePending(
     listing
       && listing.status === 'active'
       && listing.sellerId === request.requesterId
+      && listing.price === request.original.price
       && vehicle
       && vehicle.ownerType === 'player'
       && vehicle.ownerId === request.ownerId,
@@ -144,13 +157,15 @@ async function resolvePending(
       vehicleGameId: request.vehicleGameId,
       type: 'gallery_update',
       title: 'İlan düzenleme isteği iptal edildi',
-      message: 'İlan veya araç sahipliği değiştiği için bekleyen düzenleme uygulanmadı.',
+      message: 'İlan fiyatı veya araç sahipliği değiştiği için bekleyen düzenleme uygulanmadı.',
       data: { url: `/listing/${request.listingGameId}` },
     });
     return 'cancelled' as const;
   }
 
-  await applyListingEdit(ctx, listing, request.proposed);
+  const proposed = { ...request.proposed };
+  if (proposed.inspectionShared && !(await shareableInspection(ctx, listing))) proposed.inspectionShared = false;
+  await applyListingEdit(ctx, listing, proposed);
   await ctx.db.patch(request._id, { status: resolution, resolvedAt: now });
   await notify(ctx, {
     playerId: request.requesterId,
@@ -188,6 +203,7 @@ export const submit = mutation({
       throw new Error('Bu ilanı düzenleme yetkiniz yok.');
     }
     const proposed = normalizedEdit(args.proposed);
+    if (proposed.inspectionShared) await requireShareableInspection(ctx, listing);
     if (!hasChanges(listing, proposed)) throw new Error('İlanda değiştirilen bir alan bulunmuyor.');
 
     const vehicle = await ctx.db
@@ -238,7 +254,9 @@ export const submit = mutation({
       vehicleGameId: listing.vehicleGameId,
       type: 'listing_edit_approval',
       title: 'İlan düzenleme onayı',
-      message: `${requester.gallery.name}, ${listing.brand} ${listing.model} ilanında değişiklik önerdi. 24 saat içinde reddetmezsen otomatik onaylanacak.`,
+      message: proposed.price !== listing.price
+        ? `${requester.gallery.name}, ${listing.brand} ${listing.model} ilanında fiyat değişikliği önerdi. Açıkça onaylamazsan 24 saat sonunda istek iptal edilecek.`
+        : `${requester.gallery.name}, ${listing.brand} ${listing.model} ilanında değişiklik önerdi. 24 saat içinde reddetmezsen otomatik onaylanacak.`,
       data: { url: `/listing/edit-request/${requestId}` },
     });
     await ctx.scheduler.runAt(expiresAt, internal.listingEdits.autoApprove, { requestId });

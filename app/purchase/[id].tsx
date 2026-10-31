@@ -1,19 +1,27 @@
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppModal as Modal } from '@/components/ui/AppModal';
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { errorMessage } from '@/lib/errors';
-import { useLocalSearchParams } from "expo-router";
+import { useIsFocused, useLocalSearchParams } from "expo-router";
 import { vehiclePartLabel } from "@/shared/vehicleParts";
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View, Modal } from "react-native";
+import { useScreenNow } from '@/hooks/useScreenNow';
+import { currentNegotiationChoices, negotiationChoices } from '@/shared/emergencyNegotiation';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 import { InspectionComparison } from "@/components/vehicle/InspectionComparison";
-import { PurchaseStamp } from "@/components/ui/PurchaseStamp";
+import { PurchaseShowroom } from "@/components/vehicle/PurchaseShowroom";
+import { useModelUrl } from "@/hooks/useVehicleModel";
+import { vehicleModelSlug } from "@/data/catalog";
 import { useSettings } from "@/store/settings";
 
 import { AppIcon } from "@/components/ui/AppIcon";
 import { ActionButton } from "@/components/ui/ActionButton";
 import { MarketHeader } from "@/components/ui/MarketHeader";
+import { ScreenState } from '@/components/ui/ScreenState';
 import { VehiclePhoto } from "@/components/ui/VehiclePhoto";
 import { haptics } from '@/lib/haptics';
 import { sfx } from '@/lib/sound';
@@ -28,17 +36,24 @@ import {
   useMyReviewForTransaction,
   useReviewMutations,
 } from "@/hooks/api";
-import { useListingById, useVehicleById } from "@/hooks/useMarketData";
+import { useListingByIdRaw, useVehicleByIdRaw } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
 import { canBuyerReviewSeller } from "@/shared/reviewEligibility";
+import { retryPurchaseOnce } from '@/lib/purchaseRetry';
 
 export default function PurchaseScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useSafeRouter();
-  const listing = useListingById(id);
+  const isFocused = useIsFocused();
+  const now = useScreenNow(1000, isFocused);
+  const listingRaw = useListingByIdRaw(id);
+  const listing = listingRaw ?? undefined;
   const raw = useMyPurchaseForListing(id);
   const readiness = usePurchaseReadiness(id);
   const actual = useQuery(api.emergencyListings.actualCondition, raw && id ? { listingGameId: id } : "skip");
+  const negotiation = useQuery(api.emergencyListings.myNegotiation, listing?.kind === 'emergency' && !raw && id ? { listingGameId: id } : 'skip');
+  const negotiate = useMutation(api.emergencyListings.negotiate);
+  const purchaseNegotiated = useMutation(api.emergencyListings.purchaseNegotiated);
   const { purchaseListing } = usePurchaseMutations();
   const { dismissReviewPrompt } = useReviewMutations();
   const transactionReviewed = useMyReviewForTransaction(raw?.id);
@@ -53,34 +68,58 @@ export default function PurchaseScreen() {
         vehicleId: raw.vehicleGameId,
       }
     : undefined;
-  const vehicle = useVehicleById(transaction?.vehicleId ?? listing?.vehicleId);
+  const vehicleId = transaction?.vehicleId ?? listing?.vehicleId;
+  const vehicleRaw = useVehicleByIdRaw(vehicleId);
+  const vehicle = vehicleRaw ?? undefined;
   const myReports = useMyReports();
   const inspectionDone = myReports.some((report) => report.listingId === id);
   const [error, setError] = useState("");
   const [purchasing, setPurchasing] = useState(false);
+  const [negotiating, setNegotiating] = useState(false);
   const [reportModalVisible, setReportModalVisible] = useState(false);
   const [showStamp, setShowStamp] = useState(false);
   const [dismissingReview, setDismissingReview] = useState(false);
+  const [closedReviewId, setClosedReviewId] = useState<string>();
+  const acknowledgePurchase = useMutation(api.saleCelebrations.acknowledgePurchase);
   const celebration = useSettings((state) => state.celebration);
+  const showroomUrl = useModelUrl(celebration && isFocused && vehicle && (!transaction || purchasing || showStamp)
+    ? vehicle.model3d ?? vehicleModelSlug(vehicle.brand, vehicle.model) : undefined);
+  const showroom = celebration ? <PurchaseShowroom key="purchase-showroom"
+    glbUrl={showroomUrl} active={showStamp} processing={purchasing} focused={isFocused}
+    vehicleName={vehicle ? `${vehicle.brand} ${vehicle.model}` : ''}
+    onDone={() => {
+      setShowStamp(false);
+      void acknowledgePurchase({ listingGameId: id }).catch(() => {});
+    }} /> : null;
+
+  if (id && (listingRaw === undefined || raw === undefined || (vehicleId && vehicleRaw === undefined))) {
+    return <ScreenSafeArea style={styles.screen}>
+      <MarketHeader title="Satın Alma" compact onBack={() => router.back()} />
+      <ScreenState kind="loading" title="Satın alma bilgileri yükleniyor" />
+    </ScreenSafeArea>;
+  }
 
   if ((!listing && !transaction) || !vehicle) {
     return (
-      <View style={styles.screen}>
+      <ScreenSafeArea style={styles.screen}>
+        {showroom}
         <MarketHeader title="Satın Alma" compact onBack={() => router.back()} />
         <View style={styles.missing}>
           <Text style={styles.missingTitle}>
             İlan artık satın alınabilir değil.
           </Text>
         </View>
-      </View>
+      </ScreenSafeArea>
     );
   }
 
-  const price = transaction?.price ?? listing?.price ?? 0;
+  const negotiationAccepted = negotiation?.accepted && (negotiation.status === undefined || negotiation.status === 'accepted');
+  const price = transaction?.price ?? (negotiationAccepted ? negotiation.price : listing?.price ?? 0);
   const sellerName = transaction?.seller.displayName ?? listing?.seller ?? "";
   const availablePurchaseBalance = readiness?.availableBalance ?? player.balance;
-  const insufficient = readiness?.reason === 'insufficient_balance' || availablePurchaseBalance < price;
-  const galleryFull = readiness?.reason === 'gallery_full';
+  const insufficient = availablePurchaseBalance < price;
+  const galleryFull = readiness?.reason === 'gallery_full' || readiness?.inventory?.full === true;
+  const canPurchase = Boolean(!galleryFull && (readiness?.canPurchase || (negotiationAccepted && readiness?.reason === 'insufficient_balance' && !insufficient)));
   const purchaseChecking = readiness === undefined;
   const ownListing =
     !transaction &&
@@ -89,6 +128,7 @@ export default function PurchaseScreen() {
     raw &&
       canBuyerReviewSeller(raw, player.id) &&
       !raw.reviewPromptDismissedAt &&
+      closedReviewId !== raw.id &&
       transactionReviewed === false,
   );
 
@@ -97,6 +137,7 @@ export default function PurchaseScreen() {
     setDismissingReview(true);
     try {
       await dismissReviewPrompt({ transactionId: raw.id });
+      setClosedReviewId(raw.id);
     } catch (reason) {
       setError(errorMessage(reason, "Değerlendirme daha sonraya bırakılamadı. Lütfen tekrar dene."));
     } finally {
@@ -105,12 +146,14 @@ export default function PurchaseScreen() {
   };
 
   const confirmPurchase = async () => {
-    if (!listing || purchasing || !readiness?.canPurchase) return;
+    if (!listing || purchasing || !canPurchase) return;
     setError("");
     setPurchasing(true);
     try {
-      await purchaseListing({ listingGameId: listing.id });
-      // Kutlama efekti (ayardan kapatılabilir): damga + haptic + ses.
+      if (negotiationAccepted) await purchaseNegotiated({ listingGameId: listing.id });
+      else await retryPurchaseOnce(() => purchaseListing({ listingGameId: listing.id }));
+      if (!celebration) void acknowledgePurchase({ listingGameId: listing.id }).catch(() => {});
+      // Only a confirmed purchase starts the preloaded showroom.
       if (celebration) {
         setShowStamp(true);
         haptics.success();
@@ -128,8 +171,9 @@ export default function PurchaseScreen() {
 
   if (transaction) {
     return (
-      <View style={styles.screen}>
-        <MarketHeader title="Satın Alma Tamamlandı" compact />
+      <ScreenSafeArea style={styles.screen}>
+        {showroom}
+        <MarketHeader title="Satın Alma Tamamlandı" compact onBack={() => router.back()} />
         <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.successHero}>
             <View style={styles.successIcon}>
@@ -168,7 +212,8 @@ export default function PurchaseScreen() {
             <ReceiptRow label="Motor" value={`%${actual.enginePercent}`} />
             <ReceiptRow label="Şanzıman" value={`%${actual.transmissionPercent}`} />
             <ReceiptRow label="Gövde" value={`%${actual.bodyPercent}`} />
-            <ReceiptRow label="Hasar kaydı" value={formatPrice(actual.damageRecord)} />
+            <ReceiptRow label="Hasar kaydı" value={actual.damageRecordKnown === false ? 'Bilinmiyor' : formatPrice(actual.damageRecord)} />
+            {actual.permanentHistory && <ReceiptRow label="Kalıcı geçmiş" value={permanentHistoryText(actual.permanentHistory)} />}
             <ReceiptRow label="Airbag" value={actual.airbagStatus === 'original' ? 'Orijinal' : actual.airbagStatus === 'deployed' ? 'Açılmış' : 'Onarılmış'} />
             <ReceiptRow label="KM doğrulaması" value={actual.mileageVerified ? 'Doğrulandı' : 'Doğrulanamadı'} />
             <ReceiptRow label="Lokal boyalı parçalar" value={actual.localPaintedParts?.map(part => vehiclePartLabel(part, vehicle.category)).join(", ") || "Yok"} />
@@ -182,7 +227,38 @@ export default function PurchaseScreen() {
               geçmişine yeni işlem eklendi.
             </Text>
           </View>
-          {showReviewPrompt && (
+          {player.stats.purchaseCount <= 1 ? <View style={{ marginTop: spacing.lg, padding: spacing.lg, backgroundColor: '#F6F9FB', borderWidth: 1, borderColor: '#C8DCE6' }}>
+            <Text style={{ color: colors.ink, fontSize: 16, fontWeight: '800' }}>İlk aracın garajda. Şimdi ne yapmak istersin?</Text>
+            <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 7 }}>3D stüdyoda fotoğrafını çekip piyasa değerini inceleyebilirsin. Satış ilanı açmak da aracı garajında tutmak da senin seçimin.</Text>
+            <ActionButton label="Fotoğrafını çek ve ilana hazırla" icon="car" onPress={() => router.replace('/create')} style={{ marginTop: spacing.md }} />
+            <ActionButton label="Garajımda tut" tone="secondary" onPress={() => router.replace('/inventory')} style={{ marginTop: spacing.sm }} />
+          </View> : null}
+          <ActionButton
+            label="Aracı ve Geçmişi Gör"
+            accessibilityLabel="Satın alınan aracı gör"
+            icon="car"
+            onPress={() => router.replace(`/vehicle/${vehicle.id}`)}
+            style={styles.successPrimary}
+          />
+          <View style={styles.successActions}>
+            <ActionButton
+              label="Profilim"
+              icon="settings"
+              tone="secondary"
+              compact
+              onPress={() => router.replace("/(tabs)/profile")}
+              style={styles.successSecondary}
+            />
+          </View>
+        </ScrollView>
+        <Modal
+          visible={isFocused && showReviewPrompt && !showStamp && !purchasing}
+          transparent
+          animationType="fade"
+          onRequestClose={() => void postponeReview()}
+        >
+          <SafeAreaView style={styles.reviewOverlay} accessibilityViewIsModal>
+            <ScrollView contentContainerStyle={styles.reviewModalContent}>
             <View style={styles.reviewCard}>
               <Text style={styles.reviewStars}>★★★★★</Text>
               <Text style={styles.reviewTitle}>Satıcıyı değerlendirmek ister misin?</Text>
@@ -203,37 +279,25 @@ export default function PurchaseScreen() {
                   label="Değerlendir"
                   icon="verified"
                   compact
-                  onPress={() => router.replace(`/review/${transaction.id}`)}
+                  disabled={dismissingReview}
+                  onPress={() => {
+                    setClosedReviewId(transaction.id);
+                    router.replace(`/review/${transaction.id}`);
+                  }}
                   style={styles.reviewAction}
                 />
               </View>
             </View>
-          )}
-          <ActionButton
-            label="Aracı ve Geçmişi Gör"
-            accessibilityLabel="Satın alınan aracı gör"
-            icon="car"
-            onPress={() => router.replace(`/vehicle/${vehicle.id}`)}
-            style={styles.successPrimary}
-          />
-          <View style={styles.successActions}>
-            <ActionButton
-              label="Profilim"
-              icon="settings"
-              tone="secondary"
-              compact
-              onPress={() => router.replace("/(tabs)/profile")}
-              style={styles.successSecondary}
-            />
-          </View>
-        </ScrollView>
-        {showStamp ? <PurchaseStamp onDone={() => setShowStamp(false)} /> : null}
-      </View>
+            </ScrollView>
+          </SafeAreaView>
+        </Modal>
+      </ScreenSafeArea>
     );
   }
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
+      {showroom}
       <MarketHeader
         title="Satın Alma Onayı"
         compact
@@ -271,6 +335,31 @@ export default function PurchaseScreen() {
             accent
           />
         </View>
+        {listing?.kind === 'emergency' ? <View style={{ marginTop: spacing.md, padding: spacing.md, borderWidth: 1, borderColor: '#E5D29A', backgroundColor: '#FFFAED' }}>
+          <Text style={{ color: colors.ink, fontSize: 13, fontWeight: '800' }}>Tek turluk sistem pazarlığı</Text>
+          <Text style={{ color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 5 }}>Bu fırsatta bir kez indirim isteyebilirsin. Kabul garanti değil; araç bu sırada başka oyuncuya satılabilir.</Text>
+          {negotiation === undefined ? <Text style={{ color: colors.muted, marginTop: 8 }}>Teklif durumu yükleniyor…</Text>
+            : negotiation ? <Text style={{ color: negotiation.status === 'pending' ? colors.ink : negotiationAccepted ? colors.success : colors.danger, fontWeight: '700', marginTop: 10 }}>
+              {negotiation.status === 'pending'
+                ? `Pazarlık sürüyor · ${Math.max(0, Math.ceil(((negotiation.resolvesAt ?? now) - now) / 1000))} sn`
+                : negotiation.status === 'unavailable'
+                  ? 'İlan pazarlık sırasında kapandı veya satıldı.'
+                  : negotiationAccepted
+                    ? `Kabul edildi: ${formatPrice(negotiation.price)}`
+                    : 'İstek kabul edilmedi; ilan fiyatından satın alabilirsin.'}
+            </Text> : <View style={{ flexDirection: 'row', gap: 8, marginTop: 11 }}>
+              {currentNegotiationChoices.map((risk) => <Pressable key={risk} accessibilityRole="button"
+                disabled={negotiating || purchasing || now + (negotiationChoices[risk].maxSeconds + 1) * 1000 >= (listing.emergencyEndsAt ?? 0)} onPress={() => {
+                setNegotiating(true); setError('');
+                void negotiate({ listingGameId: listing.id, risk })
+                  .catch((reason) => setError(errorMessage(reason, 'Pazarlık tamamlanamadı.')))
+                  .finally(() => setNegotiating(false));
+              }} style={{ flex: 1, padding: 10, alignItems: 'center', backgroundColor: risk === 'five' ? colors.brandBlue : '#7B5B22', opacity: negotiating || now + (negotiationChoices[risk].maxSeconds + 1) * 1000 >= (listing.emergencyEndsAt ?? 0) ? 0.5 : 1 }}>
+                <Text style={{ color: colors.surface, fontWeight: '800', fontSize: 11 }}>%{negotiationChoices[risk].percent} iste</Text>
+              </Pressable>)}</View>}
+          {!negotiation && negotiation !== undefined && now + 9_000 >= (listing.emergencyEndsAt ?? 0)
+            ? <Text style={{ color: colors.muted, marginTop: 8, fontSize: 11 }}>Pazarlık için yeterli süre kalmadı.</Text> : null}
+        </View> : null}
         <View
           style={[
             styles.inspectionState,
@@ -286,12 +375,12 @@ export default function PurchaseScreen() {
           />
           <View style={styles.inspectionCopy}>
             <Text style={styles.inspectionTitle}>
-              {listing?.kind === "emergency" ? "Acil Satılık · Ekspertiz yok" : inspectionDone
+              {inspectionDone
                 ? "Ekspertiz raporu alındı"
                 : "Ekspertiz raporu alınmadı"}
             </Text>
             <Text style={styles.inspectionText}>
-              {listing?.kind === "emergency" ? "Beyan garanti değildir. Gerçek durum satın alma sonrası açılır. Rezervasyon yapılmaz; ilk başarılı işlem aracı alır." : inspectionDone
+              {listing?.kind === "emergency" ? "Beyan garanti değildir. İstersen süre dolmadan ekspertiz yaptırabilirsin. Rezervasyon yapılmaz; ilk başarılı işlem aracı alır." : inspectionDone
                 ? "Gerçek kondisyon raporunu inceleyerek satın alma yapıyorsun."
                 : "Aracın gerçek kondisyonunu görmeden satın alma yapabilirsin; risk sana aittir."}
             </Text>
@@ -309,7 +398,7 @@ export default function PurchaseScreen() {
             <View style={styles.capacityHeader}>
               <AppIcon name="warning" size={20} color={colors.danger} />
               <View style={styles.capacityCopy}>
-                <Text style={styles.capacityTitle}>Galeri envanterin dolu</Text>
+                <Text style={styles.capacityTitle}>Garajın dolu</Text>
                 <Text style={styles.capacityText}>
                   {readiness.inventory.used}/{readiness.inventory.limit} araçlık kapasiten dolu. Bu aracı almak için garajında yer açmalısın.
                 </Text>
@@ -319,8 +408,8 @@ export default function PurchaseScreen() {
               <Pressable accessibilityRole="button" onPress={() => router.push('/inventory')} style={styles.capacityPrimary}>
                 <Text style={styles.capacityPrimaryText}>GARAJIMDA YER AÇ</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => router.push('/gallery/dashboard')} style={styles.capacitySecondary}>
-                <Text style={styles.capacitySecondaryText}>KAPASİTEYİ GÖR</Text>
+              <Pressable accessibilityRole="button" onPress={() => router.push(player.gallery ? '/gallery/dashboard?focus=inventory' : '/gallery/dashboard')} style={styles.capacitySecondary}>
+                <Text style={styles.capacitySecondaryText}>{player.gallery ? 'DEPOYU GELİŞTİR' : 'KAPASİTEYİ GÖR'}</Text>
               </Pressable>
             </View>
           </View>
@@ -355,7 +444,7 @@ export default function PurchaseScreen() {
                   : `${formatPrice(price)} · Satın Al`
             }
             icon="lock"
-            disabled={purchaseChecking || !readiness?.canPurchase || insufficient || ownListing || galleryFull}
+            disabled={purchaseChecking || !canPurchase || insufficient || ownListing || galleryFull}
             busy={purchasing}
             onPress={confirmPurchase}
             style={inspectionDone ? styles.actionButtonHalf : styles.actionButtonFull}
@@ -373,7 +462,7 @@ export default function PurchaseScreen() {
           presentationStyle="pageSheet"
           onRequestClose={() => setReportModalVisible(false)}
         >
-          <View style={styles.modalContainer}>
+          <SafeAreaView style={styles.modalContainer}>
             <MarketHeader
               title="Ekspertiz Raporu"
               compact
@@ -387,10 +476,10 @@ export default function PurchaseScreen() {
                 category={listing.conditionCategory ?? listing.category}
               />
             </ScrollView>
-          </View>
+          </SafeAreaView>
         </Modal>
       )}
-    </View>
+    </ScreenSafeArea>
   );
 }
 
@@ -600,8 +689,12 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   successSecondary: { flex: 1 },
+  reviewOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
+  reviewModalContent: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: spacing.lg },
   reviewCard: {
-    marginTop: spacing.sm,
+    width: '100%',
+    maxWidth: 440,
+    borderRadius: 16,
     padding: spacing.lg,
     borderWidth: 1,
     borderColor: "#D9BD45",
@@ -614,7 +707,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     marginTop: spacing.sm,
   },
-  reviewText: { color: colors.muted, fontSize: 9, lineHeight: 14, marginTop: 4 },
+  reviewText: { color: colors.muted, fontSize: 9, lineHeight: 14, marginTop: 8 },
   reviewError: { color: colors.danger, fontSize: 9, marginTop: spacing.sm },
   reviewActions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
   reviewAction: { flex: 1 },
@@ -623,3 +716,4 @@ const styles = StyleSheet.create({
   modalContainer: { flex: 1, backgroundColor: colors.background },
   modalContent: { padding: spacing.lg, paddingBottom: spacing.xxxl },
 });
+import { permanentHistoryText } from '@/shared/vehicleHistory';

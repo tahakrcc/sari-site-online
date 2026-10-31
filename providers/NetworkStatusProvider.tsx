@@ -1,3 +1,5 @@
+import { useConvexConnectionState } from 'convex/react';
+import { resolveNetworkStatus } from '@/lib/networkStatus';
 import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 
@@ -19,12 +21,14 @@ export function networkStatusFromState(state: Pick<NetInfoState, 'isConnected' |
 // Tek abonelik hem iOS hem Android'de ağ durumunu bütün uygulamaya dağıtır.
 // "unknown" ilk native ölçüm gelmeden çevrimdışı uyarısının yanıp sönmesini önler.
 export function NetworkStatusProvider({ children }: { children: ReactNode }) {
-  const [status, setStatus] = useState<NetworkStatus>('unknown');
+  const { isWebSocketConnected } = useConvexConnectionState();
+  const [nativeStatus, setStatus] = useState<NetworkStatus>('unknown');
 
   useEffect(() => NetInfo.addEventListener((state) => {
     setStatus(networkStatusFromState(state));
   }), []);
 
+  const status = resolveNetworkStatus(nativeStatus, isWebSocketConnected);
   const value = useMemo(() => ({ status, isOffline: status === 'offline' }), [status]);
   return <NetworkStatusContext.Provider value={value}>{children}</NetworkStatusContext.Provider>;
 }

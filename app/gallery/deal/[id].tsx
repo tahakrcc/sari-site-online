@@ -1,3 +1,4 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
@@ -12,6 +13,7 @@ import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { useGalleryDeal, useGalleryDealMutations } from '@/hooks/api';
 import { notifyActionError } from '@/lib/errors';
+import { assertGalleryDealNotExpired } from '@/lib/galleryDealOutcome';
 import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 import { usePlayerStore } from '@/store/player';
 
@@ -29,7 +31,7 @@ export default function GalleryDealDetailScreen() {
   const router = useSafeRouter();
   const playerId = usePlayerStore((state) => state.player.id);
   const deal = useGalleryDeal(id);
-  const { respondToGalleryDeal: respond } = useGalleryDealMutations();
+  const { respondToGalleryDeal: respond, resendExpiredConsignment } = useGalleryDealMutations();
   const [busy, setBusy] = useState(false);
   const [counterOpen, setCounterOpen] = useState(false);
 
@@ -38,19 +40,19 @@ export default function GalleryDealDetailScreen() {
 
   if (deal === undefined) {
     return (
-      <View style={styles.screen}>
+      <ScreenSafeArea style={styles.screen}>
         <MarketHeader title="Galeri Anlaşması" compact onBack={goBack} />
         <ScreenState kind="loading" title="Anlaşma yükleniyor" description="Güncel şartlar hazırlanıyor." />
-      </View>
+      </ScreenSafeArea>
     );
   }
 
   if (deal === null) {
     return (
-      <View style={styles.screen}>
+      <ScreenSafeArea style={styles.screen}>
         <MarketHeader title="Galeri Anlaşması" compact onBack={goBack} />
         <ScreenState kind="empty" icon="document" title="Anlaşma bulunamadı" description="Bu anlaşma kaldırılmış olabilir veya görüntüleme yetkin olmayabilir." actionLabel="Geri Dön" onAction={goBack} />
-      </View>
+      </ScreenSafeArea>
     );
   }
 
@@ -66,7 +68,8 @@ export default function GalleryDealDetailScreen() {
     if (busy) return;
     setBusy(true);
     try {
-      await respond({ dealId: deal.id, action });
+      const outcome = await respond({ dealId: deal.id, action });
+      if (outcome === 'expired') Alert.alert('Teklifin süresi doldu', 'Araç serbest bırakıldı ve ücret kesilmedi. İstersen teklifi yeniden gönderebilirsin.');
     } catch (error) {
       notifyActionError('Anlaşma işlemi başarısız', error);
     } finally {
@@ -76,7 +79,7 @@ export default function GalleryDealDetailScreen() {
 
   const confirmCancel = () => {
     const message = deal.cancellationFee > 0
-      ? `${formatPrice(deal.cancellationFee)} tutarına kadar iptal komisyonu bakiyenden galeriye aktarılacak. Bakiye yetersiz olsa da anlaşma güvenle kapatılacak.`
+      ? `${formatPrice(deal.cancellationFee)} iptal komisyonu bakiyenden galeriye aktarılacak. Kullanılabilir bakiyen yetersizse iptal gerçekleşmez.`
       : 'Bu anlaşma ücret kesilmeden iptal edilecek.';
     Alert.alert('Anlaşmayı iptal et', message, [
       { text: 'Vazgeç', style: 'cancel' },
@@ -84,8 +87,23 @@ export default function GalleryDealDetailScreen() {
     ]);
   };
 
+  const resend = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const newId = await resendExpiredConsignment({ dealId: deal.id });
+      router.replace(`/gallery/deal/${newId}`);
+    } catch (error) {
+      notifyActionError('Teklif yeniden gönderilemedi', error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const canResend = isSeller && deal.initiatedBy === 'seller' && deal.mode === 'consignment' && deal.status === 'expired';
+
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Galeri Anlaşması" compact onBack={goBack} />
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.hero}>
@@ -125,9 +143,13 @@ export default function GalleryDealDetailScreen() {
             <AppIcon name="warning" size={16} color={colors.danger} />
             <View style={styles.warningCopy}>
               <Text style={styles.warningTitle}>İptal komisyonu: {formatPrice(deal.cancellationFee)}</Text>
-              <Text style={styles.warningText}>Bakiye yetersizse yalnızca mevcut kullanılabilir tutar aktarılır; anlaşma açık kalmaz.</Text>
+              <Text style={styles.warningText}>İptal için komisyonun tamamı kullanılabilir bakiyende olmalı.</Text>
             </View>
           </View>
+        ) : null}
+
+        {active && deal.mode === 'consignment' && deal.expiresAt ? (
+          <Text style={styles.expiry}>Yanıt süresi: {new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(deal.expiresAt))}</Text>
         ) : null}
 
         {active ? (
@@ -156,7 +178,14 @@ export default function GalleryDealDetailScreen() {
             {isGallery && deal.status === 'countered' ? <Text style={styles.waiting}>Satıcının karşı teklife yanıtı bekleniyor.</Text> : null}
           </View>
         ) : (
-          <View style={styles.finished}><Text style={styles.finishedText}>Bu anlaşma sonuçlandı ve artık işlem yapılamaz.</Text></View>
+          <View style={styles.finished}>
+            <Text style={styles.finishedText}>{canResend ? 'Galeri 24 saat içinde yanıt vermedi. Aracın serbest bırakıldı; ücret kesilmedi.' : 'Bu anlaşma sonuçlandı ve artık işlem yapılamaz.'}</Text>
+            {canResend ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="Ben hazırım, tekrar gönder" disabled={busy} onPress={() => void resend()} style={[styles.resendButton, busy && styles.disabled]}>
+                <Text style={styles.resendText}>{busy ? 'Gönderiliyor…' : 'Ben hazırım, tekrar gönder'}</Text>
+              </Pressable>
+            ) : null}
+          </View>
         )}
 
         <Text style={styles.sectionTitle}>İşlem Geçmişi</Text>
@@ -180,10 +209,11 @@ export default function GalleryDealDetailScreen() {
         cta="Karşı Teklif Ver"
         onClose={() => setCounterOpen(false)}
         onSubmit={async (amount) => {
-          await respond({ dealId: deal.id, action: 'counter', counterPrice: amount });
+          const outcome = await respond({ dealId: deal.id, action: 'counter', counterPrice: amount });
+          assertGalleryDealNotExpired(outcome);
         }}
       />
-    </View>
+    </ScreenSafeArea>
   );
 }
 
@@ -201,6 +231,7 @@ function eventLabel(type: string) {
   if (type === 'accepted') return 'Kabul edildi';
   if (type === 'rejected') return 'Reddedildi';
   if (type === 'cancelled') return 'İptal edildi';
+  if (type === 'expired') return 'Yanıt süresi doldu';
   return 'Anlaşma güncellendi';
 }
 
@@ -226,6 +257,7 @@ const styles = StyleSheet.create({
   warningCopy: { flex: 1, marginLeft: spacing.sm },
   warningTitle: { color: colors.danger, fontSize: 10, fontWeight: '900' },
   warningText: { color: colors.muted, fontSize: 8, lineHeight: 13, marginTop: 3 },
+  expiry: { color: colors.muted, fontSize: 10, marginTop: spacing.sm },
   actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md },
   disabled: { opacity: 0.55 },
   actionButton: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.sm },
@@ -239,6 +271,8 @@ const styles = StyleSheet.create({
   waiting: { flex: 1, color: colors.muted, fontSize: 9, textAlign: 'center', padding: spacing.md },
   finished: { marginTop: spacing.md, padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   finishedText: { color: colors.muted, fontSize: 9, textAlign: 'center' },
+  resendButton: { minHeight: 44, marginTop: spacing.md, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue },
+  resendText: { color: colors.surface, fontSize: 11, fontWeight: '900' },
   sectionTitle: { color: colors.ink, fontSize: 12, fontWeight: '900', marginTop: spacing.xl, marginBottom: spacing.sm },
   event: { flexDirection: 'row', alignItems: 'center', minHeight: 54, paddingHorizontal: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface },
   eventDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.brandBlue },

@@ -1,7 +1,8 @@
+import { internalMutation } from '../functions';
 import { v } from 'convex/values';
 import { makeFunctionReference } from 'convex/server';
 
-import { internalMutation } from '../_generated/server';
+
 
 // İşlem belgelerine galeri panosunun ihtiyaç duyduğu denormalize alanları taşır:
 // vehicleBrand (uzmanlık/marka sayımı) ve listingPublishedAt (ortalama satış süresi).

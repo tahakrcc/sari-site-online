@@ -22,6 +22,10 @@ import { useUnreadNotificationCount } from '@/hooks/api/useNotifications';
 import { useDailyReward } from '@/hooks/api/useDailyReward';
 import { useWeeklyMissions } from '@/hooks/api/useWeeklyMissions';
 import { useDailyWheel } from '@/hooks/api/useDailyWheel';
+import { useQuery } from 'convex/react';
+import { api } from '@/convex/_generated/api';
+import { useMinuteNow } from '@/hooks/useClockRefresh';
+import { claimableBattlePassCount, claimableMissionCount } from '@/lib/rewardReadiness';
 
 type Props = {
   title?: string;
@@ -53,7 +57,7 @@ export function MarketHeader({ title = 'Sarı Araba', subtitle = "Türkiye'nin g
           </View>
         )}
         <View style={styles.titleWrap}>
-          {!brandOnly ? <Text style={[styles.title, dense && styles.titleDense]} numberOfLines={1} ellipsizeMode="tail">{title}</Text> : null}
+          {!brandOnly ? <Text style={[styles.title, dense && styles.titleDense]}>{title}</Text> : null}
           {!brandOnly && !compact ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
         </View>
         {rightAction}
@@ -82,9 +86,12 @@ function MarketHeaderActions({ profilePlayerId, profileLabel, title, dense }: Pi
   const dailyReward = useDailyReward(isFocused);
   const weeklyMissions = useWeeklyMissions(isFocused);
   const dailyWheel = useDailyWheel(isFocused);
+  const refreshKey = useMinuteNow();
+  const battlePass = useQuery(api.battlePass.status, isFocused ? { refreshKey } : 'skip');
   const availableRewardCount = (dailyReward?.canClaim ? 1 : 0)
     + (dailyWheel?.canSpin ? 1 : 0)
-    + (weeklyMissions?.missions.filter((mission) => mission.completed && !mission.claimed).length ?? 0);
+    + claimableMissionCount(weeklyMissions)
+    + claimableBattlePassCount(battlePass);
 
   return (
     <View style={styles.headerActions}>
@@ -113,23 +120,25 @@ function MarketHeaderActions({ profilePlayerId, profileLabel, title, dense }: Pi
         onPress={() => navigateTo('/notifications')}
         dense={dense}
       />
-      <StoreHeaderAction dense={dense} disabled={isRouteActive(pathname, '/store')} onPress={() => navigateTo('/store')} />
+      <StoreHeaderAction dense={dense} focused={isFocused} disabled={isRouteActive(pathname, '/store')} onPress={() => navigateTo('/store')} />
       <HeaderAction dense={dense} name="heart" label="Favorileri aç" disabled={isRouteActive(pathname, '/watchlist')} onPress={() => navigateTo('/watchlist')} />
     </View>
   );
 }
 
-function StoreHeaderAction({ dense, disabled, onPress }: { dense: boolean; disabled?: boolean; onPress: () => void }) {
+function StoreHeaderAction({ dense, focused, disabled, onPress }: { dense: boolean; focused: boolean; disabled?: boolean; onPress: () => void }) {
   const reducedMotion = useReducedMotion();
   const redOpacity = useSharedValue(reducedMotion ? 1 : 0);
 
   useEffect(() => {
     cancelAnimation(redOpacity);
-    if (reducedMotion) {
+    if (reducedMotion || !focused || disabled) {
       redOpacity.set(1);
       return;
     }
 
+    // Fast Refresh can preserve the previous opacity at the red endpoint.
+    redOpacity.set(0);
     redOpacity.set(
       withRepeat(
         withTiming(1, {
@@ -143,7 +152,7 @@ function StoreHeaderAction({ dense, disabled, onPress }: { dense: boolean; disab
     );
 
     return () => cancelAnimation(redOpacity);
-  }, [redOpacity, reducedMotion]);
+  }, [redOpacity, reducedMotion, focused, disabled]);
 
   const redIconStyle = useAnimatedStyle(() => ({ opacity: redOpacity.get() }));
 
@@ -208,7 +217,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   badge: {
-    position: 'absolute', top: 0, right: -1, minWidth: 17, height: 17,
+    position: 'absolute', top: 0, right: -1, minWidth: 17, minHeight: 17, paddingVertical: 2,
     paddingHorizontal: 4, borderRadius: 9, borderWidth: 1.5, borderColor: '#000000',
     alignItems: 'center', justifyContent: 'center', backgroundColor: colors.danger,
   },

@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vitest';
 import { api } from './_generated/api';
 import { Id } from './_generated/dataModel';
 import schema from './schema';
+import { presetsForAudience } from '../data/messagePresets';
 
 const modules = import.meta.glob('./**/*.*s');
 
@@ -37,6 +38,54 @@ function playerDocument(userId: Id<'users'>, displayName: string, username: stri
 }
 
 describe('Messaging', () => {
+  test.each(['buyer', 'seller'] as const)('%s can select and send Merhaba without inspection', async (audience) => {
+    const greeting = presetsForAudience(audience, false).find(preset => preset.text === 'Merhaba.');
+    expect(greeting).toBeDefined();
+    const t = convexTest(schema, modules);
+    const { senderUserId, senderId, recipientId, token } = await t.run(async (ctx) => {
+      const senderUserId = await ctx.db.insert('users', {});
+      const recipientUserId = await ctx.db.insert('users', {});
+      const senderId = await ctx.db.insert('players', playerDocument(senderUserId, 'Gönderen', 'gonderen'));
+      const recipientId = await ctx.db.insert('players', playerDocument(recipientUserId, 'Alıcı', 'alici'));
+      const token = 'ExpoPushToken[message_test_token]';
+      await ctx.db.insert('pushTokenRegistrations', { token, playerId: recipientId, createdAt: Date.now(), updatedAt: Date.now() });
+      return { senderUserId, senderId, recipientId, token };
+    });
+    const sender = t.withIdentity({ subject: senderUserId });
+    const threadId = await sender.mutation(api.messaging.ensureThread, { otherPlayerId: recipientId });
+    await sender.mutation(api.messaging.sendPreset, { threadId, presetId: greeting!.id });
+
+    await t.run(async (ctx) => {
+      const notices = await ctx.db.query('notifications').withIndex('by_player', (q) => q.eq('playerId', recipientId)).collect();
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toMatchObject({ type: 'message', targetPath: `/conversation/${senderId}` });
+      const jobs = await ctx.db.system.query('_scheduled_functions').collect();
+      const pushJob = jobs.find((job) => job.name === 'push:deliver');
+      expect(pushJob?.args[0]).toMatchObject({ recipients: [{ playerId: recipientId, token }] });
+    });
+  });
+
+  test('galeri sahibinin yeni mesajı ve konuşma kartı garaj kimliğini gösterir', async () => {
+    const t = convexTest(schema, modules);
+    const data = await t.run(async ctx => {
+      const userId = await ctx.db.insert('users', {});
+      const recipientUserId = await ctx.db.insert('users', {});
+      const senderId = await ctx.db.insert('players', { ...playerDocument(userId, 'Kişisel İsim', 'garaj-saticisi'), gallery: { id: 'gallery-message', name: 'Mesaj Garaj', slug: 'mesaj-garaj', description: '', foundedAt: Date.now(), theme: 'classic' } });
+      const recipientId = await ctx.db.insert('players', playerDocument(recipientUserId, 'Alıcı', 'garaj-alicisi'));
+      return { userId, recipientUserId, senderId, recipientId };
+    });
+    const sender = t.withIdentity({ subject: data.userId });
+    const recipient = t.withIdentity({ subject: data.recipientUserId });
+    const threadId = await sender.mutation(api.messaging.ensureThread, { otherPlayerId: data.recipientId });
+    await sender.mutation(api.messaging.sendPreset, { threadId, presetId: 'hello' });
+    const threads = await recipient.query(api.messaging.myThreads, {});
+    expect(threads[0].otherName).toBe('Mesaj Garaj');
+    await t.run(async ctx => {
+      const message = await ctx.db.query('marketMessages').withIndex('by_thread_sentAt', q => q.eq('threadId', threadId)).first();
+      expect(message?.senderName).toBe('Mesaj Garaj');
+    });
+  });
+
   test('support messages are stored outside the thread document', async () => {
     const t = convexTest(schema, modules);
     const userId = await t.run(async (ctx) => ctx.db.insert('users', {}));

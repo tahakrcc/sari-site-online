@@ -2,7 +2,18 @@ import { serverErrorNotice } from '@/lib/convexLogger';
 
 export const AUTH_CONNECTION_MESSAGE = 'Sunucuya bağlanılamıyor. Bağlantını kontrol edip birkaç saniye sonra yeniden dene.';
 
+export type AccountSuspensionNotice = {
+  permanent: boolean;
+  bannedUntil?: number;
+  adminMessage: string;
+};
+
 function rawMessage(error: unknown): string {
+  if (error && typeof error === 'object' && 'data' in error) {
+    const data = error.data;
+    if (typeof data === 'string') return data;
+    if (data && typeof data === 'object' && 'message' in data && typeof data.message === 'string') return data.message;
+  }
   if (error instanceof Error) return error.message;
   return typeof error === 'string' ? error : '';
 }
@@ -17,6 +28,42 @@ function isConnectionError(raw: string, safe: string): boolean {
 
 function retrySeconds(message: string): string | undefined {
   return message.match(/(\d+)\s*saniye/iu)?.[1];
+}
+
+export function accountSuspensionFromError(error: unknown): AccountSuspensionNotice | null {
+  const raw = rawMessage(error);
+  const match = raw.match(/ACCOUNT_SUSPENDED\|([^|\s\]]+)\|([^\s\]]+)/u);
+  if (!match) return null;
+
+  const permanent = match[1] === 'permanent';
+  const bannedUntil = permanent ? undefined : Number(match[1]);
+  if (!permanent && (!Number.isFinite(bannedUntil) || (bannedUntil ?? 0) <= 0)) return null;
+
+  let adminMessage = 'Belirtilmedi';
+  try {
+    adminMessage = decodeURIComponent(match[2]).trim() || adminMessage;
+  } catch {
+    // Bozuk veya eski bir sunucu yanıtı teknik metni kullanıcıya sızdırmamalı.
+  }
+
+  return { permanent, bannedUntil, adminMessage };
+}
+
+export function accountSuspensionRemaining(
+  suspension: Pick<AccountSuspensionNotice, 'permanent' | 'bannedUntil'>,
+  now: number = Date.now(),
+): string {
+  if (suspension.permanent) return 'Kalıcı';
+  const remainingMs = (suspension.bannedUntil ?? 0) - now;
+  if (remainingMs <= 0) return 'Süre doldu';
+
+  const totalMinutes = Math.max(1, Math.ceil(remainingMs / 60_000));
+  const days = Math.floor(totalMinutes / (24 * 60));
+  const hours = Math.floor((totalMinutes % (24 * 60)) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return hours > 0 ? `${days} gün ${hours} saat` : `${days} gün`;
+  if (hours > 0) return minutes > 0 ? `${hours} saat ${minutes} dakika` : `${hours} saat`;
+  return `${minutes} dakika`;
 }
 
 export function authRetryAfterSeconds(error: unknown): number {
@@ -40,11 +87,11 @@ export function signupErrorMessage(error: unknown): string {
   const raw = rawMessage(error);
   const safe = safeServerMessage(raw);
 
-  if (/Account\s+.+\s+already exists|zaten (?:alınmış|kullanılıyor)/iu.test(raw)) {
-    return 'Bu kullanıcı adı zaten alınmış. Başka bir kullanıcı adı seç.';
+  if (/SIGNUP_USERNAME_TAKEN|Account\s+.+\s+already exists|zaten (?:alınmış|kullanılıyor)/iu.test(raw)) {
+    return 'Bu kullanıcı adı zaten alınmış. Giriş yap veya farklı bir ad seç.';
   }
   if (/güvenlik doğrulaması geçersiz|doğrulama.*süresi dol/iu.test(safe)) {
-    return 'Kayıt doğrulamasının süresi doldu. Lütfen yeniden dene.';
+    return 'Kayıt doğrulaması geçersiz veya süresi dolmuş. Lütfen yeniden doğrula.';
   }
   if (/doğrulaması tamamlanmadı|doğrulama iptal/iu.test(safe)) {
     return 'Kayıt doğrulaması tamamlanmadı. Hazır olduğunda yeniden deneyebilirsin.';
@@ -73,7 +120,7 @@ export function signinErrorMessage(error: unknown): string {
       ? `Çok fazla yanlış giriş denemesi yapıldı. ${seconds} saniye sonra yeniden dene.`
       : 'Çok fazla yanlış giriş denemesi yapıldı. Biraz bekleyip yeniden dene.';
   }
-  if (/Invalid credentials|Kullanıcı adı veya şifre hatalı/iu.test(`${raw}\n${safe}`)) {
+  if (/Invalid credentials|InvalidAccountId|InvalidSecret|Kullanıcı adı veya şifre hatalı/iu.test(`${raw}\n${safe}`)) {
     return 'Kullanıcı adı veya şifre hatalı.';
   }
 

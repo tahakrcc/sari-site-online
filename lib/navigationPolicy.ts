@@ -58,6 +58,26 @@ export function isRouteActive(pathname: string, href: NavigationHref): boolean {
   return normalizeRoutePath(pathname) === resolveNavigationTarget(href).pathname;
 }
 
+type NavigationStack = {
+  index?: number;
+  routes: readonly { name: string; params?: unknown; state?: NavigationStack }[];
+};
+
+/** Consecutive copies of the same screen should be left with one Back press. */
+export function duplicateBackCount(state: NavigationStack | undefined): number {
+  let current = state;
+  while (current?.routes.length) {
+    const index = Math.min(current.index ?? current.routes.length - 1, current.routes.length - 1);
+    const active = current.routes[index];
+    let previous = index - 1;
+    while (previous >= 0 && current.routes[previous].name === active.name
+      && JSON.stringify(current.routes[previous].params ?? null) === JSON.stringify(active.params ?? null)) previous--;
+    if (previous < index - 1 && previous >= 0) return index - previous;
+    current = active.state;
+  }
+  return 1;
+}
+
 export function claimNavigation(key: string, now = Date.now()): boolean {
   // Bir geçiş sürerken ikinci bir hedefe dokunmak da aynı ekranı tekrar açmak
   // kadar tehlikelidir: iki komut arka arkaya stack'e yazılabilir. Geçiş hedefe

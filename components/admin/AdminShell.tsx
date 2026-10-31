@@ -1,3 +1,4 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { ReactNode } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeRouter } from '@/lib/navigation';
@@ -22,7 +23,7 @@ export function AdminShell({
 }) {
   const router = useSafeRouter();
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title={title} compact onBack={() => router.back()} />
       {denied ? (
         <View style={styles.center}>
@@ -42,7 +43,7 @@ export function AdminShell({
           <View style={styles.container}>{children}</View>
         </ScrollView>
       )}
-    </View>
+    </ScreenSafeArea>
   );
 }
 

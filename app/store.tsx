@@ -1,10 +1,12 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { useSafeRouter } from '@/lib/navigation';
 import { getPendingTransactionsIOS, type Purchase, useIAP } from 'expo-iap';
 
 import { MarketHeader } from '@/components/ui/MarketHeader';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { AppIcon } from '@/components/ui/AppIcon';
 import { colors, radius, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
@@ -26,7 +28,7 @@ function StorePreview() {
   const router = useSafeRouter();
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Oyun Parası" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content}>
         <StoreHero />
@@ -38,7 +40,7 @@ function StorePreview() {
           />
         ))}
       </ScrollView>
-    </View>
+    </ScreenSafeArea>
   );
 }
 
@@ -144,6 +146,23 @@ function NativeStore() {
           setMessage(belongsToAnotherPlayer
             ? 'Bu cihazda başka bir oyun hesabından kalan tamamlanmamış bir test işlemi var. Yeni ödeme alınmadı; mağazayı tekrar açmadan önce test satın alma geçmişini temizle.'
             : purchaseVerificationFailedMessage());
+        }
+        return;
+      }
+      if (result.outcome === 'refunded') {
+        try {
+          // Android refunded items are no longer consumable. StoreKit may still
+          // replay an unfinished transaction; clear it without reporting credit.
+          if (Platform.OS === 'ios') {
+            if (!finishRef.current) throw new Error('Store disconnected');
+            await finishRef.current({ purchase, isConsumable: true });
+          }
+          const key = `${purchase.productId}:${purchase.transactionId ?? purchase.id ?? purchase.purchaseToken ?? ''}`;
+          unfinishedRef.current.delete(key);
+        } catch { /* Keep the item for a later cleanup attempt. */ }
+        if (!activeProductRef.current || belongsToActivePurchase) {
+          finishBusyState(purchase.productId);
+          setMessage('Bu satın alma iade edilmiş. Oyun parası veya öne çıkarma hakkı eklenmedi.');
         }
         return;
       }
@@ -264,7 +283,7 @@ function NativeStore() {
   };
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Oyun Parası" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content}>
         <StoreHero />
@@ -303,7 +322,7 @@ function NativeStore() {
           </View>
         ) : null}
       </ScrollView>
-    </View>
+    </ScreenSafeArea>
   );
 }
 

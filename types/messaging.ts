@@ -1,8 +1,8 @@
 export type MessageAudience = 'buyer' | 'seller' | 'any';
 
 export type PresetMessageId =
-  | 'hello' | 'still_available' | 'last_price' | 'negotiable' | 'inspection_request' | 'review_offer' | 'thanks'
-  | 'available_yes' | 'sold' | 'some_negotiation' | 'final_price' | 'inspection_allowed' | 'send_offer' | 'seller_thanks'
+  | 'hello' | 'still_available' | 'last_price' | 'negotiable' | 'inspection_request' | 'review_offer' | 'thanks' | 'not_interested'
+  | 'seller_hello' | 'available_yes' | 'sold' | 'some_negotiation' | 'final_price' | 'inspection_allowed' | 'inspection_denied' | 'send_offer' | 'seller_thanks'
   | 'inspection_damage' | 'engine_worse' | 'discount_after_inspection';
 
 export type PresetMessage = {

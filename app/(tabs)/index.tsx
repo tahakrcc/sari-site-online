@@ -1,8 +1,15 @@
-import { EmergencyListings } from "@/components/ui/EmergencyListings";
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { ModalDrawerFrame } from '@/components/ui/ModalDrawerFrame';
+import { AppModal as Modal } from '@/components/ui/AppModal';
+import { GARAGE_CONTEST_VOTE_MIN_LEVEL } from '@/shared/economyConfig';
+import { HomeShortcutRail } from "@/components/ui/HomeShortcutRail";
+import { AuctionShowcase } from "@/components/ui/AuctionShowcase";
+import { BrandMarketTeaser } from "@/components/ui/BrandMarketTeaser";
 import { useSafeRouter } from "@/lib/navigation";
-import { useEffect, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useQuery } from 'convex/react';
+import { api } from '@/convex/_generated/api';
+import { useEffect, useRef, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useIsFocused } from "expo-router";
 import { useMinuteNow } from "@/hooks/useClockRefresh";
 import { isListingPromoted } from "@/lib/promotion";
@@ -22,32 +29,58 @@ import { colors, spacing } from "@/constants/theme";
 import { marketCategories } from "@/data/categories";
 import { formatPrice } from "@/data/mock";
 import { usePreviousGarageContestWinner } from "@/hooks/api";
-import { useMarketActivity } from "@/hooks/useMarketActivity";
-import { usePromotedListings, useRecommendedListings, useScrapShowcaseListings } from "@/hooks/useMarketData";
+import { useShowcaseListings } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
+import { BRAND_MARKET_MIN_LEVEL } from '@/shared/featureUnlocks';
+import { minuteMarketDisplayQuote } from '@/shared/brandMarketDisplay';
+import { useActivityReminders } from '@/hooks/useActivityReminders';
+import { TkTokenBalance } from '@/components/ui/TkTokenBalance';
+import { ActivityNudge } from '@/components/ui/ActivityNudge';
 
 const categories = marketCategories.filter((category) => category.id !== "all");
-const departments = [
-  {
-    id: "vehicle",
-    label: "Vasıta",
-    description: "Otomobil, motosiklet, deniz ve ticari araçlar",
-    monogram: "VA",
-    route: "/listings",
-  },
-  {
-    id: "scrap",
-    label: "Hurdalık",
-    description: "Tamir edilmeyi bekleyen hasarlı araçlar",
-    monogram: "HA",
-    route: { pathname: "/listings", params: { category: "scrap" } },
-  },
-];
+
+function HomeSearchRow({ onOpenCategories }: { onOpenCategories: () => void }) {
+  const router = useSafeRouter();
+  const [searchQuery, setSearchQuery] = useState("");
+  const openSearch = () => {
+    const query = searchQuery.trim();
+    if (query.toUpperCase().startsWith('SSO-')) {
+      router.push({ pathname: "/vehicle/search", params: { q: query.toUpperCase() } });
+    } else {
+      router.push({ pathname: "/search", params: { q: searchQuery } });
+    }
+  };
+
+  return <View style={styles.searchRow}>
+    <Pressable accessibilityLabel="Kategorileri aç" onPress={onOpenCategories} style={styles.categoryMenu}>
+      <AppIcon name="menu" size={18} color={colors.surface} />
+      <Text numberOfLines={1} style={styles.categoryMenuText}>KATEGORİ</Text>
+    </Pressable>
+    <View style={styles.search}>
+      <AppIcon name="search" size={17} color={colors.muted} />
+      <TextInput
+        accessibilityLabel="Ana sayfa akıllı ilan veya oyuncu araması"
+        value={searchQuery}
+        onChangeText={setSearchQuery}
+        onSubmitEditing={openSearch}
+        placeholder="Marka, model, şehir veya @kullanıcı"
+        placeholderTextColor={colors.subtle}
+        returnKeyType="search"
+        autoCorrect={false}
+        style={styles.searchInput}
+      />
+      <Pressable accessibilityLabel="İlan veya oyuncu ara" onPress={openSearch} style={styles.searchButton}>
+        <Text style={styles.searchButtonText}>ARA</Text>
+      </Pressable>
+    </View>
+  </View>;
+}
 
 export default function HomeScreen() {
   const router = useSafeRouter();
-  const insets = useSafeAreaInsets();
   const isFocused = useIsFocused();
+  const scrollRef = useRef<ScrollView>(null);
+  const [scrolledAway, setScrolledAway] = useState(false);
   const [secondaryReady, setSecondaryReady] = useState(false);
   useEffect(() => {
     if (!isFocused) {
@@ -58,40 +91,30 @@ export default function HomeScreen() {
     return () => clearTimeout(timer);
   }, [isFocused]);
   const player = usePlayerStore((state) => state.player);
-  const [searchQuery, setSearchQuery] = useState("");
+  const brandMarketUnlocked = player.level >= BRAND_MARKET_MIN_LEVEL;
   const [categoryDrawerOpen, setCategoryDrawerOpen] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
     { vehicle: true },
   );
-  // Ana sayfanın tamamı için 100 büyük ilan belgesi okumak yerine yalnızca
-  // gerçekten gösterilecek promosyonları ve kategori dengeli örneklemi al.
-  const promotedListings = usePromotedListings(isFocused);
-  const recommendedListings = useRecommendedListings(0, isFocused).items;
-  const scrapShowcase = useScrapShowcaseListings(isFocused && secondaryReady);
-  const listings = [...new Map(
-    [...promotedListings, ...recommendedListings].map((listing) => [listing.id, listing]),
-  ).values()];
-  const marketActivity = useMarketActivity(isFocused && secondaryReady);
-  const previousGarageWinner = usePreviousGarageContestWinner(isFocused && secondaryReady);
+  const promotedState = useShowcaseListings('promoted', isFocused);
+  const scrapState = useShowcaseListings('scrap', isFocused && secondaryReady);
+  const promotedListings = promotedState.items;
+  const scrapShowcase = scrapState.items.slice(0, 8);
+  const brandMarket = useQuery(api.brandMarket.board, isFocused && secondaryReady && brandMarketUnlocked ? { includeNews: false } : 'skip');
+  const previousGarageWinner = usePreviousGarageContestWinner(isFocused && secondaryReady && player.level >= GARAGE_CONTEST_VOTE_MIN_LEVEL);
   const promotionNow = useMinuteNow();
+  const activityReminder = useActivityReminders(isFocused && secondaryReady, player.level, promotionNow);
 
-  const tickerItems = marketActivity.length
-    ? marketActivity
-        .slice(0, 8)
-        .map((activity) => ({
-          id: activity.id,
-          label: `${activity.accent} · ${activity.text}`,
-          price: activity.price,
-          path: `/vehicle/${activity.vehicleId}` as const,
-        }))
-    : listings
-        .slice(0, 8)
-        .map((listing) => ({
-          id: `ticker-${listing.id}`,
-          label: `YENİ İLAN · ${listing.brand} ${listing.model} ${listing.trim}`,
-          price: listing.price,
-          path: `/listing/${listing.id}` as const,
-        }));
+  const tickerItems = [...(brandMarket?.markets ?? [])]
+    .sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.brand.localeCompare(b.brand, 'tr'))
+    .map((row) => {
+      const quote = minuteMarketDisplayQuote({ brand: row.brand, price: row.price,
+        previousClose: row.previousClose, updatedAt: row.updatedAt, now: promotionNow });
+      return { id: row.brand, label: `${row.favorite ? '★ ' : ''}${row.brand}`,
+        price: quote.price, changePercent: quote.changePercent,
+        path: `/market/${encodeURIComponent(row.brand)}` };
+    });
+  const hasFavoriteBrand = brandMarket?.markets.some((row) => row.favorite) ?? false;
   const vehicleShowcase = promotedListings
     .filter((listing) => isListingPromoted(listing, promotionNow))
     .slice(0, 8);
@@ -120,85 +143,57 @@ export default function HomeScreen() {
       })),
     },
   ];
-  const openSearch = () => {
-    if (searchQuery.trim().toUpperCase().startsWith('SSO-')) {
-      router.push({ pathname: "/vehicle/search", params: { q: searchQuery.trim().toUpperCase() } });
-    } else {
-      router.push({ pathname: "/search", params: { q: searchQuery } });
-    }
-  };
   const navigateFromDrawer = (route: any) => {
     setCategoryDrawerOpen(false);
     router.push(route);
   };
 
   return (
-    <View style={styles.screen}>
+    <KeyboardAvoidingView style={styles.screen} behavior="padding" automaticOffset>
       <MarketHeader brandOnly />
-      <LiveTicker
+      {brandMarketUnlocked ? <LiveTicker
         items={tickerItems}
-        onPressLabel={() => router.push("/activity")}
+        onPressLabel={() => router.push("/market" as never)}
         onPressItem={(item) => router.push(item.path as any)}
-      />
+      /> : null}
       <ScrollView
+        ref={scrollRef}
+        onScroll={(event) => setScrolledAway(event.nativeEvent.contentOffset.y > 420)}
+        scrollEventThrottle={500}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
         {/* Yönetici duyurusu / yol haritası oylaması: her oyuncunun en üstünde. */}
         <AnnouncementBanner enabled={isFocused} />
-        <View style={styles.searchRow}>
-          <Pressable
-            accessibilityLabel="Sol kategori panelini aç"
-            onPress={() => setCategoryDrawerOpen(true)}
-            style={styles.categoryMenu}
-          >
-            <AppIcon name="menu" size={18} color={colors.surface} />
-            <Text style={styles.categoryMenuText}>KATEGORİLER</Text>
-          </Pressable>
-          <View style={styles.search}>
-            <AppIcon name="search" size={17} color={colors.muted} />
-            <TextInput
-              accessibilityLabel="Ana sayfa akıllı ilan veya oyuncu araması"
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              onSubmitEditing={openSearch}
-              placeholder="Marka, model, şehir veya @kullanıcı"
-              placeholderTextColor={colors.subtle}
-              returnKeyType="search"
-              autoCorrect={false}
-              style={styles.searchInput}
-            />
-            <Pressable
-              accessibilityLabel="İlan veya oyuncu ara"
-              onPress={openSearch}
-              style={styles.searchButton}
-            >
-              <Text style={styles.searchButtonText}>ARA</Text>
-            </Pressable>
-          </View>
-        </View>
+        <HomeSearchRow onOpenCategories={() => setCategoryDrawerOpen(true)} />
 
         <View style={styles.accountStrip}>
           <View style={styles.accountBlock}>
-            <Text style={styles.stripLabel}>BAKİYE</Text>
+            <Text style={styles.stripLabel}>{player.gallery ? "İŞLETME BAKİYESİ" : "BAKİYE"}</Text>
             <Text style={styles.stripValue}>{formatPrice(player.balance)}</Text>
           </View>
           <View style={styles.stripDivider} />
           <View style={styles.levelBlock}>
-            <Text style={styles.stripLabel}>HESAP SEVİYESİ</Text>
+            <Text style={styles.stripLabel}>{player.gallery ? "GALERİ" : "HESAP SEVİYESİ"}</Text>
             <Text style={styles.levelValue}>
-              Seviye {player.level} · {player.levelTitle}
+              {player.gallery ? `${player.gallery.name} · Kademe ${player.gallery.benefits?.tier ?? 1}` : `Seviye ${player.level} · ${player.levelTitle}`}
             </Text>
           </View>
         </View>
+        <TkTokenBalance enabled={isFocused} variant="home" />
 
-        <EmergencyListings enabled={isFocused && secondaryReady} />
+        <AuctionShowcase enabled={isFocused && secondaryReady} />
+        {brandMarketUnlocked && hasFavoriteBrand ? (
+          <BrandMarketTeaser enabled={isFocused && secondaryReady} />
+        ) : null}
 
         <SectionHeading
           title="Öne Çıkan İlanlar"
           subtitle="Yeni ve dikkat çeken araçlar"
           actionLabel="Tümünü Gör"
-          onAction={() => router.push("/listings")}
+          onAction={() => router.push("/featured-listings")}
           style={styles.sectionHeader}
         />
         {mixedShowcase.length > 0 ? (
@@ -214,7 +209,7 @@ export default function HomeScreen() {
           </View>
         ) : (
           <View style={[styles.intro, { marginTop: 0, marginHorizontal: spacing.lg }]}>
-            <Text style={styles.introText}>Şu an öne çıkan satılık ilan bulunmuyor.</Text>
+            <Text style={styles.introText}>{promotedState.isLoading ? 'Öne çıkan ilanlar yükleniyor…' : promotedState.canLoadMore ? 'Diğer öne çıkan ilanlar için Tümünü Gör’e dokun.' : 'Şu an öne çıkan satılık ilan bulunmuyor.'}</Text>
           </View>
         )}
 
@@ -238,40 +233,9 @@ export default function HomeScreen() {
           </View>
         ) : (
           <View style={[styles.intro, { marginTop: 0, marginHorizontal: spacing.lg }]}>
-            <Text style={styles.introText}>Şu an hurdalıkta satılık araç bulunmuyor.</Text>
+            <Text style={styles.introText}>{scrapState.isLoading ? 'Hurdalıktaki araçlar yükleniyor…' : scrapState.canLoadMore ? 'Diğer hurdalık ilanları için Tümünü Gör’e dokun.' : 'Şu an hurdalıkta satılık araç bulunmuyor.'}</Text>
           </View>
         )}
-
-        <SectionHeading
-          title="Vasıta Pazarı"
-          subtitle="Kategori seçerek ilanları daralt"
-          actionLabel="Tümünü Gör"
-          onAction={() => router.push("/listings")}
-          style={styles.sectionHeader}
-        />
-        <View style={styles.departmentGrid}>
-          {departments.map((department) => (
-            <Pressable
-              accessibilityLabel={`${department.label} bölümünü aç`}
-              key={department.id}
-              onPress={() => router.push(department.route as any)}
-              style={styles.department}
-            >
-              <View style={styles.departmentMark}>
-                <Text style={styles.departmentMonogram}>
-                  {department.monogram}
-                </Text>
-              </View>
-              <View style={styles.departmentCopy}>
-                <Text style={styles.departmentName}>{department.label}</Text>
-                <Text style={styles.departmentMeta} numberOfLines={2}>
-                  {department.description}
-                </Text>
-              </View>
-              <AppIcon name="right" size={14} color={colors.subtle} />
-            </Pressable>
-          ))}
-        </View>
 
         <View style={styles.quickLinks}>
           <Pressable
@@ -294,7 +258,7 @@ export default function HomeScreen() {
           </Pressable>
         </View>
 
-        <Pressable
+        {player.level >= GARAGE_CONTEST_VOTE_MIN_LEVEL ? <Pressable
           accessibilityLabel="Haftanın galerisi oylamasını aç"
           onPress={() => router.push("/garage-contest")}
           style={styles.weeklyGarage}
@@ -315,8 +279,19 @@ export default function HomeScreen() {
             </Text>
           </View>
           <AppIcon name="right" size={15} color={colors.primaryDark} />
-        </Pressable>
+        </Pressable> : null}
       </ScrollView>
+      <HomeShortcutRail enabled={isFocused && secondaryReady} activityCount={activityReminder.count} />
+      <ActivityNudge
+        enabled={isFocused && secondaryReady && !categoryDrawerOpen}
+        playerId={player.id}
+        scrolledAway={scrolledAway}
+        quizPending={activityReminder.quizPending}
+        duelPending={activityReminder.duelPending}
+        onOpenPoll={() => scrollRef.current?.scrollTo({ y: 0, animated: true })}
+        onOpenQuiz={() => router.push('/car-quiz')}
+        onOpenDuel={() => router.push('/daily-duel')}
+      />
       <Modal
         visible={categoryDrawerOpen}
         transparent
@@ -324,8 +299,8 @@ export default function HomeScreen() {
         onRequestClose={() => setCategoryDrawerOpen(false)}
       >
         <View style={styles.drawerLayer}>
-          <View style={styles.drawer}>
-            <View style={[styles.drawerHeader, { paddingTop: insets.top + spacing.sm }]}>
+          <ModalDrawerFrame style={styles.drawer}>
+            <View style={[styles.drawerHeader, { paddingTop: spacing.sm }]}>
               <View style={styles.drawerHeaderCopy}>
                 <Text style={styles.drawerTitle}>Tüm Kategoriler</Text>
                 <Text style={styles.drawerSubtitle}>
@@ -341,7 +316,7 @@ export default function HomeScreen() {
               </Pressable>
             </View>
             <ScrollView
-              contentContainerStyle={styles.drawerContent}
+              contentContainerStyle={[styles.drawerContent, { paddingBottom: spacing.xl }]}
               showsVerticalScrollIndicator={false}
             >
               {drawerGroups.map((group) => {
@@ -409,7 +384,7 @@ export default function HomeScreen() {
                 );
               })}
             </ScrollView>
-          </View>
+          </ModalDrawerFrame>
           <Pressable
             accessibilityLabel="Kategori paneli dışını kapat"
             onPress={() => setCategoryDrawerOpen(false)}
@@ -417,7 +392,7 @@ export default function HomeScreen() {
           />
         </View>
       </Modal>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -566,44 +541,6 @@ const styles = StyleSheet.create({
     marginTop: spacing.xl,
     marginBottom: spacing.sm,
   },
-  departmentGrid: {
-    marginHorizontal: spacing.lg,
-    borderTopWidth: 1,
-    borderLeftWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  department: {
-    minHeight: 72,
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: spacing.md,
-    borderRightWidth: 1,
-    borderBottomWidth: 1,
-    borderColor: colors.border,
-  },
-  departmentMark: {
-    width: 42,
-    height: 42,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "#CADCE5",
-    backgroundColor: "#F4F8FA",
-  },
-  departmentMonogram: {
-    color: colors.brandBlue,
-    fontSize: 9,
-    fontWeight: "900",
-  },
-  departmentCopy: { flex: 1, marginLeft: spacing.md },
-  departmentName: { color: colors.ink, fontSize: 11, fontWeight: "900" },
-  departmentMeta: {
-    color: colors.muted,
-    fontSize: 7,
-    lineHeight: 10,
-    marginTop: 4,
-  },
   quickLinks: {
     flexDirection: "row",
     gap: spacing.sm,
@@ -737,7 +674,7 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
   },
   drawerItem: {
-    minHeight: 37,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     paddingLeft: 57,

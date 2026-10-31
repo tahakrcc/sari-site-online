@@ -1,5 +1,6 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
@@ -10,7 +11,8 @@ import { colors, radius, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { useWatchlistState, useWatchlistMutations } from '@/hooks/api';
 
-const statusLabel = (status: 'active' | 'sold' | 'removed') => {
+const statusLabel = (status: 'active' | 'sold' | 'removed' | 'blocked') => {
+  if (status === 'blocked') return 'ENGELLENDİ';
   if (status === 'active') return 'AKTİF';
   if (status === 'sold') return 'SATILDI';
   return 'KALDIRILDI';
@@ -23,19 +25,23 @@ export default function WatchlistScreen() {
   const { toggleFavorite } = useWatchlistMutations();
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Favorilerim" compact onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={styles.content}>
-        {watchlistState.isLoading ? (
-          <ScreenState kind="loading" title="Favoriler yükleniyor" description="Favori ilanların hazırlanıyor." />
-        ) : (
-          <>
+      <FlatList
+        data={watchlistState.isLoading ? [] : favorites}
+        keyExtractor={favorite => favorite.id}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={5}
+        contentContainerStyle={styles.content}
+        ListHeaderComponent={watchlistState.isLoading ? null : (
             <View style={styles.summary}>
               <Text style={styles.summaryValue}>{favorites.length}</Text>
-              <Text style={styles.summaryText}>favori ilan · {alerts.filter((alert) => alert.active).length} aktif fiyat alarmı</Text>
+              <Text style={styles.summaryText}>yüklenen favori · {alerts.filter((alert) => alert.active).length} yüklenen aktif alarm</Text>
             </View>
-            {favorites.map((favorite) => {
-              const alert = alerts.find((item) => item.listingId === favorite.listingId);
+        )}
+        renderItem={({ item: favorite }) => {
+              const alert = favorite.priceAlert;
               const active = favorite.status === 'active';
               return (
                 <View key={favorite.id} style={styles.card}>
@@ -75,23 +81,22 @@ export default function WatchlistScreen() {
                   </Pressable>
                 </View>
               );
-            })}
-            {favorites.length === 0 ? (
+        }}
+        ListEmptyComponent={watchlistState.isLoading ? <ScreenState kind="loading" title="Favoriler yükleniyor" description="Favori ilanların hazırlanıyor." /> : (
+
               <View style={styles.empty}>
                 <AppIcon name="heart" size={30} color={colors.subtle} />
                 <Text style={styles.emptyTitle}>Favori ilan yok</Text>
                 <Text style={styles.emptyText}>İlan detayındaki Favori düğmesiyle araçları burada takip edebilirsin.</Text>
               </View>
-            ) : null}
-            {watchlistState.canLoadMore ? (
+                    )}
+            ListFooterComponent={!watchlistState.isLoading && watchlistState.canLoadMore ? (
               <Pressable accessibilityLabel="Daha fazla favori yükle" onPress={watchlistState.loadMore} style={styles.loadMore}>
                 <Text style={styles.loadMoreText}>Daha Fazla Yükle</Text>
               </Pressable>
             ) : null}
-          </>
-        )}
-      </ScrollView>
-    </View>
+      />
+    </ScreenSafeArea>
   );
 }
 

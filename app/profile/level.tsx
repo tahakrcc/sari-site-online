@@ -1,3 +1,4 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
 import { useSafeRouter } from '@/lib/navigation';
@@ -42,7 +43,7 @@ export default function LevelScreen() {
   const remainingXp = Math.max(0, player.nextLevelXp - player.xp);
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Seviye ve XP" compact onBack={() => router.back()} />
       <GuideScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.hero}>
@@ -63,7 +64,7 @@ export default function LevelScreen() {
           {profileFrameUnlocks.map((unlock) => {
             const unlocked = player.unlockedProfileFrames.includes(unlock.frame);
             const selected = player.profileFrame === unlock.frame;
-            return <Pressable accessibilityLabel={`${unlock.label}${unlocked ? selected ? ' seçili' : ' seç' : ` Seviye ${unlock.level} kilitli`}`} key={unlock.frame} disabled={!unlocked} onPress={() => selectProfileFrame(unlock.frame)} style={[styles.frameRow, selected && styles.selectedFrame, !unlocked && styles.lockedFrame]}><PlayerAvatar style={player.avatarStyle} frame={unlock.frame} size={58} /><View style={styles.frameCopy}><Text style={styles.frameTitle}>{unlock.label}</Text><Text style={styles.frameMeta}>Seviye {unlock.level} itibarıyla açılır</Text></View>{selected ? <Text style={styles.selectedText}>KULLANILIYOR</Text> : <AppIcon name={unlocked ? 'right' : 'lock'} size={14} color={unlocked ? colors.brandBlue : colors.subtle} />}</Pressable>;
+            return <Pressable accessibilityLabel={`${unlock.label}${unlocked ? selected ? ' seçili' : ' seç' : ` Seviye ${unlock.level} kilitli`}`} key={unlock.frame} disabled={!unlocked} onPress={() => selectProfileFrame(unlock.frame)} style={[styles.frameRow, selected && styles.selectedFrame, !unlocked && styles.lockedFrame]}><PlayerAvatar style={player.avatarStyle} frame={unlock.frame} size={58} /><View style={styles.frameCopy}><Text style={styles.frameTitle}>{unlock.label}</Text><Text style={styles.frameMeta}>{unlock.requiresGallery ? `Galeri sahibi ol · Seviye ${unlock.level}` : `Seviye ${unlock.level} itibarıyla açılır`}</Text></View>{selected ? <Text style={styles.selectedText}>KULLANILIYOR</Text> : <AppIcon name={unlocked ? 'right' : 'lock'} size={14} color={unlocked ? colors.brandBlue : colors.subtle} />}</Pressable>;
           })}
         </View>
 
@@ -78,7 +79,7 @@ export default function LevelScreen() {
           {player.xpEvents.length === 0 && <View style={styles.empty}><Text style={styles.emptyText}>Yeni bir oyun içi işlem yaptığında XP hareketleri burada görünecek.</Text></View>}
         </View>
       </GuideScrollView>
-    </View>
+    </ScreenSafeArea>
   );
 }
 

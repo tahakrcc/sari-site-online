@@ -1,6 +1,8 @@
+import { ModalScrollArea } from '@/components/ui/ModalScrollArea';
+import { AppModal as Modal } from '@/components/ui/AppModal';
 import { memo, useState } from 'react';
-import { Modal, Pressable, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Pressable, StyleSheet, View } from 'react-native';
+
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import Svg, { Circle, G, Path } from 'react-native-svg';
 
@@ -194,7 +196,6 @@ export function BodyConditionSelector({
   category,
   selectableStatuses,
 }: Props) {
-  const insets = useSafeAreaInsets();
   const [selectedPartId, setSelectedPartId] = useState<BodyPartId | null>(null);
   const [activePartId, setActivePartId] = useState<CarPartId | null>(null);
   const entries = vehiclePartEntries(category);
@@ -335,17 +336,16 @@ export function BodyConditionSelector({
         visible={pickerOpen}
         transparent
         animationType="fade"
-        statusBarTranslucent
         onRequestClose={closePartPicker}
       >
-        <View style={styles.pickerOverlay}>
+        <ModalScrollArea style={styles.pickerOverlay}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Parça durumu seçimini kapat"
             onPress={closePartPicker}
             style={StyleSheet.absoluteFill}
           />
-          <View style={[styles.pickerSheet, { paddingBottom: Math.max(28, insets.bottom) }]}>
+          <View style={[styles.pickerSheet, { paddingBottom: 28 }]}>
             <View style={styles.pickerHandle} />
             <View style={styles.pickerHeader}>
               <View style={styles.pickerTitleGroup}>
@@ -410,7 +410,7 @@ export function BodyConditionSelector({
               })}
             </View>
           </View>
-        </View>
+        </ModalScrollArea>
       </Modal>
     </View>
   );

@@ -1,7 +1,8 @@
+import { internalMutation } from '../functions';
 import { v } from 'convex/values';
 import { makeFunctionReference } from 'convex/server';
 
-import { internalMutation } from '../_generated/server';
+
 
 const BATCH = 10;
 const continueMigration = makeFunctionReference<

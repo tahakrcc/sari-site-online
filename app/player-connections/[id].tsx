@@ -1,3 +1,5 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
+import { GalleryIdentityMark } from '@/components/gallery/GalleryIdentityMark';
 import { useSafeRouter } from '@/lib/navigation';
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
@@ -22,15 +24,15 @@ export default function PlayerConnectionsScreen() {
 
   if (connections === undefined) {
     return (
-      <View style={styles.screen}>
+      <ScreenSafeArea style={styles.screen}>
         <MarketHeader title="Takip Bağlantıları" compact onBack={() => router.back()} />
         <ScreenState kind="loading" title="Oyuncular yükleniyor" />
-      </View>
+      </ScreenSafeArea>
     );
   }
   if (!connections) {
     return (
-      <View style={styles.screen}>
+      <ScreenSafeArea style={styles.screen}>
         <MarketHeader title="Takip Bağlantıları" compact onBack={() => router.back()} />
         <ScreenState
           kind="empty"
@@ -38,13 +40,13 @@ export default function PlayerConnectionsScreen() {
           title="Bu liste görüntülenemez"
           description="Takipçi ve takip listeleri yalnızca kişinin kendi profilinde görünür."
         />
-      </View>
+      </ScreenSafeArea>
     );
   }
 
   const people = connectionPage.items;
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title={connections.displayName} compact onBack={() => router.back()} />
       <View style={styles.tabs}>
         <ConnectionTab
@@ -69,17 +71,16 @@ export default function PlayerConnectionsScreen() {
         renderItem={({ item: player }) => (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${player.displayName} profilini aç`}
-            onPress={() => router.push(`/player/${player.id}`)}
+            accessibilityLabel={`${player.galleryName ?? player.displayName} profilini aç`}
+            onPress={() => router.push(player.galleryName ? `/gallery/${player.id}` : `/player/${player.id}`)}
             style={({ pressed }) => [styles.person, pressed && styles.pressed]}
           >
-            <PlayerAvatar style={player.avatarStyle} frame={player.profileFrame} size={50} />
+            {player.galleryName ? <GalleryIdentityMark name={player.galleryName} logoText={player.galleryLogoText} size={50} /> : <PlayerAvatar style={player.avatarStyle} frame={player.profileFrame} size={50} />}
             <View style={styles.copy}>
-              <Text style={styles.name}>{player.displayName}</Text>
-              <Text style={styles.username}>@{player.username} · {player.city}</Text>
+              <Text style={styles.name}>{player.galleryName ?? player.displayName}</Text>
+              <Text style={styles.username}>{player.galleryName ? "Galeri" : `@${player.username}`} · {player.city}</Text>
               <Text style={styles.meta}>
                 Seviye {player.level} · {player.followerCount} takipçi
-                {player.galleryName ? ` · ${player.galleryName}` : ''}
               </Text>
             </View>
             <AppIcon name="right" size={16} color={colors.subtle} />
@@ -95,7 +96,7 @@ export default function PlayerConnectionsScreen() {
         }
         ListFooterComponent={connectionPage.isLoadingMore ? <ScreenState kind="loading" compact title="Daha fazla oyuncu yükleniyor" /> : null}
       />
-    </View>
+    </ScreenSafeArea>
   );
 }
 

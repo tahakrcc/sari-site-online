@@ -6,6 +6,7 @@ import { Id } from './_generated/dataModel';
 import schema from './schema';
 import { modules } from './test.setup';
 import { LISTING_EDIT_APPROVAL_TTL_MS } from '../shared/listingEdits';
+import { conditionFingerprint, ensureVehicleCondition } from './lib/inspection';
 
 async function createPlayer(t: ReturnType<typeof convexTest>, name: string, gallery = false) {
   const userId = await t.run((ctx) => ctx.db.insert('users', { email: `${name}@example.com` }));
@@ -56,7 +57,7 @@ async function createVehicleAndListing(
   suffix: string,
 ) {
   const vehicleGameId = `vehicle-${suffix}`;
-  await t.run((ctx) => ctx.db.insert('vehicles', {
+  const vehicleId = await t.run((ctx) => ctx.db.insert('vehicles', {
     gameId: vehicleGameId,
     brand: 'Auron', model: 'A5', trim: 'Prime', year: 2024, mileage: 12_000,
     color: 'blue', colorName: 'Mavi', fuel: 'Benzin', transmission: 'Otomatik',
@@ -76,6 +77,20 @@ async function createVehicleAndListing(
     consignedById: ownerId, listedByGalleryId: galleryId, inspectionShared: false,
     postedAtLabel: 'Bugün', publishedAt: Date.now(),
   }));
+  await t.run(async ctx => {
+    const vehicle = await ctx.db.get(vehicleId);
+    const condition = await ensureVehicleCondition(ctx, vehicle!);
+    await ctx.db.insert('inspections', {
+      listingGameId, vehicleGameId, requestedBy: galleryId, fee: 8_000, inspectedAt: Date.now(),
+      conditionFingerprint: conditionFingerprint(condition),
+      condition: {
+        enginePercent: condition.enginePercent, transmissionPercent: condition.transmissionPercent,
+        bodyPercent: condition.bodyPercent, paintedParts: condition.paintedParts, replacedParts: condition.replacedParts,
+        damageRecord: condition.damageRecord, airbagStatus: condition.airbagStatus,
+        mileageVerified: condition.mileageVerified, overallPercent: condition.overallPercent,
+      },
+    });
+  });
   return { vehicleGameId, listingGameId };
 }
 
@@ -90,6 +105,32 @@ const proposed = {
 afterEach(() => vi.useRealTimers());
 
 describe('galeri ilan düzenleme onayı', () => {
+  it('fiyat ekranı güncel piyasa değerini yalnız ilanı yöneten satıcıya gösterir', async () => {
+    const t = convexTest(schema, modules);
+    const gallery = await createPlayer(t, 'DegerGaleri', true);
+    const owner = await createPlayer(t, 'DegerSahibi');
+    const outsider = await createPlayer(t, 'DigerOyuncu');
+    const { vehicleGameId, listingGameId } = await createVehicleAndListing(t, gallery.playerId, owner.playerId, 'market-value');
+
+    expect(await gallery.client.query(api.listings.priceContext, { gameId: listingGameId }))
+      .toEqual({ marketValue: 2_000_000 });
+    expect(await owner.client.query(api.listings.priceContext, { gameId: listingGameId })).toBeNull();
+    expect(await outsider.client.query(api.listings.priceContext, { gameId: listingGameId })).toBeNull();
+
+    await t.run(async ctx => {
+      const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', vehicleGameId)).unique();
+      await ctx.db.patch(vehicle!._id, { marketValue: 2_250_000 });
+    });
+    expect(await gallery.client.query(api.listings.priceContext, { gameId: listingGameId }))
+      .toEqual({ marketValue: 2_250_000 });
+    await t.run(async ctx => {
+      const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', vehicleGameId)).unique();
+      await ctx.db.patch(vehicle!._id, { marketValue: 0 });
+    });
+    expect(await gallery.client.query(api.listings.priceContext, { gameId: listingGameId }))
+      .toEqual({ marketValue: null });
+  });
+
   it('konsinye değişikliğini araç sahibinin onayına gönderir ve yalnızca bir kez uygular', async () => {
     const t = convexTest(schema, modules);
     const gallery = await createPlayer(t, 'Galerici', true);
@@ -107,10 +148,11 @@ describe('galeri ilan düzenleme onayı', () => {
     await t.run(async (ctx) => {
       const listing = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', listingGameId)).unique();
       expect(listing).toMatchObject(proposed);
+      expect(listing?.consignmentMinimumSalePrice).toBe(proposed.price);
     });
   });
 
-  it('24 saat dolunca bekleyen değişikliği otomatik onaylar', async () => {
+  it('24 saat dolunca fiyat değişikliğini onaysız uygulamaz', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-09-14T12:00:00Z'));
     const t = convexTest(schema, modules);
@@ -122,10 +164,36 @@ describe('galeri ilan düzenleme onayı', () => {
     if (submitted.mode !== 'pending') throw new Error('Bekleyen istek oluşturulmadı.');
     vi.advanceTimersByTime(LISTING_EDIT_APPROVAL_TTL_MS + 1);
     const status = await t.mutation(internal.listingEdits.autoApprove, { requestId: submitted.requestId });
-    expect(status).toBe('auto_approved');
+    expect(status).toBe('cancelled');
     await t.run(async (ctx) => {
       const listing = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', listingGameId)).unique();
-      expect(listing?.price).toBe(proposed.price);
+      expect(listing?.price).toBe(2_000_000);
+      expect(listing?.consignmentMinimumSalePrice).toBeUndefined();
+      expect(listing?.inspectionShared).toBe(false);
+    });
+  });
+
+  it('fiyat dışındaki düzenlemeyi süre sonunda otomatik onaylar', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-14T12:00:00Z'));
+    const t = convexTest(schema, modules);
+    const gallery = await createPlayer(t, 'MetinGaleri', true);
+    const owner = await createPlayer(t, 'MetinSahip');
+    const { listingGameId } = await createVehicleAndListing(t, gallery.playerId, owner.playerId, 'auto-text');
+
+    const submitted = await gallery.client.mutation(api.listingEdits.submit, {
+      listingGameId,
+      proposed: { ...proposed, price: 2_000_000 },
+    });
+    if (submitted.mode !== 'pending') throw new Error('Bekleyen istek oluşturulmadı.');
+    vi.advanceTimersByTime(LISTING_EDIT_APPROVAL_TTL_MS + 1);
+    expect(await t.mutation(internal.listingEdits.autoApprove, { requestId: submitted.requestId }))
+      .toBe('auto_approved');
+    await t.run(async (ctx) => {
+      const listing = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', listingGameId)).unique();
+      expect(listing?.title).toBe(proposed.title);
+      expect(listing?.price).toBe(2_000_000);
+      expect(listing?.consignmentMinimumSalePrice).toBeUndefined();
     });
   });
 
@@ -142,4 +210,3 @@ describe('galeri ilan düzenleme onayı', () => {
     });
   });
 });
-

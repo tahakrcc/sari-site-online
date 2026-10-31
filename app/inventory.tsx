@@ -1,11 +1,13 @@
+import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
+import { useLocalSearchParams } from 'expo-router';
 import {
   ActivityIndicator,
   FlatList,
   Pressable,
   ScrollView,
   StyleSheet,
-  TextInput,
   View,
 } from 'react-native';
 import { useMemo, useState } from 'react';
@@ -20,17 +22,21 @@ import { useMyGarageConditions, useMyVehiclesPaged } from '@/hooks/useMarketData
 import { GuideTarget } from '@/components/tutorial/GuideTargets';
 import { useWithdrawGalleryDeal } from '@/hooks/useWithdrawGalleryDeal';
 import { usePlayerStore } from '@/store/player';
+import { useQuery } from 'convex/react';
+import { api } from '@/convex/_generated/api';
 
 const DAMAGE_FILTERS = ['Tümü', 'Sağlam', 'Hasarlı'] as const;
 type DamageFilter = (typeof DAMAGE_FILTERS)[number];
 
 export default function InventoryScreen() {
   const router = useSafeRouter();
+  const { auctionId } = useLocalSearchParams<{ auctionId?: string }>();
   const [searchQuery, setSearchQuery] = useState('');
   const [filterBrand, setFilterBrand] = useState('Tümü');
   const [filterDamage, setFilterDamage] = useState<DamageFilter>('Tümü');
   const { busyDealId, withdraw: withdrawGalleryDeal } = useWithdrawGalleryDeal();
   const totalOwnedCount = usePlayerStore((state) => state.player.ownedVehicleCount);
+  const capacity = useQuery(api.vehicleOwnership.capacity, {});
 
   const {
     items: ownedVehicles,
@@ -49,7 +55,7 @@ export default function InventoryScreen() {
     () => Array.from(new Set(ownedVehicles.map((vehicle) => vehicle.brand))).sort(),
     [ownedVehicles],
   );
-  const garageTotal = ownedVehicles.reduce((sum, vehicle) => sum + vehicle.marketValue, 0);
+  const garageTotal = ownedVehicles.reduce((sum, vehicle) => sum + (vehicle.collectibleOnly ? 0 : vehicle.marketValue), 0);
   const damagedCount = ownedVehicles.filter(
     (vehicle) => conditionByVehicle.get(vehicle.id)?.hasDamage,
   ).length;
@@ -65,10 +71,12 @@ export default function InventoryScreen() {
   });
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea keyboardAvoiding style={styles.screen}>
       <MarketHeader title="Envanterim" compact onBack={() => router.back()} />
       <GuideTarget id="inventory.vehicles" style={styles.listGuide}>
         <FlatList
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           data={filteredVehicles}
           keyExtractor={(item) => `owned-${item.id}`}
           contentContainerStyle={styles.content}
@@ -79,6 +87,7 @@ export default function InventoryScreen() {
           showsVerticalScrollIndicator={false}
           ListHeaderComponent={(
             <>
+              {auctionId && <View style={styles.auctionReturn}><Text style={styles.auctionReturnText}>İlan vererek garajında 1 yer aç.</Text><Pressable onPress={() => router.push(`/auction/${auctionId}` as never)}><Text style={styles.auctionReturnLink}>Açık artırmaya dön ›</Text></Pressable></View>}
               <View style={styles.hero}>
                 <View style={styles.heroHeading}>
                   <View>
@@ -98,6 +107,7 @@ export default function InventoryScreen() {
                 <View>
                   <Text style={styles.sectionEyebrow}>GARAJIM</Text>
                   <Text style={styles.sectionTitle}>Araçlarım</Text>
+                  {capacity && <Text style={styles.sectionEyebrow}>Garaj: {capacity.used}/{capacity.limit === Number.MAX_SAFE_INTEGER ? '∞' : capacity.limit} · İlandakiler hariç</Text>}
                 </View>
                 <Text style={styles.sectionCount}>
                   {searchQuery || filterDamage !== 'Tümü' || filterBrand !== 'Tümü'
@@ -223,10 +233,10 @@ export default function InventoryScreen() {
                 >
                   <View style={styles.photoWrap}>
                     <VehiclePhoto photoUrls={vehicle.photoUrls} label={vehicle.categoryLabel ?? 'Araç'} compact style={styles.previewMedia} />
-                    <View style={[styles.conditionBadge, isDamaged && styles.conditionBadgeDamaged]}>
+                    {!vehicle.collectibleOnly && <View style={[styles.conditionBadge, isDamaged && styles.conditionBadgeDamaged]}>
                       <View style={[styles.conditionDot, isDamaged && styles.conditionDotDamaged]} />
                       <Text style={[styles.conditionText, isDamaged && styles.conditionTextDamaged]}>{isDamaged ? 'Hasarlı' : 'Sağlam'}</Text>
-                    </View>
+                    </View>}
                     {galleryDeal ? (
                       <View style={styles.galleryDealBadge}>
                         <Text style={styles.galleryDealBadgeText}>GALERİ TEKLİFİNDE</Text>
@@ -237,12 +247,12 @@ export default function InventoryScreen() {
                   <View style={styles.cardBody}>
                     <Text style={styles.cardTitle} numberOfLines={1}>{vehicle.brand} {vehicle.model}</Text>
                     <Text style={styles.cardTrim} numberOfLines={1}>{vehicle.trim} · {vehicle.categoryLabel ?? 'Araç'}</Text>
-                    <View style={styles.metaRow}>
+                    {vehicle.collectibleOnly ? <Text style={styles.cardPrice}>Koleksiyonluk · {vehicle.serialNumber}</Text> : <><View style={styles.metaRow}>
                       <Text style={styles.metaText}>{vehicle.year}</Text>
                       <Text style={styles.metaDot}>·</Text>
                       <Text style={styles.metaText}>{new Intl.NumberFormat('tr-TR').format(vehicle.mileage)} km</Text>
                     </View>
-                    <Text style={styles.cardPrice}>{formatPrice(vehicle.marketValue)}</Text>
+                    <Text style={styles.cardPrice}>{formatPrice(vehicle.marketValue)}</Text></>}
                     {galleryDeal ? (
                       <Text style={styles.galleryDealMeta} numberOfLines={1}>
                         {galleryDeal.galleryName} · {galleryDeal.status === 'countered' ? 'Karşı teklif var' : 'Yanıt bekleniyor'}
@@ -252,7 +262,7 @@ export default function InventoryScreen() {
                   <View style={styles.cardChevron}><AppIcon name="right" size={14} color={colors.subtle} /></View>
                 </Pressable>
 
-                {vehicle.isListed ? (
+                {vehicle.collectibleOnly ? null : vehicle.isListed ? (
                   <View style={styles.listedAction}>
                     <AppIcon name="verified" size={14} color={colors.success} />
                     <Text style={styles.listedActionText}>İLANDA</Text>
@@ -280,22 +290,31 @@ export default function InventoryScreen() {
                     </Pressable>
                   </View>
                 ) : (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`${vehicle.brand} ${vehicle.model} ilan ver`}
-                    onPress={() => router.push({ pathname: '/create', params: { vehicleId: vehicle.id } } as never)}
-                    style={({ pressed }) => [styles.listAction, pressed && styles.actionPressed]}
-                  >
-                    <AppIcon name="document" size={14} color={colors.ink} />
-                    <Text style={styles.listActionText}>İLAN VER</Text>
-                  </Pressable>
+                  <View style={styles.saleActions}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${vehicle.brand} ${vehicle.model} ilan ver`}
+                      onPress={() => router.push({ pathname: '/create', params: { vehicleId: vehicle.id } } as never)}
+                      style={({ pressed }) => [styles.listAction, pressed && styles.actionPressed]}
+                    >
+                      <Text style={styles.listActionText}>İLAN VER</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${vehicle.brand} ${vehicle.model} hızlı sat`}
+                      onPress={() => router.push(`/vehicle/quick-sell/${vehicle.id}`)}
+                      style={({ pressed }) => [styles.quickSellAction, pressed && styles.actionPressed]}
+                    >
+                      <Text style={styles.quickSellActionText}>HIZLI SAT</Text>
+                    </Pressable>
+                  </View>
                 )}
               </View>
             );
           }}
         />
       </GuideTarget>
-    </View>
+    </ScreenSafeArea>
   );
 }
 
@@ -341,6 +360,8 @@ function FilterChip({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
+  auctionReturn: { backgroundColor: '#E8F3F8', borderWidth: 1, borderColor: colors.brandBlue, padding: spacing.md, gap: spacing.sm, marginBottom: spacing.md },
+  auctionReturnText: { color: colors.ink, fontWeight: '800' }, auctionReturnLink: { color: colors.brandBlue, fontWeight: '900' },
   listGuide: { flex: 1 },
   content: { paddingBottom: 44 },
 
@@ -520,15 +541,16 @@ const styles = StyleSheet.create({
   galleryDealMeta: { color: colors.primaryDark, fontSize: 8, fontWeight: '800', marginTop: 2 },
   cardChevron: { width: 16, alignItems: 'center', justifyContent: 'center' },
   listAction: {
-    width: 76,
-    gap: 5,
+    width: '100%',
+    height: 52,
     alignItems: 'center',
     justifyContent: 'center',
-    borderLeftWidth: 1,
-    borderLeftColor: '#E0B800',
     backgroundColor: colors.primary,
   },
   listActionText: { color: colors.ink, fontSize: 9, fontWeight: '900' },
+  saleActions: { width: 96, height: 104, borderLeftWidth: 1, borderLeftColor: colors.border },
+  quickSellAction: { width: '100%', height: 52, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue },
+  quickSellActionText: { color: colors.surface, fontSize: 9, fontWeight: '900' },
   listedAction: {
     width: 76,
     gap: 5,

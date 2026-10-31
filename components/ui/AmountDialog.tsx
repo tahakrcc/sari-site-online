@@ -1,5 +1,6 @@
+import { AppModal as Modal } from '@/components/ui/AppModal';
 import { useEffect, useRef, useState } from "react";
-import { Modal, Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 import { LocalizedTextInput as TextInput } from "@/components/ui/LocalizedTextInput";
 import { KeyboardSafeForm } from '@/components/ui/keyboard-safe-layout';
@@ -154,9 +155,9 @@ const styles = StyleSheet.create({
     marginTop: 5,
   },
   error: { color: colors.danger, fontSize: 9, marginTop: spacing.sm },
-  actions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.md },
   button: {
-    flex: 1,
+    flex: 1, flexBasis: 140, minWidth: 0,
     minHeight: 44,
     paddingVertical: spacing.sm,
     alignItems: "center",

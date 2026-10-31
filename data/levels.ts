@@ -38,14 +38,19 @@ export function levelTitleFor(level: number) {
   return 'Acemi Satıcı';
 }
 
-export const profileFrameUnlocks: { frame: ProfileFrame; label: string; level: number }[] = [
+export const profileFrameUnlocks: { frame: ProfileFrame; label: string; level: number; requiresGallery?: boolean }[] = [
   { frame: 'standard', label: 'Çerçevesiz', level: 1 },
   { frame: 'silver', label: 'Gümüş Çerçeve', level: 5 },
   { frame: 'gold', label: 'Altın Çerçeve', level: 15 },
   { frame: 'platinum', label: 'Platin Çerçeve', level: 25 },
+  { frame: 'gallery-signature', label: 'Galeri İmzası', level: 35, requiresGallery: true },
   { frame: 'legend', label: 'Efsane Çerçeve', level: 50 },
   { frame: 'master', label: 'Usta Çerçevesi', level: 70 },
   { frame: 'elite', label: 'Elit Çerçeve', level: 90 },
+  { frame: 'album-collector', label: 'Cilt 1 Koleksiyoncusu Çerçevesi', level: 999 },
+  { frame: 'album-collector-v2', label: 'Cilt 2 Koleksiyoncusu Çerçevesi', level: 999 },
+  { frame: 'album-collector-v3', label: 'Cilt 3 Koleksiyoncusu Çerçevesi', level: 999 },
+  { frame: 'bp-season-one', label: 'BP Sezon Çerçevesi', level: 999 },
   { frame: 'admin', label: 'Yönetici Çerçevesi', level: 999 },
 ];
 
@@ -58,9 +63,11 @@ export const advancedLevelMilestones = [
   { level: 100, label: 'Efsane Galerici unvanı ve özel rozet' },
 ] as const;
 
-export function unlockedFramesForLevel(level: number, role: 'player' | 'admin' = 'player') {
-  const frames = profileFrameUnlocks.filter((item) => level >= item.level).map((item) => item.frame);
-  if (role === 'admin' && !frames.includes('admin')) frames.push('admin');
+export function unlockedFramesForLevel(level: number, role: 'player' | 'admin' | 'owner' = 'player', hasGallery = false) {
+  const frames = profileFrameUnlocks
+    .filter((item) => level >= item.level && (!item.requiresGallery || hasGallery))
+    .map((item) => item.frame);
+  if ((role === 'admin' || role === 'owner') && !frames.includes('admin')) frames.push('admin');
   return frames;
 }
 

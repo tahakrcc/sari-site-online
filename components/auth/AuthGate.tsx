@@ -1,9 +1,9 @@
 import { useSafeRouter } from '@/lib/navigation';
 import { ReactNode, useState, useEffect, useRef } from 'react';
-import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View, Animated } from 'react-native';
+import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, TextInput as NativeTextInput, View } from 'react-native';
 import { usePathname } from 'expo-router';
-import { useConvexAuth, useConvexConnectionState } from 'convex/react';
-import { useAuthActions } from '@convex-dev/auth/react';
+import { useConvexAuth, useConvexConnectionState, useMutation } from 'convex/react';
+import { useAuthActions, useAuthToken } from '@convex-dev/auth/react';
 
 import { api } from '@/convex/_generated/api';
 import { colors, spacing } from '@/constants/theme';
@@ -12,7 +12,11 @@ import { useEnsureProfileMutation, useMe } from '@/hooks/api';
 import { useLocale } from '@/providers/LocaleProvider';
 import { LocationPicker } from '@/components/ui/LocationPicker';
 import { AppIcon } from '@/components/ui/AppIcon';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
 import { BrandHeaderLogo } from '@/components/ui/BrandMark';
+import { BrandArrival } from '@/components/ui/BrandArrival';
+import { AuthBackdrop, AuthFormArrival, StartupScreen } from '@/components/ui/AuthPresentation';
 import { passwordPolicyError } from '@/shared/passwordPolicy';
 import { PasswordRequirements } from '@/components/ui/PasswordRequirements';
 import { normalizeUsername, usernamePolicyError } from '@/shared/usernamePolicy';
@@ -23,6 +27,9 @@ import { DailyWheelProvider } from '@/components/rewards/DailyWheelProvider';
 import { obtainAuthVerification, obtainSignupVerification } from '@/lib/signupVerification';
 import {
   AUTH_CONNECTION_MESSAGE,
+  type AccountSuspensionNotice,
+  accountSuspensionFromError,
+  accountSuspensionRemaining,
   authChallengeRequired,
   authRetryAfterSeconds,
   authRetryRemainingSeconds,
@@ -38,58 +45,103 @@ import {
 import { useNetworkStatus } from '@/providers/NetworkStatusProvider';
 import { resolveAuthGateMode } from '@/lib/authGatePolicy';
 import { resetPlayerStore } from '@/store/player';
-import { useLoadTiming } from '@/hooks/useLoadTiming';
+import { useAuthSessionRecovery } from '@/providers/ConvexClientProvider';
+
+import { SaleWatcher } from '@/components/vehicle/SaleWatcher';
+import { LevelUnlockHost } from '@/components/progression/LevelUnlockHost';
+import { earnedBadgeIds } from '@/data/badges';
 
 const SUSPENSION_NOTICE_KEY = 'sari-araba-account-suspension';
-type SuspensionNotice = { permanent: boolean; bannedUntil?: number; reason: string };
-
-function suspensionFromError(error: unknown): SuspensionNotice | null {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  const match = message.match(/ACCOUNT_SUSPENDED\|([^|]+)\|([^\s\]]+)/);
-  if (!match) return null;
-  try {
-    return {
-      permanent: match[1] === 'permanent',
-      bannedUntil: match[1] === 'permanent' ? undefined : Number(match[1]),
-      reason: decodeURIComponent(match[2]) || 'Belirtilmedi',
-    };
-  } catch {
-    return { permanent: match[1] === 'permanent', bannedUntil: Number(match[1]) || undefined, reason: 'Belirtilmedi' };
-  }
-}
+const AUTH_STARTUP_TIMEOUT_MS = 8_000;
 
 // Uygulamanın kök kapısı: dil seçimi → oturum → profil → oyun.
 export function AuthGate({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
   const { ready } = useLocale();
   const { isLoading, isAuthenticated } = useConvexAuth();
+  const authToken = useAuthToken();
+  const resetLocalSession = useAuthSessionRecovery();
   const connection = useConvexConnectionState();
   const { status: networkStatus } = useNetworkStatus();
+  const [authWaitTimedOut, setAuthWaitTimedOut] = useState(false);
+  const [authRetryAttempt, setAuthRetryAttempt] = useState(0);
   const wasAuthenticated = useRef(false);
-  useLoadTiming('startup.auth', isLoading);
-
-  if (isAuthenticated) wasAuthenticated.current = true;
+  if (isAuthenticated && authToken !== null) wasAuthenticated.current = true;
+  if (authToken === null) wasAuthenticated.current = false;
   if (!isLoading && !isAuthenticated && connection.isWebSocketConnected && networkStatus !== 'offline') {
     wasAuthenticated.current = false;
   }
 
+  useEffect(() => {
+    const isWaitingForServer = ready
+      && isLoading
+      && !isAuthenticated
+      && !wasAuthenticated.current
+      && networkStatus !== 'offline';
+    if (!isWaitingForServer) {
+      setAuthWaitTimedOut(false);
+      return;
+    }
+    const timeout = setTimeout(() => setAuthWaitTimedOut(true), AUTH_STARTUP_TIMEOUT_MS);
+    return () => clearTimeout(timeout);
+  }, [ready, isLoading, isAuthenticated, networkStatus, authRetryAttempt]);
+
   const mode = resolveAuthGateMode({
+    pathname,
     localeReady: ready,
     authLoading: isLoading,
     isAuthenticated,
     wasAuthenticated: wasAuthenticated.current,
     socketConnected: connection.isWebSocketConnected,
     networkStatus,
+    authWaitTimedOut,
+    hasAuthToken: authToken !== null,
   });
 
   useEffect(() => {
+    if (mode === 'public-legal') return;
     if (mode === 'unauthenticated') resetPlayerStore();
-  }, [mode]);
+    else if (authToken === null && !isLoading) resetPlayerStore();
+  }, [mode, authToken, isLoading]);
 
+  if (mode === 'public-legal') {
+    return isAuthenticated && authToken !== null
+      ? <ProfileGate>{children}</ProfileGate>
+      : <>{children}</>;
+  }
   if (mode === 'locale-loading') return <Splash label="Yükleniyor…" />;
   if (mode === 'auth-loading') return <Splash label="Oturum kontrol ediliyor…" />;
+  if (mode === 'connection-unavailable') return (
+    <ConnectionUnavailable onRetry={() => {
+      setAuthWaitTimedOut(false);
+      setAuthRetryAttempt((attempt) => attempt + 1);
+    }} onResetSession={resetLocalSession} />
+  );
   if (mode === 'offline-start') return <OfflineStart />;
   if (mode === 'unauthenticated') return <SignInScreen />;
   return <ProfileGate>{children}</ProfileGate>;
+}
+
+function ConnectionUnavailable({ onRetry, onResetSession }: { onRetry: () => void; onResetSession?: () => Promise<void> }) {
+  const [resetting, setResetting] = useState(false);
+  return (
+    <View style={styles.splash}>
+      <View style={styles.offlineCard}>
+        <AppIcon name="refresh" size={34} color={colors.brandBlue} />
+        <Text style={styles.offlineTitle}>Sunucuya bağlanılamıyor</Text>
+        <Text style={styles.offlineText}>Bağlantı otomatik olarak yeniden deneniyor.</Text>
+        <Pressable accessibilityRole="button" onPress={onRetry} style={styles.retryButton}>
+          <Text style={styles.retryButtonText}>TEKRAR DENE</Text>
+        </Pressable>
+        {onResetSession ? <Pressable accessibilityRole="button" disabled={resetting} onPress={() => {
+          setResetting(true);
+          void onResetSession().finally(() => setResetting(false));
+        }} style={styles.sessionResetButton}>
+          <Text style={styles.sessionResetText}>{resetting ? 'Oturum sıfırlanıyor…' : 'Oturumu sıfırla ve giriş yap'}</Text>
+        </Pressable> : null}
+      </View>
+    </View>
+  );
 }
 
 function OfflineStart() {
@@ -105,58 +157,76 @@ function OfflineStart() {
 }
 
 function Splash({ label }: { label: string }) {
-  const { width } = useWindowDimensions();
-  const pulse = useRef(new Animated.Value(0.9)).current;
-  // Logo oranı ~3.2:1. Genişliği ekranın %72'siyle (en fazla 300px) sınırla ki
-  // hiçbir cihazda ekran dışına taşmasın; yüksekliği orandan türet.
-  const logoWidth = Math.min(width * 0.72, 300);
-  const logoHeight = logoWidth / 3.2;
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 850, useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0.9, duration: 850, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [pulse]);
-  return (
-    <View style={styles.splash}>
-      <View style={styles.splashInner}>
-        <Animated.View style={{ opacity: pulse, transform: [{ scale: pulse }] }}>
-          <BrandHeaderLogo height={logoHeight} style={{ width: logoWidth, height: logoHeight, marginLeft: 0 }} />
-        </Animated.View>
-        <ActivityIndicator color={colors.brandBlue} style={styles.splashSpinner} />
-        <Text style={styles.splashLabel}>{label}</Text>
-      </View>
-    </View>
-  );
+  return <StartupScreen label={label} />;
 }
 
 // Girişten sonra oyuncu profili yoksa oluşturma adımını gösterir.
 function ProfileGate({ children }: { children: ReactNode }) {
   const latestMe = useMe();
-  useLoadTiming('startup.profile', latestMe === undefined);
   const lastLoadedMe = useRef<Exclude<typeof latestMe, undefined> | undefined>(undefined);
   if (latestMe !== undefined) lastLoadedMe.current = latestMe;
   const me = latestMe === undefined ? lastLoadedMe.current : latestMe;
   const pathname = usePathname();
-  if (me === undefined) return <Splash label="Profil yükleniyor…" />;
-  // Profilini henüz oluşturmayan kullanıcı da onay vermeden önce yasal metinleri okuyabilmeli.
-  if (pathname === '/legal') return <>{children}</>;
-  if (me === null) return <OnboardingScreen />;
+  // Yasal metinler profil sorgusu beklerken de açılır; profili hazır olan
+  // oyuncunun üst sağlayıcıları ise rota geçişinde yerinde kalır.
+  if (me === undefined) return pathname === '/legal' ? <>{children}</> : <Splash label="Profil yükleniyor…" />;
+  if (me === null) return pathname === '/legal' ? <>{children}</> : <OnboardingScreen />;
   if (me.banPermanent || (me.bannedUntil && me.bannedUntil > Date.now())) return <BannedScreen player={me} />;
   if (me.deletionRequestedAt) return <RestoreAccountScreen player={me} />;
+  const everChampion = (me.garageContestAwards ?? []).some((award) => award.rank === 1);
+  const activeTemporaryBadge = me.temporaryBadgeExpiresAt && me.temporaryBadgeExpiresAt > Date.now()
+    ? me.temporaryBadgeId
+    : undefined;
+  const earnedBadges = earnedBadgeIds(
+    me.achievements.map((achievement) => achievement.id),
+    everChampion,
+    activeTemporaryBadge,
+    me.role !== 'player',
+  );
   // Kurtarma kodu olmayan oyuncuya kod üretilir ve onaylatılır: e-posta
   // sağlayıcısı olmadığı için şifresini unutanın tek dönüş yolu budur.
   return (
     <RecoveryCodeGate key={me.id}>
+      <PlayerActivityTracker />
       <PlayerSync me={me}>
-        <DailyWheelProvider>{children}</DailyWheelProvider>
+        <DailyWheelProvider>
+          <LevelUnlockHost
+            level={me.level}
+            acknowledged={me.acknowledgedFeatureUnlocks ?? []}
+            hasGallery={Boolean(me.gallery)}
+            avatarStyle={me.avatarStyle}
+            unlockedFrames={me.unlockedProfileFrames}
+            earnedBadges={earnedBadges}
+          >
+            {children}<SaleWatcher />
+          </LevelUnlockHost>
+        </DailyWheelProvider>
       </PlayerSync>
     </RecoveryCodeGate>
   );
+}
+
+function PlayerActivityTracker() {
+  const recordActive = useMutation(api.playerActivity.recordActive);
+  const lastRecordedDay = useRef<string | null>(null);
+  const pendingDay = useRef<string | null>(null);
+  useEffect(() => {
+    const record = () => {
+      if (AppState.currentState !== 'active') return;
+      const day = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      if (lastRecordedDay.current === day || pendingDay.current === day) return;
+      pendingDay.current = day;
+      void recordActive({})
+        .then(() => { lastRecordedDay.current = day; })
+        .catch(() => {})
+        .finally(() => { if (pendingDay.current === day) pendingDay.current = null; });
+    };
+    record();
+    const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') record(); });
+    const interval = setInterval(record, 15 * 60 * 1000);
+    return () => { subscription.remove(); clearInterval(interval); };
+  }, [recordActive]);
+  return null;
 }
 
 function SignInScreen() {
@@ -173,10 +243,11 @@ function SignInScreen() {
   const [busy, setBusy] = useState(false);
   const [retryUntil, setRetryUntil] = useState(0);
   const [countdownNow, setCountdownNow] = useState(() => Date.now());
-  const [suspensionNotice, setSuspensionNotice] = useState<SuspensionNotice | null>(null);
+  const [suspensionNotice, setSuspensionNotice] = useState<AccountSuspensionNotice | null>(null);
+  const [suspensionNow, setSuspensionNow] = useState(() => Date.now());
   const formRef = useRef<KeyboardSafeFormRef>(null);
-  const passwordRef = useRef<TextInput>(null);
-  const confirmPasswordRef = useRef<TextInput>(null);
+  const passwordRef = useRef<NativeTextInput>(null);
+  const confirmPasswordRef = useRef<NativeTextInput>(null);
   const { compact } = useKeyboardSafeLayoutMetrics();
   const retryRemaining = authRetryRemainingSeconds(retryUntil, countdownNow);
 
@@ -189,7 +260,14 @@ function SignInScreen() {
     SecureStore.getItemAsync(SUSPENSION_NOTICE_KEY).then((stored) => {
       if (!stored) return;
       SecureStore.deleteItemAsync(SUSPENSION_NOTICE_KEY).catch(() => {});
-      try { setSuspensionNotice(JSON.parse(stored) as SuspensionNotice); } catch { /* geçersiz yerel kayıt */ }
+      try {
+        const parsed = JSON.parse(stored) as Partial<AccountSuspensionNotice> & { reason?: string };
+        setSuspensionNotice({
+          permanent: Boolean(parsed.permanent),
+          bannedUntil: parsed.bannedUntil,
+          adminMessage: parsed.adminMessage || parsed.reason || 'Belirtilmedi',
+        });
+      } catch { /* geçersiz yerel kayıt */ }
     }).catch(() => {});
   }, []);
 
@@ -210,6 +288,20 @@ function SignInScreen() {
       subscription.remove();
     };
   }, [retryUntil]);
+
+  useEffect(() => {
+    if (!suspensionNotice || suspensionNotice.permanent) return;
+    const update = () => setSuspensionNow(Date.now());
+    update();
+    const interval = setInterval(update, 30_000);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') update();
+    });
+    return () => {
+      clearInterval(interval);
+      subscription.remove();
+    };
+  }, [suspensionNotice]);
 
   const submit = async () => {
     setError(null);
@@ -247,7 +339,7 @@ function SignInScreen() {
         }
       }
     } catch (cause) {
-      const suspension = suspensionFromError(cause);
+      const suspension = accountSuspensionFromError(cause);
       if (flow === 'signIn' && suspension) {
         setSuspensionNotice(suspension);
         setError(null);
@@ -270,13 +362,16 @@ function SignInScreen() {
   const signUp = flow === 'signUp';
   if (forgotOpen) return <ForgotPasswordScreen onBack={() => setForgotOpen(false)} />;
   return (
+    <View style={styles.authFlex}>
+    <AuthBackdrop />
     <KeyboardSafeForm
       ref={formRef}
-      containerStyle={styles.authFlex}
+      containerStyle={styles.authFormFlex}
       contentContainerStyle={[styles.authScreenScroll, compact && styles.authScreenScrollCompact]}
       mode="layout"
     >
-      <BrandHeaderLogo height={compact ? 48 : 64} style={styles.brandLogo} />
+      <BrandArrival><BrandHeaderLogo height={compact ? 48 : 64} style={styles.brandLogo} /></BrandArrival>
+      <AuthFormArrival>
       <Text style={[styles.authEyebrow, signUp && styles.authEyebrowSignup]}>
         {signUp ? 'YENİ HESAP' : 'GİRİŞ'}
       </Text>
@@ -287,10 +382,30 @@ function SignInScreen() {
 
       {!signUp && suspensionNotice ? (
         <View style={styles.banBox}>
-          <Text style={styles.banReason}>Bu hesapla oyuna giriş yapılamaz.</Text>
-          <Text style={styles.banUntil}>Neden: {suspensionNotice.reason}</Text>
-          <Text style={styles.banUntil}>{suspensionNotice.permanent ? 'Süresiz uzaklaştırıldı' : `Bitiş: ${new Date(suspensionNotice.bannedUntil ?? 0).toLocaleString('tr-TR')}`}</Text>
-          <Pressable onPress={() => setSuspensionNotice(null)}><Text style={styles.fieldHint}>Bildirimi kapat</Text></Pressable>
+          <View style={styles.banTitleRow}>
+            <AppIcon name="warning" size={18} color={colors.danger} />
+            <Text style={styles.banReason}>HESAP YASAKLANDI</Text>
+          </View>
+          <Text style={styles.banIntro}>Bu hesapla yasak kaldırılana kadar oyuna giriş yapılamaz.</Text>
+          <View style={styles.banDetail}>
+            <Text style={styles.banDetailLabel}>YÖNETİCİ MESAJI</Text>
+            <Text style={styles.banDetailValue}>{suspensionNotice.adminMessage}</Text>
+          </View>
+          <View style={styles.banMetaRow}>
+            <View style={styles.banMetaCell}>
+              <Text style={styles.banDetailLabel}>KALAN SÜRE</Text>
+              <Text style={styles.banMetaValue}>{accountSuspensionRemaining(suspensionNotice, suspensionNow)}</Text>
+            </View>
+            {!suspensionNotice.permanent ? (
+              <View style={styles.banMetaCell}>
+                <Text style={styles.banDetailLabel}>AÇILIŞ TARİHİ</Text>
+                <Text style={styles.banMetaValue}>{new Date(suspensionNotice.bannedUntil ?? 0).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' })}</Text>
+              </View>
+            ) : null}
+          </View>
+          <Pressable accessibilityRole="button" onPress={() => setSuspensionNotice(null)} style={styles.banDismiss}>
+            <Text style={styles.banDismissText}>Başka hesapla giriş yap</Text>
+          </Pressable>
         </View>
       ) : null}
 
@@ -298,7 +413,7 @@ function SignInScreen() {
         <View style={styles.benefits}>
           <Text style={styles.benefitItem}>• Sıfırdan garajını büyüt, araç al-sat</Text>
           <Text style={styles.benefitItem}>• Gerçek piyasa: ilanları incele, teklif ver ve araç al-sat</Text>
-          <Text style={styles.benefitItem}>• Seviye 10'da kendi galerini kur</Text>
+          <Text style={styles.benefitItem}>• Seviye 25’te kendi galerini kur</Text>
         </View>
       ) : null}
 
@@ -308,12 +423,16 @@ function SignInScreen() {
           testID="auth-username"
           value={username}
           onChangeText={(value) => {
-            setUsername(value.replace(/[^a-zA-Z0-9_]/g, '').toLocaleLowerCase('en-US'));
+            // iOS Password AutoFill inserts both fields together. Rewriting this
+            // controlled value mid-fill can discard the saved credential.
+            setUsername(value);
             setError(null);
             setRetryUntil(0);
+            setSuspensionNotice(null);
           }}
           autoCapitalize="none"
-          autoComplete="username"
+          autoComplete={Platform.OS === 'ios' ? undefined : 'username'}
+          importantForAutofill="yes"
           autoCorrect={false}
           enterKeyHint="next"
           onSubmitEditing={() => passwordRef.current?.focus()}
@@ -321,7 +440,7 @@ function SignInScreen() {
           placeholderTextColor={colors.subtle}
           returnKeyType="next"
           style={styles.input}
-          textContentType="username"
+          textContentType={Platform.OS === 'ios' ? 'username' : undefined}
         />
       </View>
       <View style={styles.field}>
@@ -334,7 +453,8 @@ function SignInScreen() {
             onChangeText={setPassword}
             secureTextEntry={!passwordVisible}
             autoCapitalize="none"
-            autoComplete={signUp ? 'new-password' : 'current-password'}
+            autoComplete={Platform.OS === 'ios' ? undefined : signUp ? 'new-password' : 'current-password'}
+            importantForAutofill="yes"
             autoCorrect={false}
             enterKeyHint={signUp ? 'next' : 'done'}
             onSubmitEditing={() => {
@@ -345,7 +465,7 @@ function SignInScreen() {
             placeholderTextColor={colors.subtle}
             returnKeyType={signUp ? 'next' : 'done'}
             style={[styles.input, styles.passwordInput]}
-            textContentType={signUp ? 'newPassword' : 'password'}
+            textContentType={Platform.OS === 'ios' ? (signUp ? 'newPassword' : 'password') : undefined}
           />
           <Pressable
             accessibilityRole="button"
@@ -370,7 +490,7 @@ function SignInScreen() {
               onChangeText={setConfirmPassword}
               secureTextEntry={!confirmPasswordVisible}
               autoCapitalize="none"
-              autoComplete="new-password"
+              autoComplete={Platform.OS === 'ios' ? undefined : 'new-password'}
               autoCorrect={false}
               enterKeyHint="done"
               onSubmitEditing={() => { void submit(); }}
@@ -378,7 +498,7 @@ function SignInScreen() {
               placeholderTextColor={colors.subtle}
               returnKeyType="done"
               style={[styles.input, styles.passwordInput, confirmPassword.length > 0 && confirmPassword !== password && styles.inputError]}
-              textContentType="newPassword"
+              textContentType={Platform.OS === 'ios' ? 'newPassword' : undefined}
             />
             <Pressable
               accessibilityRole="button"
@@ -430,7 +550,9 @@ function SignInScreen() {
           <Text style={styles.forgotText}>Şifremi unuttum</Text>
         </Pressable>
       ) : null}
+      </AuthFormArrival>
     </KeyboardSafeForm>
+    </View>
   );
 }
 
@@ -559,10 +681,10 @@ function OnboardingScreen() {
 function BannedScreen({ player }: { player: any }) {
   const { signOut } = useAuthActions();
   useEffect(() => {
-    const notice: SuspensionNotice = {
+    const notice: AccountSuspensionNotice = {
       permanent: Boolean(player.banPermanent),
       bannedUntil: player.bannedUntil,
-      reason: player.banReason || 'Belirtilmedi',
+      adminMessage: player.banReason || 'Belirtilmedi',
     };
     SecureStore.setItemAsync(SUSPENSION_NOTICE_KEY, JSON.stringify(notice))
       .catch(() => {})
@@ -651,14 +773,28 @@ const styles = StyleSheet.create({
   offlineCard: { width: '86%', maxWidth: 360, alignItems: 'center', paddingHorizontal: spacing.xl, paddingVertical: spacing.xxl, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.surface },
   offlineTitle: { marginTop: spacing.md, color: colors.ink, fontSize: 18, fontWeight: '900', textAlign: 'center' },
   offlineText: { marginTop: spacing.sm, color: colors.muted, fontSize: 12, lineHeight: 18, textAlign: 'center' },
+  retryButton: { minHeight: 44, marginTop: spacing.lg, paddingHorizontal: spacing.xl, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue, borderRadius: 8 },
+  retryButtonText: { color: colors.surface, fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
+  sessionResetButton: { minHeight: 44, marginTop: spacing.sm, paddingHorizontal: spacing.md, alignItems: 'center', justifyContent: 'center' },
+  sessionResetText: { color: colors.brandBlue, fontSize: 12, fontWeight: '800', textAlign: 'center' },
   banBox: { marginBottom: spacing.xl, padding: spacing.lg, borderWidth: 1, borderColor: colors.danger, backgroundColor: '#FDECEC', borderRadius: 8, gap: 6 },
-  banReason: { color: colors.danger, fontSize: 13, fontWeight: '900' },
-  banUntil: { color: colors.ink, fontSize: 11, fontWeight: '700' },
+  banTitleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  banReason: { color: colors.danger, fontSize: 13, fontWeight: '900', letterSpacing: 0.8 },
+  banIntro: { color: colors.muted, fontSize: 11, lineHeight: 16 },
+  banDetail: { marginTop: spacing.xs, padding: spacing.md, borderRadius: 6, backgroundColor: colors.surface },
+  banDetailLabel: { color: colors.muted, fontSize: 8, fontWeight: '900', letterSpacing: 0.9 },
+  banDetailValue: { marginTop: 4, color: colors.ink, fontSize: 12, fontWeight: '800', lineHeight: 17 },
+  banMetaRow: { flexDirection: 'row', gap: spacing.sm },
+  banMetaCell: { flex: 1, minHeight: 52, padding: spacing.sm, borderWidth: 1, borderColor: '#F3C4C4', borderRadius: 6, backgroundColor: '#FFF8F8' },
+  banMetaValue: { marginTop: 4, color: colors.danger, fontSize: 11, fontWeight: '900' },
+  banDismiss: { minHeight: 40, marginTop: spacing.xs, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.danger, borderRadius: 6, backgroundColor: colors.surface },
+  banDismissText: { color: colors.danger, fontSize: 10, fontWeight: '900', letterSpacing: 0.3 },
   banSecondary: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.ink, marginTop: spacing.sm },
   banSecondaryText: { color: colors.ink },
   banHint: { marginTop: spacing.md, color: colors.muted, fontSize: 10, lineHeight: 15, textAlign: 'center' },
   authFlex: { flex: 1, backgroundColor: colors.background },
-  authScreenScroll: { justifyContent: 'center', backgroundColor: colors.background },
+  authFormFlex: { flex: 1 },
+  authScreenScroll: { justifyContent: 'center' },
   authScreenScrollCompact: { justifyContent: 'flex-start' },
   brandLogo: { alignSelf: 'center' },
   authEyebrow: { marginTop: spacing.lg, textAlign: 'center', color: colors.brandBlue, fontSize: 9, fontWeight: '900', letterSpacing: 1.5 },

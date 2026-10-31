@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'expo-router';
 
 import { useSafeRouter, isRouteActive } from '@/lib/navigation';
-import { useInspectionTimers } from '@/store/inspection';
+import { isCurrentInspection, useInspectionTimers } from '@/store/inspection';
 import { useInspectionMutations } from '@/hooks/api';
 import { logBackgroundError } from '@/lib/errors';
+import { LocalizedAlert } from '@/lib/localizedAlert';
+import { handleInspectionFailure, pruneInspectionRetries } from '@/lib/inspectionCompletion';
 import type { Id } from '@/convex/_generated/dataModel';
 
 // Ekspertiz süresi biten aracın raporunu, kullanıcı hangi ekranda olursa olsun (hatta
@@ -23,6 +25,11 @@ export function InspectionWatcher() {
   const retryAfter = useRef<Map<string, number>>(new Map());
   const [clockTick, setClockTick] = useState(0);
   const hasActiveTimers = Object.keys(active).length > 0;
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   useEffect(() => {
     if (!hasActiveTimers) return;
@@ -31,6 +38,7 @@ export function InspectionWatcher() {
   }, [hasActiveTimers]);
 
   useEffect(() => {
+    pruneInspectionRetries(retryAfter.current, active);
     const now = Date.now();
     for (const [id, timer] of Object.entries(active)) {
       if (
@@ -44,6 +52,7 @@ export function InspectionWatcher() {
           ...(timer.requestId ? { requestId: timer.requestId as Id<'inspectionRequests'> } : {}),
         })
           .then(() => {
+            if (!mounted.current || !isCurrentInspection(id, timer)) return;
             clear(id);
             retryAfter.current.delete(id);
             const reportPath = `/inspection/${id}`;
@@ -52,8 +61,18 @@ export function InspectionWatcher() {
             }
           })
           .catch((error) => {
-            retryAfter.current.set(id, Date.now() + 10_000);
-            logBackgroundError('inspection-complete', error);
+            if (!mounted.current || !isCurrentInspection(id, timer)) return;
+            handleInspectionFailure(error, {
+              cancel: (message) => {
+                clear(id);
+                retryAfter.current.delete(id);
+                LocalizedAlert.alert('Ekspertiz iptal edildi', message);
+              },
+              retry: () => {
+                retryAfter.current.set(id, Date.now() + 10_000);
+                logBackgroundError('inspection-complete', error);
+              },
+            });
           })
           .finally(() => {
             firing.current.delete(id);

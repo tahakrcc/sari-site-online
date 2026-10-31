@@ -1,7 +1,8 @@
+import { internalMutation } from '../functions';
 import { v } from 'convex/values';
 
 import { internal } from '../_generated/api';
-import { internalMutation } from '../_generated/server';
+
 import { syncListingGalleryFields } from '../lib/galleryDenorm';
 import { xpPatch } from '../lib/xp';
 

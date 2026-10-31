@@ -358,7 +358,6 @@ describe("Scrapyard Mechanics (Hurdalık Sistemi)", () => {
 
     const personalEvents = (await client.query(api.vehicles.myVehicleEventsPaged, { paginationOpts: { cursor: null, numItems: 10 } })).page;
     expect(personalEvents.map((event) => event.title)).toEqual(["Kalacak olay"]);
-    expect((await client.query(api.vehicles.eventsPaged, { vehicleGameId, paginationOpts: { cursor: null, numItems: 10 } })).page).toHaveLength(2);
     const hiddenRows = await t.run(async (ctx) => ctx.db.query("hiddenVehicleEvents").collect());
     expect(hiddenRows).toHaveLength(1);
 

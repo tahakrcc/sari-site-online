@@ -14,25 +14,31 @@ export function usePlayerGalleries() {
   return usePaginatedQuery(api.players.galleriesPaged, {}, { initialNumItems: 40 }).results;
 }
 
-export function usePlayerGalleriesState() {
-  const result = usePaginatedQuery(api.players.galleriesPaged, {}, { initialNumItems: 30 });
+export function usePlayerGalleriesState(city?: string, enabled = true, search = '', pageSize = 30) {
+  const result = usePaginatedQuery(api.players.galleriesPaged, enabled ? { ...(city ? { city } : {}), ...(search.trim() ? { search: search.trim() } : {}) } : "skip", { initialNumItems: pageSize });
   return {
     items: result.results ?? [],
     isLoading: result.status === 'LoadingFirstPage',
     canLoadMore: result.status === 'CanLoadMore',
     isLoadingMore: result.status === 'LoadingMore',
-    loadMore: () => result.loadMore(30),
+    loadMore: () => result.loadMore(pageSize),
   };
 }
 
-export function usePlayerDirectoryState() {
-  const result = usePaginatedQuery(api.players.directoryPaged, {}, { initialNumItems: 30 });
+export function usePlayerDirectoryState(searchText = '', canBrowse = false) {
+  const text = searchText.trim();
+  const directory = usePaginatedQuery(api.players.directoryPaged, !text && canBrowse ? {} : 'skip', { initialNumItems: 30 });
+  const search = usePaginatedQuery(api.players.directorySearchPaged, text.length >= 2 ? { text } : 'skip', { initialNumItems: 30 });
+  const result = text ? search : directory;
+  const total = useQuery(api.players.directoryTotal, canBrowse ? {} : 'skip');
+  const enabled = text.length >= 2 || (!text && canBrowse);
   return {
-    items: result.results ?? [],
-    isLoading: result.status === 'LoadingFirstPage',
-    canLoadMore: result.status === 'CanLoadMore',
-    isLoadingMore: result.status === 'LoadingMore',
-    loadMore: () => result.loadMore(30),
+    items: enabled ? result.results ?? [] : [],
+    total,
+    isLoading: enabled && result.status === 'LoadingFirstPage',
+    canLoadMore: enabled && result.status === 'CanLoadMore',
+    isLoadingMore: enabled && result.status === 'LoadingMore',
+    loadMore: () => { if (enabled) result.loadMore(30); },
   };
 }
 
@@ -95,6 +101,7 @@ export function useGalleryProfileMutations() {
 
 export const useRegisterPushTokenMutation = () => useMutation(api.players.registerPushToken);
 export const useUnregisterPushTokenMutation = () => useMutation(api.players.unregisterPushToken);
+export const useClearMyPushTokensMutation = () => useMutation(api.players.clearMyPushTokens);
 
 export function useLeaderboard() {
   // Hafta penceresi (istanbulWeekWindow) Pazartesi 00:00 İstanbul'da devrilir; refreshKey

@@ -1,5 +1,6 @@
+import { mutation } from './functions';
 import { v } from 'convex/values';
-import { mutation, query } from './_generated/server';
+import { query } from './_generated/server';
 import { Doc } from './_generated/dataModel';
 import { currentPlayer, requirePlayer } from './lib/players';
 import { checkRateLimit } from './lib/rateLimit';
@@ -11,6 +12,8 @@ import { recordWeeklyActivity } from './lib/weeklyLeaderboard';
 import { applyXpAndPatch } from './lib/playerXp';
 import { weeklyMetricsBackfillCompleted, weeklySpecialWindow } from './lib/weeklyMissionMetrics';
 import { adjustPromotionBalance, insertNotification } from './lib/commonCounters';
+import { recordBattlePassActivity } from './lib/battlePass';
+import { BP_ACTIVITY_XP } from '../shared/battlePass';
 
 const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
 
@@ -367,6 +370,7 @@ export const claim = mutation({
     const nextClaimed = [...currentClaimed, mission.id];
     if (claimRow) await ctx.db.patch(claimRow._id, { weekKey, claimedIds: nextClaimed, updatedAt: now });
     else await ctx.db.insert('weeklyMissionClaims', { playerId: player._id, weekKey, claimedIds: nextClaimed, updatedAt: now });
+    await recordBattlePassActivity(ctx, player._id, 'weekly_mission', `${weekKey}:${mission.id}`, BP_ACTIVITY_XP.weeklyMission, now);
 
     await insertNotification(ctx, {
       playerId: player._id,

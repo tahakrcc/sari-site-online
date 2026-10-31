@@ -95,7 +95,10 @@ export const admobReward = httpAction(async (ctx, request) => {
     if (!Number.isSafeInteger(keyId)) return failure('Geçersiz anahtar kimliği.');
     const pem = await verifierKey(keyId);
     if (!pem) return failure('Doğrulama anahtarı bulunamadı.', 503);
-    if (!await validSignature(pem, signedContent, encodedSignature)) return failure('Geçersiz AdMob imzası.', 403);
+    if (!await validSignature(pem, signedContent, encodedSignature)) {
+      console.warn('admob_ssv_rejected', { reason: 'signature' });
+      return failure('Geçersiz AdMob imzası.', 403);
+    }
 
     // AdMob konsolundaki "URL'yi doğrula" test ping'i custom_data/user_id göndermez;
     // bunlar yalnızca gerçek reklamda serverSideVerificationOptions'tan gelir. İmza
@@ -111,10 +114,31 @@ export const admobReward = httpAction(async (ctx, request) => {
     const config = { adUnitIds, rewardItem: configuredEnv.ADMOB_SSV_REWARD_ITEM ?? '', rewardAmount: configuredEnv.ADMOB_SSV_REWARD_AMOUNT ?? '' };
     if (config.adUnitIds.length === 0 || !config.rewardItem || !config.rewardAmount) return failure('SSV yapılandırılmamış.', 503);
     let fields: ReturnType<typeof validateSsvFields>;
-    try { fields = validateSsvFields(new URLSearchParams(signedContent), config); }
-    catch { return failure('AdMob ödül alanları eşleşmiyor.', 403); }
+    const params = new URLSearchParams(signedContent);
+    try { fields = validateSsvFields(params, config); }
+    catch {
+      // Log only field presence and comparison results. Never log a player's
+      // token, nonce, transaction ID, or the signed callback URL.
+      console.warn('admob_ssv_rejected', {
+        reason: 'fields',
+        // Ad unit IDs are public identifiers; this reveals the exact format
+        // Google sent without exposing account or transaction information.
+        observedAdUnit: params.get('ad_unit')?.slice(0, 160) ?? null,
+        adUnitMatches: config.adUnitIds.includes(params.get('ad_unit') ?? ''),
+        rewardItemMatches: params.get('reward_item') === config.rewardItem,
+        rewardAmountMatches: params.get('reward_amount') === config.rewardAmount,
+        hasNonce: !!params.get('custom_data'),
+        hasAccountToken: !!params.get('user_id'),
+        hasTransactionId: !!params.get('transaction_id'),
+        timestampValid: Number.isSafeInteger(Number(params.get('timestamp'))),
+      });
+      return failure('AdMob ödül alanları eşleşmiyor.', 403);
+    }
     const { nonce, accountToken, transactionId, timestamp } = fields;
-    await ctx.runMutation(internal.ads.grantSsvReward, { nonce, accountToken, providerTransactionId: transactionId, callbackTimestamp: timestamp });
+    await ctx.runMutation(nonce.startsWith('wheel-') ? internal.dailyWheel.grantAdSpin
+      : nonce.startsWith('chest-') || nonce.startsWith('chest:') ? internal.tkChests.grantAdChest
+      : nonce.startsWith('quiz-') || nonce.startsWith('quiz:') ? internal.carQuizAds.grant : internal.ads.grantSsvReward,
+    { nonce, accountToken, providerTransactionId: transactionId, callbackTimestamp: timestamp });
     return new Response('ok', { status: 200 });
   } catch {
     return failure('Doğrulama tamamlanamadı.', 500);

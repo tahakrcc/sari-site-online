@@ -1,3 +1,4 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { haptics } from '@/lib/haptics';
 import { sfx } from '@/lib/sound';
@@ -16,23 +17,31 @@ import { useDailyWheel } from '@/hooks/api';
 import { useDailyWheelModal } from '@/components/rewards/DailyWheelProvider';
 import { WheelGlyph } from '@/components/rewards/DailyPrizeWheel';
 import { errorMessage } from '@/lib/errors';
+import { useQuery } from 'convex/react';
+import { api } from '@/convex/_generated/api';
+import { claimableBattlePassCount, claimableMissionCount } from '@/lib/rewardReadiness';
+import { useMinuteNow } from '@/hooks/useClockRefresh';
 
 export default function RewardsScreen() {
   const router = useSafeRouter();
   const data = useDailyReward();
   const claim = useClaimDailyReward();
   const weekly = useWeeklyMissions();
+  const refreshKey = useMinuteNow();
+  const releaseFeatures = useQuery(api.releaseFeatures.publicState, {});
+  const battlePass = useQuery(api.battlePass.status, { refreshKey });
   const wheel = useDailyWheel();
   const { openWheel } = useDailyWheelModal();
   const [busy, setBusy] = useState(false);
   // Haftalık görevlerde alınmayı bekleyen ödül sayısı (tamamlanmış ama alınmamış).
-  const claimableMissions = weekly && weekly !== null ? weekly.missions.filter((m) => m.completed && !m.claimed).length : 0;
+  const claimableMissions = claimableMissionCount(weekly);
+  const claimableBattlePass = claimableBattlePassCount(battlePass);
 
   if (data === undefined || wheel === undefined) {
-    return <View style={styles.screen}><MarketHeader title="Ödül Merkezi" compact onBack={() => router.back()} /><View style={styles.loading}><ScreenState kind="loading" title="Ödül takvimi yükleniyor" description="Günlük giriş ödülleri getiriliyor." /></View></View>;
+    return <ScreenSafeArea style={styles.screen}><MarketHeader title="Ödül Merkezi" compact onBack={() => router.back()} /><View style={styles.loading}><ScreenState kind="loading" title="Ödül takvimi yükleniyor" description="Günlük giriş ödülleri getiriliyor." /></View></ScreenSafeArea>;
   }
   if (data === null || wheel === null) {
-    return <View style={styles.screen}><MarketHeader title="Ödül Merkezi" compact onBack={() => router.back()} /><View style={styles.loading}><ScreenState kind="empty" icon="lock" title="Önce profilini oluştur" description="Günlük ödüller için oyuncu profilin gerekli." /></View></View>;
+    return <ScreenSafeArea style={styles.screen}><MarketHeader title="Ödül Merkezi" compact onBack={() => router.back()} /><View style={styles.loading}><ScreenState kind="empty" icon="lock" title="Önce profilini oluştur" description="Günlük ödüller için oyuncu profilin gerekli." /></View></ScreenSafeArea>;
   }
 
   const onClaim = async () => {
@@ -52,7 +61,7 @@ export default function RewardsScreen() {
   };
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Ödül Merkezi" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.wheelLauncher}>
@@ -101,8 +110,9 @@ export default function RewardsScreen() {
         </Pressable>
 
         <Pressable accessibilityLabel={`Haftalık görevleri aç${claimableMissions > 0 ? `, ${claimableMissions} ödül hazır` : ''}`} onPress={() => router.push('/missions')} style={styles.missionsLink}><AppIcon name="document" size={16} color={colors.brandBlue} /><View style={{ flex: 1 }}><Text style={styles.missionsTitle}>Haftalık Görevler</Text><Text style={styles.missionsMeta}>Al, sat ve işlem hacmini büyüt → ekstra ödül</Text></View>{claimableMissions > 0 ? <View style={styles.notifBadge}><Text style={styles.notifBadgeText}>{claimableMissions}</Text></View> : null}<AppIcon name="right" size={14} color={colors.subtle} /></Pressable>
+        {releaseFeatures?.battlePass && battlePass?.active ? <Pressable accessibilityRole="button" accessibilityLabel={`Battle Pass'i aç${claimableBattlePass > 0 ? `, ${claimableBattlePass} ödül hazır` : ''}`} onPress={() => router.push('/battle-pass')} style={styles.missionsLink}><AppIcon name="trophy" size={16} color={colors.brandBlue} /><View style={{ flex: 1 }}><Text style={styles.missionsTitle}>Battle Pass</Text><Text style={styles.missionsMeta}>{claimableBattlePass > 0 ? 'Seviye ödüllerini topla' : 'Seviye yolunu ve görevleri gör'}</Text></View>{claimableBattlePass > 0 ? <View style={styles.notifBadge}><Text style={styles.notifBadgeText}>{claimableBattlePass}</Text></View> : null}<AppIcon name="right" size={14} color={colors.subtle} /></Pressable> : null}
       </ScrollView>
-    </View>
+    </ScreenSafeArea>
   );
 }
 

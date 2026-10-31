@@ -1,12 +1,14 @@
+import { mutation, internalMutation } from './functions';
 import { v } from 'convex/values';
-import { mutation, query, internalMutation } from './_generated/server';
+import { makeFunctionReference, paginationOptsValidator, paginationResultValidator } from 'convex/server';
+import { query } from './_generated/server';
 import { internal } from './_generated/api';
-import { Doc } from './_generated/dataModel';
+import { Doc, Id } from './_generated/dataModel';
 import { recordAdminAction, requireAdmin } from './lib/admin';
 import { assertAmount } from './lib/validate';
 import { rejectActiveOffers } from './lib/listingLifecycle';
 import { incrementMarketCount, setListingStatus } from "./lib/aggregations";
-import { adjustListingFavoriteCount, adjustSystemMetrics, insertVehicleWithMetrics } from './lib/metrics';
+import { adjustListingFavoriteCount, insertVehicleWithMetrics } from './lib/metrics';
 import { synthesizeCondition } from './lib/inspection';
 import { createAdminUploadIntent, consumeAdminImages } from './uploadSecurity';
 import { createSystemListingFromModel } from './lib/systemGeneration';
@@ -98,12 +100,9 @@ const vehicleDraft = v.object({
   specialName: v.optional(v.string()),
   editionSize: v.optional(v.number()),
   publishAsListing: v.boolean(),
-  auction: v.optional(v.object({
-    startingPrice: v.number(),
-    minimumIncrement: v.number(),
-    startsAt: v.string(),
-    endsAt: v.string(),
-  })),
+  tkTokenPrice: v.optional(v.number()),
+  tkRequiredSeals: v.optional(v.number()),
+  tkTokenListed: v.optional(v.boolean()),
   condition: v.optional(v.object({
     enginePercent: v.number(),
     transmissionPercent: v.number(),
@@ -187,6 +186,15 @@ export const createSystemVehicle = mutation({
     if ((rarity === 'rare' || rarity === 'unique') && !specialName) throw new Error('Nadir ve tekil araçlarda özel isim zorunludur.');
     if (specialName && specialName.length > 40) throw new Error('Özel araç adı en fazla 40 karakter olabilir.');
     if (rarity === 'rare' && (!Number.isInteger(draft.editionSize) || (draft.editionSize ?? 0) < 2 || (draft.editionSize ?? 0) > 999)) throw new Error('Limitli üretim adedi 2–999 arasında olmalıdır.');
+    if (draft.tkTokenPrice !== undefined) {
+      if (!Number.isSafeInteger(draft.tkTokenPrice) || draft.tkTokenPrice < 1 || draft.tkTokenPrice > 100_000) throw new Error('Jeton fiyatı 1–100.000 arasında olmalıdır.');
+      if (!['rare', 'unique'].includes(rarity)) throw new Error('Jeton mağazasına yalnızca nadir veya tekil araç eklenebilir.');
+      if (draft.publishAsListing) throw new Error('Jetonluk araç aynı anda TL ilanında yayınlanamaz.');
+    }
+    if (draft.tkRequiredSeals !== undefined && (!Number.isSafeInteger(draft.tkRequiredSeals) || draft.tkRequiredSeals < 0 || draft.tkRequiredSeals > 100)) throw new Error('Mühür koşulu geçersiz.');
+    if (draft.tkRequiredSeals && !draft.tkTokenPrice) throw new Error('Mühür koşulu için jeton fiyatı gereklidir.');
+    if (draft.tkTokenListed && !draft.tkTokenPrice) throw new Error('Jeton mağazası yayını için fiyat gereklidir.');
+    if (draft.tkTokenListed && (!draft.model3d?.trim() || !draft.mediaStorageIds?.length)) throw new Error('Yayınlamak için 3D model ve katalog fotoğrafı gereklidir.');
 
     const collectionKey = rarity === 'rare' || rarity === 'unique' ? makeCollectionKey(brand, model, specialName ?? '') : undefined;
     const collectionVehicles = collectionKey
@@ -218,6 +226,9 @@ export const createSystemVehicle = mutation({
       transmission: draft.transmission,
       marketValue: Number(draft.marketValue),
       lastSalePrice: Number(draft.salePrice),
+      tkTokenPrice: draft.tkTokenPrice,
+      tkRequiredSeals: draft.tkRequiredSeals,
+      tkTokenListed: draft.tkTokenPrice !== undefined ? Boolean(draft.tkTokenListed) : undefined,
       rarity,
       specialName,
       collectionKey,
@@ -228,6 +239,7 @@ export const createSystemVehicle = mutation({
       categoryLabel,
       bodyType: draft.bodyType,
       model3d: draft.model3d?.trim() || undefined,
+      acquisitionPhotoStorageId: draft.tkTokenPrice !== undefined ? draft.mediaStorageIds?.[0] : undefined,
       usageLabel: `${Number(draft.mileage).toLocaleString('tr-TR')} km`,
       specifications: [
         { group: 'Motor ve Performans', label: 'Motor gücü', value: `${draft.motorPower} hp` },
@@ -300,6 +312,93 @@ export const createSystemVehicle = mutation({
     }
 
     return { vehicleId, listingId };
+  },
+});
+
+const tokenVehicleAdminValidator = v.object({ gameId: v.string(), name: v.string(), price: v.number(), requiredSeals: v.number(), listed: v.boolean(), sold: v.boolean() });
+
+export const tokenVehiclesPaged = query({
+  args: { listed: v.boolean(), paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(tokenVehicleAdminValidator),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const result = await ctx.db.query('vehicles')
+      .withIndex('by_tkTokenListed_price', q => q.eq('tkTokenListed', args.listed).gt('tkTokenPrice', 0))
+      .order('desc')
+      .paginate(args.paginationOpts);
+    return { ...result, page: result.page.map(row => ({
+      gameId: row.gameId, name: `${row.brand} ${row.model} ${row.specialName ?? ''}`.trim(),
+      price: row.tkTokenPrice!, requiredSeals: row.tkRequiredSeals ?? 0,
+      listed: !!row.tkTokenListed, sold: !!row.tkTokenPurchasedAt,
+    })) };
+  },
+});
+
+export const tokenFeatureStatus = query({
+  args: {}, returns: v.boolean(),
+  handler: async ctx => {
+    await requireAdmin(ctx);
+    const row = await ctx.db.query('tkFeatureSettings').withIndex('by_key', q => q.eq('key', 'tk-token')).unique();
+    return row?.enabled ?? false;
+  },
+});
+
+export const tokenShopStats = query({
+  args: { refreshKey: v.optional(v.number()) }, returns: v.object({ sales: v.number(), spentTokens: v.number() }),
+  handler: async (ctx, args) => {
+    void args.refreshKey;
+    await requireAdmin(ctx);
+    const stats = await ctx.db.query('tkShopStats').withIndex('by_key', q => q.eq('key', 'tk-shop')).unique();
+    return { sales: stats?.sales ?? 0, spentTokens: stats?.spentTokens ?? 0 };
+  },
+});
+
+export const tokenShopSales = query({
+  args: {},
+  returns: v.array(v.object({ vehicleGameId: v.string(), vehicleName: v.string(), playerName: v.string(),
+    serialNumber: v.optional(v.string()), price: v.number(), purchasedAt: v.number() })),
+  handler: async ctx => {
+    await requireAdmin(ctx);
+    const sales = await ctx.db.query('tkShopSales').withIndex('by_purchasedAt').order('desc').take(50);
+    return Promise.all(sales.map(async sale => {
+      const [vehicle, player] = await Promise.all([
+        ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', sale.vehicleGameId)).unique(),
+        ctx.db.get(sale.playerId),
+      ]);
+      return { vehicleGameId: sale.vehicleGameId,
+        vehicleName: vehicle ? `${vehicle.brand} ${vehicle.model} ${vehicle.specialName ?? ''}`.trim() : sale.vehicleGameId,
+        playerName: player?.displayName ?? 'Silinmiş oyuncu', serialNumber: sale.serialNumber,
+        price: sale.price, purchasedAt: sale.purchasedAt };
+    }));
+  },
+});
+
+export const setTokenFeatureStatus = mutation({
+  args: { enabled: v.boolean() }, returns: v.null(),
+  handler: async (ctx, { enabled }) => {
+    await requireAdmin(ctx);
+    const row = await ctx.db.query('tkFeatureSettings').withIndex('by_key', q => q.eq('key', 'tk-token')).unique();
+    if (row) await ctx.db.patch(row._id, { enabled, updatedAt: Date.now() });
+    else await ctx.db.insert('tkFeatureSettings', { key: 'tk-token', enabled, updatedAt: Date.now() });
+    return null;
+  },
+});
+
+export const setTokenVehicleListed = mutation({
+  args: { gameId: v.string(), listed: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', args.gameId)).unique();
+    if (!vehicle || !vehicle.tkTokenPrice) throw new Error('Jetonluk araç bulunamadı.');
+    if (vehicle.tkTokenPurchasedAt || vehicle.ownerType !== 'system') throw new Error('Satılmış araç tekrar yayınlanamaz.');
+    if (args.listed) {
+      if (!vehicle.model3d || !vehicle.acquisitionPhotoStorageId) throw new Error('Model ve fotoğraf olmadan yayınlanamaz.');
+      const listing = await ctx.db.query('listings').withIndex('by_vehicle_status', q => q.eq('vehicleGameId', vehicle.gameId).eq('status', 'active')).first();
+      if (listing) throw new Error('Aktif TL ilanı olan araç jeton mağazasına alınamaz.');
+    }
+    await ctx.db.patch(vehicle._id, { tkTokenListed: args.listed });
+    return null;
   },
 });
 
@@ -635,6 +734,8 @@ export const processBulkGenerationBatch = internalMutation({
 export const generateRandom = mutation({
   args: {
     kind: v.literal('vehicle-sale'),
+    idempotencyKey: v.string(),
+    batchSize: v.optional(v.number()),
     // Toplam rastgele üretim: markalar katalogdan rastgele seçilir.
     count: v.optional(v.number()),
     // Marka başına üretim: her marka için ayrı adet; o markanın modellerinden rastgele seçilir.
@@ -642,9 +743,16 @@ export const generateRandom = mutation({
     // Model başına üretim: katalog kaydı için kesin adet. Marka adetleriyle birlikte kullanılabilir.
     perModel: v.optional(v.array(v.object({ catalogId: v.id('vehicleCatalog'), count: v.number() }))),
   },
-  returns: v.object({ created: v.number(), kind: v.literal('vehicle-sale') }),
-  handler: async (ctx, { kind, count, perBrand, perModel }) => {
-    await requireAdmin(ctx);
+  returns: v.object({ jobId: v.id('randomListingGenerationJobs'), total: v.number(), status: v.union(v.literal('queued'), v.literal('running'), v.literal('completed'), v.literal('cancelled')), reused: v.boolean(), kind: v.literal('vehicle-sale') }),
+  handler: async (ctx, { kind, idempotencyKey: rawIdempotencyKey, batchSize: rawBatchSize, count, perBrand, perModel }) => {
+    const admin = await requireAdmin(ctx);
+    const idempotencyKey = rawIdempotencyKey.trim();
+    if (!idempotencyKey || idempotencyKey.length > 80) throw new Error('Geçerli bir işlem anahtarı gereklidir.');
+    const batchSize = Math.floor(rawBatchSize ?? 10);
+    if (batchSize < 1 || batchSize > 15) throw new Error('Batch büyüklüğü 1–15 arasında olmalıdır.');
+    const previous = await ctx.db.query('randomListingGenerationJobs')
+      .withIndex('by_idempotencyKey', q => q.eq('idempotencyKey', idempotencyKey)).unique();
+    if (previous) return { jobId: previous._id, total: previous.items.length, status: previous.status, reused: true, kind };
     if (count !== undefined && (perBrand !== undefined || perModel !== undefined)) {
       throw new Error('Toplam adet ile marka/model dağılımı aynı anda kullanılamaz.');
     }
@@ -716,23 +824,156 @@ export const generateRandom = mutation({
     if (queue.length === 0) throw new Error('Üretilecek ilan yok. Adet girin veya markalardan en az birini seçin.');
 
     const now = Date.now();
-    const batch = queue.slice(0, MAX_GENERATE);
-    for (const q of batch) await createSystemListingFromModel(ctx, q.model, now, q.year, q.photoSequence);
-    return { created: batch.length, kind };
+    const items = queue.slice(0, MAX_GENERATE).map(item => ({ catalogId: item.model._id, photoSequence: item.photoSequence }));
+    const jobId = await ctx.db.insert('randomListingGenerationJobs', {
+      idempotencyKey,
+      requestedBy: admin._id,
+      requestedByName: admin.displayName,
+      status: 'queued',
+      items,
+      cursor: 0,
+      batchSize,
+      created: 0,
+      failed: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await recordAdminAction(ctx, admin, { action: 'start_random_listing_generation', detail: `job=${jobId}; total=${items.length}; batchSize=${batchSize}` });
+    await ctx.scheduler.runAfter(0, internal.admin.processRandomGenerationBatch, { jobId });
+    return { jobId, total: items.length, status: 'queued' as const, reused: false, kind };
+  },
+});
+
+const randomGenerationStatusValidator = v.object({
+  jobId: v.id('randomListingGenerationJobs'),
+  status: v.union(v.literal('queued'), v.literal('running'), v.literal('completed'), v.literal('cancelled')),
+  total: v.number(),
+  created: v.number(),
+  failed: v.number(),
+  lastError: v.union(v.string(), v.null()),
+  cursor: v.number(),
+  createdAt: v.number(),
+  updatedAt: v.number(),
+  completedAt: v.union(v.number(), v.null()),
+});
+
+export const randomGenerationStatus = query({
+  args: { jobId: v.optional(v.id('randomListingGenerationJobs')) },
+  returns: v.union(randomGenerationStatusValidator, v.null()),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const job = args.jobId
+      ? await ctx.db.get(args.jobId)
+      : await ctx.db.query('randomListingGenerationJobs').withIndex('by_createdAt').order('desc').first();
+    if (!job) return null;
+    return {
+      jobId: job._id,
+      status: job.status,
+      total: job.items.length,
+      created: job.created,
+      failed: job.failed ?? 0,
+      lastError: job.lastError ?? null,
+      cursor: job.cursor,
+      createdAt: job.createdAt,
+      updatedAt: job.updatedAt,
+      completedAt: job.completedAt ?? null,
+    };
+  },
+});
+
+export const resumeRandomGeneration = mutation({
+  args: { jobId: v.id('randomListingGenerationJobs') },
+  returns: v.object({ scheduled: v.boolean() }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const job = await ctx.db.get(args.jobId);
+    if (!job || job.status === 'completed' || job.status === 'cancelled') return { scheduled: false };
+    await ctx.scheduler.runAfter(0, internal.admin.processRandomGenerationBatch, { jobId: job._id });
+    return { scheduled: true };
+  },
+});
+
+export const cancelRandomGeneration = mutation({
+  args: { jobId: v.id('randomListingGenerationJobs') },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const admin = await requireAdmin(ctx);
+    const job = await ctx.db.get(args.jobId);
+    if (!job || job.status === 'completed' || job.status === 'cancelled') return null;
+    await ctx.db.patch(job._id, { status: 'cancelled', updatedAt: Date.now(), completedAt: Date.now() });
+    await recordAdminAction(ctx, admin, { action: 'cancel_random_listing_generation', detail: `job=${job._id}; created=${job.created}/${job.items.length}` });
+    return null;
+  },
+});
+
+export const processRandomGenerationBatch = internalMutation({
+  args: { jobId: v.id('randomListingGenerationJobs') },
+  returns: v.object({ completed: v.boolean(), created: v.number() }),
+  handler: async (ctx, args) => {
+    const job = await ctx.db.get(args.jobId);
+    if (!job || job.status === 'completed' || job.status === 'cancelled') {
+      return { completed: true, created: job?.created ?? 0 };
+    }
+    const end = Math.min(job.items.length, job.cursor + job.batchSize);
+    let created = job.created;
+    let failed = job.failed ?? 0;
+    let lastError = job.lastError;
+    for (let index = job.cursor; index < end; index += 1) {
+      const item = job.items[index];
+      try {
+        await ctx.runMutation(
+          makeFunctionReference<'mutation', { catalogId: Id<'vehicleCatalog'>; photoSequence: number }, null>('admin:createRandomGenerationItem'),
+          { catalogId: item.catalogId, photoSequence: item.photoSequence },
+        );
+        created += 1;
+      } catch (error) {
+        failed += 1;
+        lastError = error instanceof Error ? error.message.slice(0, 300) : 'İlan oluşturulamadı.';
+      }
+    }
+    const completed = end >= job.items.length;
+    const now = Date.now();
+    await ctx.db.patch(job._id, {
+      status: completed ? 'completed' : 'running',
+      cursor: end,
+      created,
+      failed,
+      ...(lastError ? { lastError } : {}),
+      updatedAt: now,
+      ...(completed ? { completedAt: now } : {}),
+    });
+    if (completed) {
+      const admin = await ctx.db.get(job.requestedBy);
+      if (admin) await recordAdminAction(ctx, admin, { action: 'complete_random_listing_generation', detail: `job=${job._id}; created=${created}; failed=${failed}; total=${job.items.length}` });
+    } else {
+      await ctx.scheduler.runAfter(0, internal.admin.processRandomGenerationBatch, { jobId: job._id });
+    }
+    return { completed, created };
+  },
+});
+
+// Her ilan ayrı bir alt işlemde oluşturulur. Bir katalog kaydı bozuksa o ilan
+// tamamen geri alınır; diğer ilanlar ve iş ilerlemesi etkilenmez.
+export const createRandomGenerationItem = internalMutation({
+  args: { catalogId: v.id('vehicleCatalog'), photoSequence: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const model = await ctx.db.get(args.catalogId);
+    if (!model) throw new Error(`Katalog modeli silinmiş: ${args.catalogId}`);
+    await createSystemListingFromModel(ctx, model, Date.now(), undefined, args.photoSequence);
+    return null;
   },
 });
 
 export const updateCatalogYears = internalMutation({
-  args: {},
-  returns: v.number(),
-  handler: async (ctx) => {
-    // Cannot require json here easily due to convex bundling limits sometimes,
-    // so we'll just parse a hardcoded object or fetch it from a doc, but we can try require.
+  args: { cursor: v.optional(v.string()) },
+  returns: v.object({ scanned: v.number(), updated: v.number(), isDone: v.boolean() }),
+  handler: async (ctx, args) => {
     const marketData: Record<string, Record<string, number>> = require('../market_data.json');
-    const catalog = await ctx.db.query('vehicleCatalog').collect();
+    const page = await ctx.db.query('vehicleCatalog').paginate({ cursor: args.cursor ?? null, numItems: 50 });
     let updated = 0;
 
-    for (const car of catalog) {
+    for (const car of page.page) {
       const key = `${car.brand} ${car.model}`;
       if (marketData[key]) {
         const yearsData = [];
@@ -743,6 +984,7 @@ export const updateCatalogYears = internalMutation({
         updated++;
       }
     }
-    return updated;
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.admin.updateCatalogYears, { cursor: page.continueCursor });
+    return { scanned: page.page.length, updated, isDone: page.isDone };
   }
 });

@@ -1,4 +1,4 @@
-import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
+import { Component, lazy, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
 import { Authenticated, AuthLoading, Unauthenticated, useAction, useQuery } from 'convex/react';
 import { useAuthActions } from '@convex-dev/auth/react';
 import { Routes, Route, Navigate } from 'react-router-dom';
@@ -6,20 +6,30 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { api } from '../../convex/_generated/api';
 import { Layout } from './Layout';
 import { Login } from './pages/Login';
-import { Dashboard } from './pages/Dashboard';
-import { AddModel } from './pages/AddModel';
-import { CreateListing } from './pages/AddVehicle';
-import { GenerateListings } from './pages/GenerateListings';
-import { Players } from './pages/Players';
-import { Moderation } from './pages/Moderation';
-import { Audit } from './pages/Audit';
-import { Broadcast } from './pages/Broadcast';
-import { Announcements } from './pages/Announcements';
-import { Transactions } from './pages/Transactions';
-import { StorePurchases } from './pages/StorePurchases';
-import { Health } from './pages/Health';
-import { EmergencyListings } from './pages/EmergencyListings';
-import { Support } from './pages/Support';
+import { scheduleDeadline } from './lib/deadline';
+const Dashboard = lazy(() => import('./pages/Dashboard').then(module => ({ default: module.Dashboard })));
+const AddModel = lazy(() => import('./pages/AddModel').then(module => ({ default: module.AddModel })));
+const CreateListing = lazy(() => import('./pages/AddVehicle').then(module => ({ default: module.CreateListing })));
+const GenerateListings = lazy(() => import('./pages/GenerateListings').then(module => ({ default: module.GenerateListings })));
+const Players = lazy(() => import('./pages/Players').then(module => ({ default: module.Players })));
+const Moderation = lazy(() => import('./pages/Moderation').then(module => ({ default: module.Moderation })));
+const Audit = lazy(() => import('./pages/Audit').then(module => ({ default: module.Audit })));
+const Broadcast = lazy(() => import('./pages/Broadcast').then(module => ({ default: module.Broadcast })));
+const Announcements = lazy(() => import('./pages/Announcements').then(module => ({ default: module.Announcements })));
+const Transactions = lazy(() => import('./pages/Transactions').then(module => ({ default: module.Transactions })));
+const StorePurchases = lazy(() => import('./pages/StorePurchases').then(module => ({ default: module.StorePurchases })));
+const Health = lazy(() => import('./pages/Health').then(module => ({ default: module.Health })));
+const EmergencyListings = lazy(() => import('./pages/EmergencyListings').then(module => ({ default: module.EmergencyListings })));
+const SystemBuyer = lazy(() => import('./pages/SystemBuyer').then(module => ({ default: module.SystemBuyer })));
+const SystemSeller = lazy(() => import('./pages/SystemSeller').then(module => ({ default: module.SystemSeller })));
+const Auctions = lazy(() => import('./pages/Auctions').then(module => ({ default: module.Auctions })));
+const Support = lazy(() => import('./pages/Support').then(module => ({ default: module.Support })));
+const MobileRelease = lazy(() => import('./pages/MobileRelease').then(module => ({ default: module.MobileRelease })));
+const Brokerage = lazy(() => import('./pages/Brokerage').then(module => ({ default: module.Brokerage })));
+const TkChests = lazy(() => import('./pages/TkChests').then(module => ({ default: module.TkChests })));
+const TkCollectibles = lazy(() => import('./pages/TkCollectibles').then(module => ({ default: module.TkCollectibles })));
+const BattlePass = lazy(() => import('./pages/BattlePass').then(module => ({ default: module.BattlePass })));
+const ReleaseFeatures = lazy(() => import('./pages/ReleaseFeatures').then(module => ({ default: module.ReleaseFeatures })));
 
 export function App() {
   return (
@@ -53,9 +63,17 @@ function AdminGate() {
       .catch(() => undefined);
   }, [me?.id, me?.role, createLoginContextChallenge, saveLoginContext]);
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+    const refresh = () => setNow(Date.now());
+    refresh();
+    const cancel = access?.verifiedUntil ? scheduleDeadline(access.verifiedUntil, refresh) : () => {};
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      cancel();
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [access?.verifiedUntil]);
   if (me === undefined) return <Center>Profil kontrol ediliyor…</Center>;
   if (!me || me.role === 'player') return <NoAccess />;
   if (access === undefined) return <Center>Yönetici oturumu kontrol ediliyor…</Center>;
@@ -68,7 +86,14 @@ function AdminGate() {
       <Route element={<Layout />}>
         <Route path="/" element={<Dashboard />} />
         <Route path="/models/new" element={<AddModel />} />
+        <Route path="/tk-chests" element={<TkChests />} />
+        <Route path="/tk-collectibles" element={<TkCollectibles />} />
+        <Route path="/battle-pass" element={<BattlePass />} />
+        <Route path="/release-features" element={<ReleaseFeatures />} />
         <Route path="/listings/emergency" element={<EmergencyListings />} />
+        <Route path="/system-buyer" element={<SystemBuyer />} />
+        <Route path="/system-seller" element={<SystemSeller />} />
+        <Route path="/auctions" element={<Auctions />} />
         <Route path="/listings/new" element={<CreateListing />} />
         <Route path="/listings/generate" element={<GenerateListings />} />
         <Route path="/players" element={<Players />} />
@@ -81,6 +106,8 @@ function AdminGate() {
         <Route path="/broadcast" element={<Broadcast />} />
         <Route path="/audit" element={<Audit />} />
         <Route path="/health" element={<Health />} />
+        <Route path="/mobile-release" element={<MobileRelease />} />
+        <Route path="/brokerage" element={<Brokerage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

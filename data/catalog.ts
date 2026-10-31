@@ -1,5 +1,5 @@
-import { VehicleCategory, VehicleColor, VehicleFuel, VehicleTransmission } from '@/types/vehicle';
-import type { VehicleSilhouette } from '@/data/vehicleVisuals';
+import type { VehicleCategory, VehicleColor, VehicleFuel, VehicleTransmission } from '../types/vehicle';
+import type { VehicleSilhouette } from './vehicleVisuals';
 
 export type VehicleCatalogModel = {
   name: string;
@@ -35,6 +35,9 @@ const m = (
 ): VehicleCatalogModel => ({ model3d, name, category, silhouette, bodyType, defaultFuel, defaultTransmission, baseMarketValue, trims });
 
 export const vehicleCatalog: VehicleCatalogBrand[] = [
+  { name: 'Chevrol', models: [
+    m('chevrol-corvet-c7', 'Corvet C7', 'automobile', 'fastback', 'Coupe', 'Benzin', 'Otomatik', 17_750_000, []),
+  ]},
   // ————— Otomobil / SUV —————
   { name: 'Aurin', models: [ // Audi
     m('aurin-a4', 'A4', 'automobile', 'sedan', 'Sedan', 'Dizel', 'Otomatik', 2_950_000, ['Advanced', 'S-line']),
@@ -147,7 +150,7 @@ export const vehicleCatalog: VehicleCatalogBrand[] = [
     m('tovas-sahin', 'Sahin', 'automobile', 'sedan', 'Sedan', 'Benzin', 'Manuel', 300_000, ['S', 'SLX']),
   ]},
   // ————— Klasik / Koleksiyon —————
-  { name: 'Chevron', models: [ // Chevrolet (klasik)
+  { name: 'Chevrol', models: [ // Chevrolet (klasik)
     m('chevron-impalo-67', 'Impalo 1967', 'classic', 'classic', 'Klasik', 'Benzin', 'Otomatik', 4_000_000, ['SS', 'Custom']),
   ]},
   { name: 'Dodgo', models: [ // Dodge (klasik)
@@ -217,12 +220,71 @@ export const vehicleCatalog: VehicleCatalogBrand[] = [
   { name: 'Knauz', models: [ // Knaus
     m('knauz-boks-540', 'Boks 540', 'caravan', 'caravan', 'Motokaravan', 'Dizel', 'Otomatik', 4_200_000, ['Boxstar']),
   ]},
+  // Kullanıcının onayladığı 2026-10-21 Meshy model eşleştirmeleri.
+  { name: 'BMV', models: [
+    m('bmv-116i', '116i', 'automobile', 'hatchback', 'Hatchback', 'Benzin', 'Otomatik', 1_500_000, ['Standart']),
+    m('bmv-x5', 'X5', 'suv', 'suv', 'SUV', 'Dizel', 'Otomatik', 7_500_000, ['Standart']),
+  ]},
+  { name: 'Jaguor', models: [
+    m('jaguar-f-type', 'F-Type', 'automobile', 'fastback', 'Coupe', 'Benzin', 'Otomatik', 11_000_000, ['Standart']),
+    m('jaguar-x-type', 'X-Type', 'automobile', 'sedan', 'Sedan', 'Benzin', 'Otomatik', 1_100_000, ['Standart']),
+  ]},
+  { name: 'Pejo', models: [
+    m('pejo-rcz', 'RCZ', 'automobile', 'fastback', 'Coupe', 'Benzin', 'Otomatik', 1_600_000, ['Standart']),
+    m('pejo-408', '408', 'automobile', 'fastback', 'Coupe', 'Benzin', 'Otomatik', 2_600_000, ['Standart']),
+  ]},
+  { name: 'Cupro', models: [m('cupra-formentor', 'Formentor', 'suv', 'suv', 'SUV', 'Benzin', 'Otomatik', 3_300_000, ['Standart'])]},
+  { name: 'Alfa Romen', models: [m('alfa-romeo-giulietta', 'Giulietta', 'automobile', 'hatchback', 'Hatchback', 'Benzin', 'Otomatik', 1_500_000, ['Standart'])]},
+  { name: 'Forde', models: [m('forde-kuga', 'Kuga', 'suv', 'suv', 'SUV', 'Dizel', 'Otomatik', 2_500_000, ['Standart'])]},
+  { name: 'Lamborni', models: [m('lamborni-urus', 'Urus', 'suv', 'suv', 'SUV', 'Benzin', 'Otomatik', 48_000_000, ['Standart'])]},
+  { name: 'Suzuko', models: [m('suzuko-vitara', 'Vitara', 'suv', 'suv', 'SUV', 'Benzin', 'Otomatik', 1_800_000, ['Standart'])]},
+  { name: 'Volvi', models: [m('volvi-ex30', 'EX30', 'electric', 'suv', 'Elektrikli SUV', 'Elektrik', 'Otomatik', 2_400_000, ['Standart'])]},
+  { name: 'Volksberg', models: [m('volksberg-polo', 'Polo', 'automobile', 'hatchback', 'Hatchback', 'Benzin', 'Otomatik', 1_400_000, ['Standart'])]},
+  { name: 'Tesva', models: [
+    m('tesva-modul-s', 'Modul S', 'electric', 'sedan', 'Elektrikli Sedan', 'Elektrik', 'Otomatik', 5_000_000, ['Standart']),
+    m('tesva-cybertruck', 'Cybertruck', 'electric', 'suv', 'Elektrikli SUV', 'Elektrik', 'Otomatik', 9_000_000, ['Standart']),
+  ]},
+  { name: 'Toyoda', models: [m('toyoda-supra', 'Supra', 'automobile', 'fastback', 'Coupe', 'Benzin', 'Otomatik', 7_500_000, ['Standart'])]},
+  { name: 'Porşe', models: [
+    m('porse-taykan', 'Taykan', 'electric', 'sedan', 'Elektrikli Sedan', 'Elektrik', 'Otomatik', 9_500_000, ['Standart']),
+    m('porse-911', '911', 'automobile', 'fastback', 'Coupe', 'Benzin', 'Otomatik', 20_000_000, ['Standart']),
+  ]},
+  { name: 'Fiot', models: [m('fiot-uno', 'Uno', 'automobile', 'hatchback', 'Hatchback', 'Benzin', 'Manuel', 500_000, ['Standart'])]},
+  { name: 'BVD', models: [m('byd-atto-3', 'ATTO 3', 'electric', 'suv', 'Elektrikli SUV', 'Elektrik', 'Otomatik', 2_200_000, ['Standart'])]},
+  { name: 'Benley', models: [m('benley-continental-gt', 'Continental GT', 'automobile', 'fastback', 'Coupe', 'Benzin', 'Otomatik', 28_000_000, ['Standart'])]},
+  { name: 'Cherio', models: [m('chery-tiggo-7-pro', 'Tiggo 7 Pro', 'suv', 'suv', 'SUV', 'Benzin', 'Otomatik', 2_200_000, ['Standart'])]},
+  { name: 'Vespo', models: [m('vespo-primavera-150', 'Primavera 150', 'motorcycle', 'motorcycle', 'Motosiklet', 'Benzin', 'Otomatik', 350_000, ['Standart'])]},
+  { name: 'Honva', models: [m('honva-pcx-125', 'PCX 125', 'motorcycle', 'motorcycle', 'Motosiklet', 'Benzin', 'Otomatik', 250_000, ['Standart'])]},
+  { name: 'Yamaho', models: [m('yamaho-r125', 'R125', 'motorcycle', 'motorcycle', 'Sport', 'Benzin', 'Manuel', 350_000, ['Standart'])]},
+  { name: 'Kawasoo', models: [m('kawasoo-ninjo-zx10r', 'Ninjo ZX-10R', 'motorcycle', 'motorcycle', 'Sport', 'Benzin', 'Manuel', 1_800_000, ['Standart'])]},
+  { name: 'Dukati', models: [m('dukati-panigale-v4', 'Panigale V4', 'motorcycle', 'motorcycle', 'Sport', 'Benzin', 'Manuel', 2_000_000, ['Standart'])]},
+  { name: 'Benetto', models: [m('beneto-oceanis-46-1', 'Oceanis 46.1', 'marine', 'boat', 'Tekne', 'Dizel', 'Otomatik', 22_000_000, ['Standart'])]},
+  { name: 'Lagun', models: [m('lagun-42', '42', 'marine', 'boat', 'Tekne', 'Dizel', 'Otomatik', 25_000_000, ['Standart'])]},
+  { name: 'Klab Kar', models: [m('klab-kar-onward-4', 'Onward 4', 'commercial', 'atv', 'Golf Arabası', 'Elektrik', 'Otomatik', 650_000, ['Standart'])]},
 ];
+
+// Yeni Meshy modelleri mevcut marka satırlarına katılır; seçim ekranında aynı marka iki kez görünmez.
+for (let i = vehicleCatalog.length - 1; i >= 0; i -= 1) {
+  const first = vehicleCatalog.findIndex((brand) => brand.name === vehicleCatalog[i].name);
+  if (first !== i) {
+    vehicleCatalog[first].models.push(...vehicleCatalog[i].models);
+    vehicleCatalog.splice(i, 1);
+  }
+}
 
 // (brand, model) → glb slug. VehicleCanvas bununla 3D modeli çözer.
 const slugIndex = new Map<string, string>();
 for (const brand of vehicleCatalog) {
   for (const model of brand.models) slugIndex.set(`${brand.name}__${model.name}`, model.model3d);
+}
+// Önceki uygulama sürümlerinde kayıtlı marka adlarıyla araçların 3D görünümü korunur.
+const previousBrandNames: Record<string, string> = {
+  Jaguar: 'Jaguor', Cupra: 'Cupro', 'Alfa Romeo': 'Alfa Romen', BYD: 'BVD', Chery: 'Cherio',
+  Chevron: 'Chevrol', Beneto: 'Benetto',
+};
+for (const [previous, current] of Object.entries(previousBrandNames)) {
+  const brand = vehicleCatalog.find((row) => row.name === current);
+  for (const model of brand?.models ?? []) slugIndex.set(`${previous}__${model.name}`, model.model3d);
 }
 export function vehicleModelSlug(brand?: string, model?: string): string | undefined {
   if (!brand || !model) return undefined;

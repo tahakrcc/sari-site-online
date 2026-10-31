@@ -1,6 +1,7 @@
+import { mutation } from './functions';
 import { v } from 'convex/values';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
-import { mutation, query } from './_generated/server';
+import { query } from './_generated/server';
 import { currentPlayer, requirePlayer } from './lib/players';
 import { requireAdmin } from './lib/admin';
 import { checkRateLimit } from './lib/rateLimit';

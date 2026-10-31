@@ -5,10 +5,10 @@ export function useMyFavorites() {
   return usePaginatedQuery(api.watchlist.myFavoritesPaged, {}, { initialNumItems: 100 }).results;
 }
 
-export function useIsFavoriteListing(listingGameId?: string, knownState?: boolean) {
+export function useIsFavoriteListing(listingGameId?: string, knownState?: boolean, enabled = true) {
   const queriedState = useQuery(
     api.watchlist.isFavorite,
-    listingGameId && knownState === undefined ? { listingGameId } : 'skip',
+    enabled && listingGameId && knownState === undefined ? { listingGameId } : 'skip',
   );
   return knownState ?? queriedState ?? false;
 }

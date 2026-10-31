@@ -1,3 +1,4 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { errorMessage } from '@/lib/errors';
 import { runtimeLocaleTag } from "@/lib/runtimeLocale";
@@ -12,7 +13,7 @@ import { ActionButton } from "@/components/ui/ActionButton";
 import { MarketHeader } from "@/components/ui/MarketHeader";
 import { colors, spacing } from "@/constants/theme";
 import { formatPrice } from "@/data/mock";
-import { reviewTags } from "@/data/reputation";
+import { reviewTagsForRating, normalizeReviewTags } from "@/data/reputation";
 import { useMyReviewForTransaction, useMyTransaction, useReviewMutations } from "@/hooks/api";
 import { useVehicleById } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
@@ -66,7 +67,7 @@ export default function ReviewTransactionScreen() {
 
   if (!transaction || !vehicle || !otherParty || !eligible)
     return (
-      <View style={styles.screen}>
+      <ScreenSafeArea style={styles.screen}>
         <MarketHeader
           title="İşlem Değerlendirmesi"
           compact
@@ -77,7 +78,7 @@ export default function ReviewTransactionScreen() {
             Değerlendirilebilir işlem bulunamadı.
           </Text>
         </View>
-      </View>
+      </ScreenSafeArea>
     );
 
   const submit = async () => {
@@ -100,7 +101,7 @@ export default function ReviewTransactionScreen() {
 
   if (submitted || alreadyReviewed)
     return (
-      <View style={styles.screen}>
+      <ScreenSafeArea style={styles.screen}>
         <MarketHeader
           title="Değerlendirme Tamamlandı"
           compact
@@ -128,11 +129,11 @@ export default function ReviewTransactionScreen() {
             style={styles.returnButton}
           />
         </ScrollView>
-      </View>
+      </ScreenSafeArea>
     );
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader
         title="İşlem Değerlendirmesi"
         compact
@@ -180,7 +181,10 @@ export default function ReviewTransactionScreen() {
                 <Pressable
                   accessibilityLabel={`${value} yıldız ver`}
                   key={value}
-                  onPress={() => setRating(value)}
+                  onPress={() => {
+                    setRating(value);
+                    setTagIds((previous) => normalizeReviewTags(value, previous));
+                  }}
                   style={styles.starButton}
                 >
                   <Text
@@ -199,7 +203,7 @@ export default function ReviewTransactionScreen() {
           İşlem etiketleri <Text style={styles.optional}>(isteğe bağlı)</Text>
         </Text>
         <View style={styles.tags}>
-            {reviewTags.map((tag) => {
+            {reviewTagsForRating(rating).map((tag) => {
               const selected = tagIds.includes(tag.id);
               return (
                 <Pressable
@@ -251,7 +255,7 @@ export default function ReviewTransactionScreen() {
             style={styles.submitButton}
         />
       </GuideScrollView>
-    </View>
+    </ScreenSafeArea>
   );
 }
 

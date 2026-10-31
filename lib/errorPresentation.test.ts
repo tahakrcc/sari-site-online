@@ -7,6 +7,17 @@ import {
 } from './errorPresentation';
 
 describe('user-facing error presentation', () => {
+  test('explains brokerage balance failures without exposing the code', () => {
+    for (const raw of ['BROKERAGE_INSUFFICIENT_BALANCE', '[CONVEX M(brokerage:offer)] Server Error\nUncaught Error: BROKERAGE_INSUFFICIENT_BALANCE']) {
+      expect(userFacingErrorMessage(raw)).toContain('Bakiyen');
+      expect(sanitizeAlertMessage(raw)).not.toContain('BROKERAGE_');
+    }
+  });
+  test('explains brokerage cooldown without exposing the code', () => {
+    const raw = '[CONVEX M(brokerageSales:start)] Server Error\nUncaught Error: BROKERAGE_COOLDOWN';
+    expect(userFacingErrorMessage(raw)).toBe('Yeni alıcı aramadan önce kısa bir süre bekle.');
+    expect(sanitizeAlertMessage(raw)).not.toContain('BROKERAGE_');
+  });
   test('turns the production listing upload error into helpful Turkish copy', () => {
     const raw = '[CONVEX M(listings:generateUploadUrl)] [Request ID: bac1156725db2b1b] Server Error\nUncaught Error: Günlük fotoğraf yükleme sınırına ulaşıldı. Daha sonra tekrar deneyin.\n at handler (../convex/listings.ts:123:4)\nCalled by client';
 

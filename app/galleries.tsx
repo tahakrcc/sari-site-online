@@ -1,7 +1,7 @@
-import { runtimeLocaleTag } from '@/lib/runtimeLocale';
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 
 import { useSafeRouter } from '@/lib/navigation';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
@@ -11,6 +11,7 @@ import { MarketHeader } from '@/components/ui/MarketHeader';
 import { ScreenState } from '@/components/ui/ScreenState';
 import { colors, spacing } from '@/constants/theme';
 import { usePlayerGalleriesState, usePreviousGarageContestWinner } from '@/hooks/api';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 
 const themeStyle: Record<string, { bg: string; fg: string }> = {
   official: { bg: colors.brandBlue, fg: colors.surface },
@@ -20,25 +21,23 @@ const themeStyle: Record<string, { bg: string; fg: string }> = {
 
 export default function GalleriesScreen() {
   const router = useSafeRouter();
-  const galleryState = usePlayerGalleriesState();
-  const galleries = galleryState.items ?? [];
-  const champion = usePreviousGarageContestWinner();
   const [query, setQuery] = useState('');
-  const filtered = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase(runtimeLocaleTag());
-    if (!q) return galleries;
-    return galleries.filter((g) => `${g.name} ${g.ownerName} ${g.username} ${g.city}`.toLocaleLowerCase(runtimeLocaleTag()).includes(q));
-  }, [galleries, query]);
+  const debouncedQuery = useDebouncedValue(query, 250);
+  const galleryState = usePlayerGalleriesState(undefined, true, debouncedQuery);
+  const galleries = galleryState.items;
+  const champion = usePreviousGarageContestWinner();
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea keyboardAvoiding style={styles.screen}>
       <MarketHeader title="Galeriler" compact onBack={() => router.back()} />
       <View style={styles.searchBar}>
         <AppIcon name="search" size={17} color={colors.muted} />
         <TextInput accessibilityLabel="Galeri ara" value={query} onChangeText={setQuery} placeholder="Galeri, oyuncu veya şehir ara" placeholderTextColor={colors.subtle} style={styles.input} />
       </View>
       <FlatList
-        data={filtered}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+        data={galleries}
         keyExtractor={(gallery) => gallery.ownerId}
         contentContainerStyle={styles.content}
         initialNumToRender={10}
@@ -48,6 +47,9 @@ export default function GalleriesScreen() {
         onEndReachedThreshold={0.35}
         ListHeaderComponent={
           <View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Şehirler Galeri" onPress={() => router.push('/gallery/district')} style={styles.requestsButton}>
+            <AppIcon name="map" size={20} color={colors.brandBlue} /><View style={styles.requestsCopy}><Text style={styles.requestsTitle}>Şehirler Galeri</Text><Text style={styles.requestsSub}>İl seç, galerileri gez ve içeri gir</Text></View><AppIcon name="right" size={14} color={colors.subtle} />
+            </Pressable>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Galeri alım taleplerini gör"
@@ -61,7 +63,7 @@ export default function GalleriesScreen() {
               </View>
               <AppIcon name="right" size={14} color={colors.subtle} />
             </Pressable>
-            <Text style={styles.count}>{filtered.length} galeri</Text>
+            <Text style={styles.count}>{galleryState.canLoadMore || galleryState.isLoadingMore ? `${galleries.length} galeri yüklendi` : `${galleries.length} galeri`}</Text>
           </View>
         }
         renderItem={({ item: g }) => {
@@ -71,7 +73,7 @@ export default function GalleriesScreen() {
               <View style={[styles.logo, { backgroundColor: t.bg }]}><Text style={[styles.logoText, { color: t.fg }]}>{g.logoText ?? 'SA'}</Text></View>
               <View style={styles.copy}>
                 <View style={styles.nameRow}>{champion && g.ownerId === champion.winnerPlayerId ? <Text style={styles.champion}>♛</Text> : null}<Text style={styles.name}>{g.name}</Text>{g.verified ? <AppIcon name="verified" size={13} color={colors.success} /> : null}</View>
-                <Text style={styles.owner}>{g.ownerName} · @{g.username} · {g.city}</Text>
+                <Text style={styles.owner}>{g.city}</Text>
                 <Text style={styles.stats}>Tier {g.tier} · Güven {g.trustScore} · ★ {g.rating.toFixed(1)} · {g.followerCount} takipçi</Text>
               </View>
               <AppIcon name="right" size={15} color={colors.subtle} />
@@ -79,15 +81,15 @@ export default function GalleriesScreen() {
           );
         }}
         ListFooterComponent={galleryState.isLoadingMore ? <ScreenState kind="loading" compact title="Daha fazla galeri yükleniyor" description="Keşif listesi genişletiliyor." /> : null}
-        ListEmptyComponent={galleryState.isLoading ? <ScreenState kind="loading" compact title="Galeriler yükleniyor" description="Galeri profilleri hazırlanıyor." /> : <View style={styles.empty}><AppIcon name="shield" size={30} color={colors.subtle} /><Text style={styles.emptyTitle}>Galeri bulunamadı</Text><Text style={styles.emptyText}>Seviye 10 oyuncular galeri kurduğunda burada listelenir.</Text></View>}
+        ListEmptyComponent={galleryState.isLoading || galleryState.isLoadingMore ? <ScreenState kind="loading" compact title="Galeriler yükleniyor" description="Galeri profilleri hazırlanıyor." /> : <View style={styles.empty}><AppIcon name="shield" size={30} color={colors.subtle} /><Text style={styles.emptyTitle}>{galleryState.canLoadMore ? 'Diğer sonuçlar yüklenebilir' : 'Galeri bulunamadı'}</Text><Text style={styles.emptyText}>{query.trim() ? 'Başka bir isim veya şehir deneyin.' : 'Seviye 25 oyuncular galeri kurduğunda burada listelenir.'}</Text>{galleryState.canLoadMore ? <Pressable onPress={galleryState.loadMore}><Text style={styles.requestsTitle}>Daha fazla galeri ara</Text></Pressable> : null}</View>}
       />
-    </View>
+    </ScreenSafeArea>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  searchBar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, margin: spacing.lg, marginBottom: 0, paddingHorizontal: spacing.md, height: 46, borderWidth: 1, borderColor: '#BFC2C4', backgroundColor: colors.surface },
+  searchBar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, margin: spacing.lg, marginBottom: 0, paddingHorizontal: spacing.md, minHeight: 46, borderWidth: 1, borderColor: '#BFC2C4', backgroundColor: colors.surface },
   input: { flex: 1, height: '100%', color: colors.text, fontSize: 12 },
   content: { padding: spacing.lg, gap: spacing.sm, paddingBottom: spacing.xxxl },
   requestsButton: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, marginBottom: spacing.md, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 3, borderLeftColor: colors.brandBlue, backgroundColor: colors.surface },

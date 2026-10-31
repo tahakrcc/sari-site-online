@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   claimNavigation,
+  duplicateBackCount,
   isRouteActive,
   normalizeRoutePath,
   resetNavigationGateForTests,
@@ -21,6 +22,15 @@ describe('merkezi gezinme kuralları', () => {
     expect(resolveNavigationTarget({ pathname: '/offer/[id]', params: { id: 'SSO-42' } })).toMatchObject({
       pathname: '/offer/SSO-42',
       hasQueryParams: false,
+    });
+  });
+
+  it('eski teklif yolunu ve işlem kimlikli bildirim yolunu aynı ekrana yönlendirir', () => {
+    expect(resolveNavigationTarget('/offer/SSO-42')).toMatchObject({
+      pathname: '/offer/SSO-42', params: {}, hasQueryParams: false,
+    });
+    expect(resolveNavigationTarget('/offer/SSO-42?offerId=offer-9')).toMatchObject({
+      pathname: '/offer/SSO-42', params: { offerId: 'offer-9' }, hasQueryParams: true,
     });
   });
 
@@ -56,5 +66,20 @@ describe('merkezi gezinme kuralları', () => {
     expect(claimNavigation('/reviews', 1_000)).toBe(true);
     expect(claimNavigation('/reviews', 1_699)).toBe(false);
     expect(claimNavigation('/reviews', 1_700)).toBe(true);
+  });
+
+  it('üst üste biriken aynı ekranları tek geri hareketiyle aşar', () => {
+    const state = { index: 0, routes: [{ name: 'root', state: { index: 4, routes: [
+      { name: 'index' }, { name: 'tk-shop' }, { name: 'tk-shop' }, { name: 'tk-shop' }, { name: 'tk-shop' },
+    ] } }] };
+    expect(duplicateBackCount(state)).toBe(4);
+  });
+
+  it('farklı sandık parametrelerini aynı ekran kopyası saymaz', () => {
+    expect(duplicateBackCount({ index: 2, routes: [
+      { name: 'tk-shop' },
+      { name: 'tk-chest', params: { tier: 'city' } },
+      { name: 'tk-chest', params: { tier: 'garage' } },
+    ] })).toBe(1);
   });
 });

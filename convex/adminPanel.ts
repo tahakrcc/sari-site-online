@@ -1,11 +1,14 @@
+import { internalMutation, mutation } from './functions';
+import { readSystemMetrics, readDailyMetrics } from './lib/shardedMetrics';
+import { getSystemStats as readSystemStats } from './lib/systemStats';
 import { v } from 'convex/values';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
-import { internalAction, internalMutation, mutation, query, QueryCtx } from './_generated/server';
+import { internalAction, query, QueryCtx } from './_generated/server';
 import { invalidateSessions } from '@convex-dev/auth/server';
 import { internal } from './_generated/api';
 import { Doc, Id } from './_generated/dataModel';
 import { requireAdmin, requireOwner, recordAdminAction } from './lib/admin';
-import { incrementMarketCount, setListingStatus } from "./lib/aggregations";
+import { setListingStatus } from "./lib/aggregations";
 import { recordWeeklyActivity } from './lib/weeklyLeaderboard';
 import { levelFromXp, levelTitleFor, nextLevelXpFor, unlockedFramesForLevel, xpRequiredForLevel, MAX_PLAYER_LEVEL } from './lib/leveling';
 import { checkAchievements } from './lib/achievements';
@@ -18,6 +21,7 @@ import { recordOwnershipTransition } from './lib/vehicleOwnershipEvents';
 import { enqueuePlayerModerationJob } from './lib/playerModerationJobs';
 import { enqueueListingReportCleanup } from './lib/listingReportCleanup';
 import { insertNotification } from './lib/commonCounters';
+import { systemBuyoutPrice } from '../shared/systemBuyout';
 
 const fmt = (n: number) => new Intl.NumberFormat('tr-TR').format(n);
 const SCAN_LIMIT = 500;
@@ -65,7 +69,7 @@ const playerDetailValidator = v.union(v.null(), v.object({
   listings: v.array(v.object({ id: v.string(), title: v.string(), price: v.number() })),
   recentTransactions: v.array(v.object({
     id: v.id('transactions'), vehicleGameId: v.string(), price: v.number(), role: v.union(v.literal('buyer'), v.literal('seller')),
-    counterparty: v.string(), source: v.union(v.literal('listing'), v.literal('offer'), v.literal('direct'), v.literal('consignment'), v.literal('scrap'), v.literal('trade'), v.literal('admin_grant')), completedAt: v.number(),
+    counterparty: v.string(), source: v.union(v.literal('listing'), v.literal('offer'), v.literal('direct'), v.literal('consignment'), v.literal('scrap'), v.literal('quick_sale'), v.literal('trade'), v.literal('admin_grant'), v.literal('auction'), v.literal('brokerage')), completedAt: v.number(),
   })),
   storePurchases: v.array(v.object({
     id: v.id('storePurchases'), platform: v.union(v.literal('ios'), v.literal('android')), productId: v.string(),
@@ -105,16 +109,16 @@ export const overview = query({
 
     const now = Date.now();
     const dayAgo = now - 24 * 60 * 60 * 1000;
-    const metrics = await ctx.db.query('systemMetrics').withIndex('by_key', (q) => q.eq('key', 'global')).unique();
+    const metrics = await readSystemMetrics(ctx);
     const metricsReady = Boolean(metrics?.backfilledAt);
 
     // Hazır yol: hiçbir tam tarama yok. Toplamlar systemMetrics'ten, "bugün"
-    // rakamları dailyMetrics sayaçlarından, en zenginler by_balance indeksinden,
+    // rakamları eski günlük başlangıç + parçalı sayaçlardan, en zenginler by_balance indeksinden,
     // başarısız tamamlamalar sınırlı (100+) indeks okumasından gelir.
     if (metricsReady) {
       const todayKey = metricsDayKey(now);
       const [today, richestRows, failedFinalizations] = await Promise.all([
-        ctx.db.query('dailyMetrics').withIndex('by_dayKey', (q) => q.eq('dayKey', todayKey)).unique(),
+        readDailyMetrics(ctx, todayKey),
         ctx.db.query('players').withIndex('by_balance').order('desc').take(5),
         ctx.db.query('storePurchases').withIndex('by_serverFinalizationStatus', (q) => q.eq('serverFinalizationStatus', 'failed')).take(101),
       ]);
@@ -391,7 +395,7 @@ export const grantCash = mutation({
     await logAction(ctx, admin, { action: 'grant_cash', target, amount: applied, note: args.note });
     await insertNotification(ctx, {
       playerId: target._id,
-      type: 'system',
+      type: 'admin_balance',
       title: applied >= 0 ? 'Hesabına bakiye tanımlandı' : 'Hesabından bakiye düşüldü',
       message: `${applied >= 0 ? '+' : ''}${fmt(applied)} ₺ ${applied >= 0 ? 'eklendi' : 'düşüldü'}.${args.note ? ` Not: ${args.note}` : ''}`,
       read: false,
@@ -416,7 +420,7 @@ export const grantXp = mutation({
     await logAction(ctx, admin, { action: 'grant_xp', target, amount: args.amount, note: args.note });
     await insertNotification(ctx, {
       playerId: target._id,
-      type: 'system',
+      type: 'admin_xp',
       title: 'XP hediyesi',
       message: `+${fmt(args.amount)} XP hesabına eklendi. Seviye ${xpRes.level}.${args.note ? ` Not: ${args.note}` : ''}`,
       read: false,
@@ -446,18 +450,25 @@ export const deletePlayer = mutation({
     const now = Date.now();
     const tombstoneId = `deleted:${crypto.randomUUID()}`;
     await logAction(ctx, owner, { action: 'delete_player', target, detail: 'Kalıcı hesap silme sıraya alındı', note: reason });
+    const moderationOperationToken = crypto.randomUUID();
     await ctx.db.patch(target._id, {
       deletionRequestedAt: now,
       deletionDeadlineAt: now,
       accountStatus: 'deletion_pending',
       accountLifecycleToken: undefined,
-      moderationOperationToken: crypto.randomUUID(),
+      moderationOperationToken,
       pushTokens: undefined,
     });
     await ctx.db.insert('accountLifecycleEvents', { playerId: target._id, action: 'deletion_requested', occurredAt: now, deadlineAt: now });
+    const moderationJobId = await enqueuePlayerModerationJob(ctx, {
+      playerId: target._id,
+      kind: 'delete',
+      operationToken: moderationOperationToken,
+    });
     const jobId = await ctx.db.insert('accountDeletionJobs', {
       userId: target.userId,
       playerId: target._id,
+      moderationJobId,
       status: 'queued',
       createdAt: now,
       updatedAt: now,
@@ -483,7 +494,7 @@ export const setLevel = mutation({
     if (!target) throw new Error('Oyuncu bulunamadı.');
 
     const xp = xpRequiredForLevel(level);
-    const frames = unlockedFramesForLevel(level, target.role);
+    const frames = unlockedFramesForLevel(level, target.role, Boolean(target.gallery));
     await ctx.db.patch(target._id, {
       xp,
       level: levelFromXp(xp),
@@ -597,7 +608,7 @@ export const broadcastBatch = internalMutation({
       }
       await insertNotification(ctx, {
         playerId: target._id,
-        type: 'system',
+        type: 'admin_message',
         title: args.title,
         message: cash > 0 || xp > 0
           ? `${args.message}${cash > 0 ? ` · +${fmt(cash)} ₺` : ''}${xp > 0 ? ` · +${fmt(xp)} XP` : ''}`
@@ -689,7 +700,7 @@ export const removeListing = mutation({
       if (sellerDoc) {
          await insertNotification(ctx, {
             playerId: sellerDoc._id,
-            type: 'system',
+            type: 'listing_removed',
             title: 'İlanınız kaldırıldı',
             message: `${listing.brand} ${listing.model} ilanınız sistem yöneticisi tarafından kaldırıldı.${args.note ? ` Neden: ${args.note}`:''}`,
             read: false,
@@ -717,20 +728,23 @@ export const systemBuyListing = mutation({
     if (!vehicle) throw new Error('Araç bulunamadı.');
     const seller = await ctx.db.get(listing.sellerId as Id<"players">);
     if (!seller) throw new Error('Satıcı bulunamadı.');
+    const condition = await ctx.db.query('vehicleConditions').withIndex('by_vehicle', q => q.eq('vehicleGameId', vehicle.gameId)).unique();
+    const price = systemBuyoutPrice(vehicle.marketValue, condition);
+    if (!price) throw new Error('Bu aracın kondisyonu için sistem alım teklifi verilemiyor.');
 
     const now = Date.now();
 
     const xpRes = await applyXpAndPatch(ctx, seller, [{ reason: 'sale', label: 'Satış', amount: 50 }], {
-      balance: seller.balance + listing.price,
+      balance: seller.balance + price,
       saleCount: seller.saleCount + 1,
       successfulSaleCount: seller.successfulSaleCount + 1,
-      totalTradeVolume: seller.totalTradeVolume + listing.price,
-      totalProfit: seller.totalProfit + Math.max(0, listing.price - vehicle.marketValue),
+      totalTradeVolume: seller.totalTradeVolume + price,
+      totalProfit: seller.totalProfit + Math.max(0, price - vehicle.marketValue),
     });
     await recordWeeklyActivity(ctx, seller, {
       sales: 1,
-      profit: Math.max(0, listing.price - vehicle.marketValue),
-      volume: listing.price,
+      profit: Math.max(0, price - vehicle.marketValue),
+      volume: price,
       xp: xpRes.xp - seller.xp,
       trades: 1,
     }, now);
@@ -742,7 +756,7 @@ export const systemBuyListing = mutation({
       ownerId: 'system-market',
       ownerName: 'Sistem',
       acquiredAt: now,
-      acquiredPrice: listing.price,
+      acquiredPrice: price,
       source: 'admin',
     });
     await recordVehicleOwnershipChange(ctx, vehicle, {
@@ -754,12 +768,14 @@ export const systemBuyListing = mutation({
       ownerName: 'Sistem',
       ownershipSummaryVersion: 1,
       ownershipEventsVersion: 1,
-      lastSalePrice: listing.price,
+      lastSalePrice: price,
       ownershipHistory,
     });
     await recordVehicleOwnerTypeChange(ctx, vehicle.ownerType, 'system');
 
     await setListingStatus(ctx, listing._id, 'closed');
+    await rejectActiveOffers(ctx, listing.gameId, now);
+    await enqueueListingReportCleanup(ctx, listing.gameId);
 
     await insertTransactionWithMetrics(ctx, {
       listingGameId: listing.gameId,
@@ -770,7 +786,7 @@ export const systemBuyListing = mutation({
       sellerType: 'player',
       sellerId: seller._id,
       sellerName: seller.displayName,
-      price: listing.price,
+      price,
       source: 'listing',
       vehicleTitle: `${vehicle.brand} ${vehicle.model} ${vehicle.trim}`,
       vehicleBrand: vehicle.brand,
@@ -782,12 +798,12 @@ export const systemBuyListing = mutation({
       playerId: seller._id,
       type: 'sale',
       title: 'Aracınız satıldı!',
-      message: `${vehicle.brand} ${vehicle.model} aracınız Sistem Bayi tarafından ${fmt(listing.price)} ₺'ye satın alındı.`,
+      message: `${vehicle.brand} ${vehicle.model} aracınız Sistem Bayi tarafından ${fmt(price)} ₺'ye satın alındı.`,
       read: false,
       createdAt: now,
     });
 
-    await logAction(ctx, admin, { action: 'system_buy_listing', target: seller, amount: listing.price, detail: listing.gameId, note: args.note });
+    await logAction(ctx, admin, { action: 'system_buy_listing', target: seller, amount: price, detail: listing.gameId, note: args.note });
     return { success: true };
   }
 });
@@ -906,21 +922,6 @@ export const getSystemStats = query({
   returns: v.object({ totalScrapIncome: v.number(), totalScrapExpenses: v.number(), totalListingFees: v.number() }),
   handler: async (ctx) => {
     await requireAdmin(ctx);
-    const stats = await ctx.db
-      .query('systemStats')
-      .withIndex('by_type', (q) => q.eq('type', 'singleton'))
-      .unique();
-
-    if (stats) return {
-      totalScrapIncome: stats.totalScrapIncome,
-      totalScrapExpenses: stats.totalScrapExpenses,
-      totalListingFees: stats.totalListingFees,
-    };
-
-    return {
-      totalScrapIncome: 0,
-      totalScrapExpenses: 0,
-      totalListingFees: 0,
-    };
+    return await readSystemStats(ctx);
   }
 });

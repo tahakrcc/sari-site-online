@@ -38,6 +38,7 @@ describe('ana sayfa kategori özeti sayacı', () => {
 
     let summary = await t.query(api.listings.marketCategorySummary, {});
     expect(summary.total).toBe(3);
+    expect(await t.query(api.listings.activeCount, {})).toBe(3);
     expect(summary.categories.find((c) => c.category === 'automobile')?.count).toBe(2);
     expect(summary.categories.find((c) => c.category === 'motorcycle')?.count).toBe(1);
 
@@ -52,6 +53,19 @@ describe('ana sayfa kategori özeti sayacı', () => {
     summary = await t.query(api.listings.marketCategorySummary, {});
     expect(summary.categories.find((c) => c.category === 'motorcycle')).toBeUndefined();
     expect(summary.total).toBe(1);
+    expect(await t.query(api.listings.activeCount, {})).toBe(1);
+  });
+
+  test('listing count uses the global metric when legacy category totals lag behind', async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async ctx => {
+      await ctx.db.insert('marketCategoryCounts', { category: 'automobile', count: 100 });
+      await ctx.db.insert('systemMetrics', { key: 'global', activeListings: 6013,
+        totalPlayers: 0, totalAdmins: 0, totalGalleries: 0, totalVehicles: 0,
+        playerOwnedVehicles: 0, systemListings: 0, openReports: 0,
+        moneySupply: 0, transactionsTotal: 0, totalTradeVolume: 0, updatedAt: 0 });
+    });
+    expect(await t.query(api.listings.activeCount, {})).toBe(6013);
   });
 
   test('backfill kategori sayaçlarını marketAggregations\'tan yeniden kurar', async () => {

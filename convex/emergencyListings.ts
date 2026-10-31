@@ -1,10 +1,14 @@
+import { mutation, internalMutation } from './functions';
 import { v, type Infer } from 'convex/values';
-import { mutation, query, internalMutation, type MutationCtx } from './_generated/server';
+import { query, type MutationCtx } from './_generated/server';
+import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 import schema from './schema';
 import { internal } from './_generated/api';
 import type { Doc } from './_generated/dataModel';
 import { recordAdminAction, requireAdmin } from './lib/admin';
 import { requirePlayer } from './lib/players';
+import { checkRateLimit } from './lib/rateLimit';
+import { settleSale } from './lib/trade';
 import { createSystemListingFromModel } from './lib/systemGeneration';
 import { setListingStatus } from './lib/aggregations';
 import { toClientListing } from './lib/mappers';
@@ -13,12 +17,15 @@ import { notify } from './lib/notify';
 import { synthesizeCondition } from './lib/inspection';
 import { vehiclePartIds } from '../shared/vehicleParts';
 import { assertAmount } from './lib/validate';
+import { negotiationChoices } from '../shared/emergencyNegotiation';
 
 export const settingsValidator = v.object({
   enabled: v.boolean(), minIntervalMinutes: v.number(), maxIntervalMinutes: v.number(),
   dailyMaximum: v.number(), minDiscountPercent: v.number(), maxDiscountPercent: v.number(),
   declarationAccuracyPercent: v.number(), minValue: v.number(), maxValue: v.number(),
   brand: v.string(), category: v.string(), durationMinutes: v.number(), notifyPlayers: v.boolean(),
+  startTime: v.optional(v.string()), endTime: v.optional(v.string()),
+  modelId: v.optional(v.id('vehicleCatalog')),
 });
 const settingsResultValidator = settingsValidator.extend({
   nextRunAt: v.number(),
@@ -27,9 +34,10 @@ const settingsResultValidator = settingsValidator.extend({
   lastResult: v.optional(v.string()),
 });
 export const defaults = {
-  enabled: false, minIntervalMinutes: 20, maxIntervalMinutes: 90, dailyMaximum: 15,
-  minDiscountPercent: 5, maxDiscountPercent: 35, declarationAccuracyPercent: 70,
-  minValue: 1, maxValue: 5_000_000, brand: '', category: '', durationMinutes: 5, notifyPlayers: false,
+  enabled: false, minIntervalMinutes: 90, maxIntervalMinutes: 180, dailyMaximum: 4,
+  minDiscountPercent: 8, maxDiscountPercent: 25, declarationAccuracyPercent: 70,
+  minValue: 1, maxValue: 5_000_000, brand: '', category: '', durationMinutes: 3, notifyPlayers: false,
+  startTime: '', endTime: '',
 };
 export const conditionValidator = v.object({
   enginePercent: v.number(), transmissionPercent: v.number(), bodyPercent: v.number(), overallPercent: v.number(),
@@ -59,10 +67,23 @@ function validateSettings(s: Infer<typeof settingsValidator>) {
   if (s.minValue > s.maxValue) throw new Error('Minimum değer maksimum değerden büyük olamaz.');
   range(s.durationMinutes, 1, 1440, 'Yayın süresi');
   if (s.brand.length > 100 || s.category.length > 100) throw new Error('Araç filtresi çok uzun.');
+  const startTime = s.startTime ?? '', endTime = s.endTime ?? '';
+  if (Boolean(startTime) !== Boolean(endTime)) throw new Error('Yayın saati için başlangıç ve bitiş birlikte girilmelidir.');
+  if (startTime && (!/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(endTime) || startTime === endTime)) {
+    throw new Error('Yayın saatleri HH:MM biçiminde ve birbirinden farklı olmalıdır.');
+  }
 }
 const nextRun = (s: Infer<typeof settingsValidator>, now: number) => now + (s.minIntervalMinutes + Math.random() * (s.maxIntervalMinutes - s.minIntervalMinutes)) * 60_000;
 // Türkiye oyun günü (UTC+3), sunucu/istemci saat diliminden bağımsız.
 const dayKey = (now: number) => new Date(now + 3 * 3600_000).toISOString().slice(0, 10);
+function withinPublishingHours(now: number, startTime?: string, endTime?: string) {
+  if (!startTime || !endTime) return true;
+  const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+  const local = new Date(now + 3 * 3600_000);
+  const current = local.getUTCHours() * 60 + local.getUTCMinutes();
+  const start = minutes(startTime), end = minutes(endTime);
+  return start < end ? current >= start && current < end : current >= start || current < end;
+}
 
 export const getSettings = query({
   args: {},
@@ -85,6 +106,9 @@ export const getSettings = query({
       category: row.category,
       durationMinutes: row.durationMinutes,
       notifyPlayers: row.notifyPlayers,
+      startTime: row.startTime ?? '',
+      endTime: row.endTime ?? '',
+      modelId: row.modelId,
       nextRunAt: row.nextRunAt,
       dayKey: row.dayKey,
       generatedToday: row.generatedToday,
@@ -96,9 +120,15 @@ export const saveSettings = mutation({
   args: { settings: settingsValidator }, returns: v.null(),
   handler: async (ctx, { settings }) => {
     const admin = await requireAdmin(ctx); validateSettings(settings);
+    if (settings.modelId) {
+      const model = await ctx.db.get(settings.modelId);
+      if (!model || !settings.brand || model.brand !== settings.brand || (settings.category && model.category !== settings.category)) {
+        throw new Error('Seçilen model marka ve kategori filtresiyle eşleşmiyor.');
+      }
+    }
     const previous = await ctx.db.query('emergencySettings').withIndex('by_key', q => q.eq('key', 'default')).unique();
     const now = Date.now();
-    const values = { ...settings, nextRunAt: nextRun(settings, now) };
+    const values = { ...settings, startTime: settings.startTime ?? '', endTime: settings.endTime ?? '', nextRunAt: nextRun(settings, now) };
     if (previous) await ctx.db.patch(previous._id, values);
     else await ctx.db.insert('emergencySettings', { key: 'default', ...values, dayKey: dayKey(now), generatedToday: 0 });
     await recordAdminAction(ctx, admin, {
@@ -162,8 +192,23 @@ export const active = query({
   args: {}, returns: v.array(clientListingValidator),
   handler: async ctx => {
     const now = Date.now();
-    const rows = await ctx.db.query('listings').withIndex('by_kind_and_status', q => q.eq('kind', 'emergency').eq('status', 'active')).order('desc').take(100);
+    // Ana sayfa ve kısayol yalnızca önizleme gösterir; tam liste activePaged ile sayfalanır.
+    const rows = await ctx.db.query('listings').withIndex('by_kind_status_emergencyEndsAt', q => q
+      .eq('kind', 'emergency').eq('status', 'active').gt('emergencyEndsAt', now)).take(4);
     return Promise.all(rows.filter(row => (row.emergencyStartsAt ?? Infinity) <= now && (row.emergencyEndsAt ?? 0) > now && row.emergencyState === 'active').map(row => toClientListing(ctx, row)));
+  },
+});
+
+export const activePaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(clientListingValidator),
+  handler: async (ctx, { paginationOpts }) => {
+    const now = Date.now();
+    const result = await ctx.db.query('listings').withIndex('by_kind_status_emergencyEndsAt', q => q
+      .eq('kind', 'emergency').eq('status', 'active').gt('emergencyEndsAt', now))
+      .paginate(paginationOpts);
+    const page = await Promise.all(result.page.map(row => toClientListing(ctx, row)));
+    return { ...result, page };
   },
 });
 export const actualCondition = query({
@@ -176,6 +221,100 @@ export const actualCondition = query({
     const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', listing.vehicleGameId)).unique();
     if (!vehicle || vehicle.ownerId !== player._id) return null;
     return ctx.db.query('vehicleConditions').withIndex('by_vehicle', q => q.eq('vehicleGameId', listing.vehicleGameId)).unique();
+  },
+});
+const negotiationValidator = v.union(v.null(), schema.doc('emergencyNegotiations'));
+export const myNegotiation = query({
+  args: { listingGameId: v.string() }, returns: negotiationValidator,
+  handler: async (ctx, { listingGameId }) => {
+    const buyer = await requirePlayer(ctx);
+    return ctx.db.query('emergencyNegotiations')
+      .withIndex('by_listing_buyer', q => q.eq('listingGameId', listingGameId).eq('buyerId', buyer._id)).unique();
+  },
+});
+export const negotiate = mutation({
+  args: { listingGameId: v.string(), risk: v.union(v.literal('modest'), v.literal('bold'), v.literal('five'), v.literal('ten'), v.literal('fifteen')) },
+  returns: schema.doc('emergencyNegotiations'),
+  handler: async (ctx, { listingGameId, risk }) => {
+    const buyer = await requirePlayer(ctx);
+    await checkRateLimit(ctx, buyer._id, 'emergencyNegotiation', 5, 60_000);
+    const listing = await ctx.db.query('listings').withIndex('by_gameId', q => q.eq('gameId', listingGameId)).unique();
+    const now = Date.now();
+    if (!listing || listing.kind !== 'emergency' || listing.status !== 'active' || listing.emergencyState !== 'active'
+      || now < (listing.emergencyStartsAt ?? Infinity) || now >= (listing.emergencyEndsAt ?? 0)) {
+      throw new Error('Fırsat ilanı artık aktif değil.');
+    }
+    const existing = await ctx.db.query('emergencyNegotiations')
+      .withIndex('by_listing_buyer', q => q.eq('listingGameId', listingGameId).eq('buyerId', buyer._id)).unique();
+    if (existing) throw new Error('Bu fırsatta tek pazarlık hakkını kullandın.');
+    const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', listing.vehicleGameId)).unique();
+    if (!vehicle || vehicle.ownerType !== 'system' || vehicle.ownerId !== listing.sellerId) throw new Error('Araç artık satışta değil.');
+    const choice = negotiationChoices[risk];
+    if (risk === 'modest' || risk === 'bold') {
+      // Installed clients only understand an immediate yes/no result. Keep their
+      // response contract until an app release moves them to the new choices.
+      const discountedPrice = Math.round(listing.price * (1 - choice.percent / 100));
+      const accepted = discountedPrice >= Math.ceil(vehicle.marketValue * 0.65) && Math.random() < choice.chance;
+      const id = await ctx.db.insert('emergencyNegotiations', {
+        listingGameId, buyerId: buyer._id, requestedDiscountPercent: choice.percent,
+        accepted, price: accepted ? discountedPrice : listing.price, createdAt: now,
+      });
+      return (await ctx.db.get(id))!;
+    }
+    // Never start a negotiation that might finish after this listing expires.
+    if (now + (choice.maxSeconds + 1) * 1000 >= (listing.emergencyEndsAt ?? 0)) {
+      throw new Error('Pazarlık için ilanda yeterli süre kalmadı.');
+    }
+    const delaySeconds = choice.minSeconds + Math.floor(Math.random() * (choice.maxSeconds - choice.minSeconds + 1));
+    const resolvesAt = now + delaySeconds * 1000;
+    const id = await ctx.db.insert('emergencyNegotiations', {
+      listingGameId, buyerId: buyer._id, requestedDiscountPercent: choice.percent,
+      accepted: false, price: listing.price, status: 'pending', resolvesAt, createdAt: now,
+    });
+    await ctx.scheduler.runAt(resolvesAt, internal.emergencyListings.resolveNegotiation, { negotiationId: id });
+    return (await ctx.db.get(id))!;
+  },
+});
+export const resolveNegotiation = internalMutation({
+  args: { negotiationId: v.id('emergencyNegotiations') }, returns: v.null(),
+  handler: async (ctx, { negotiationId }) => {
+    const negotiation = await ctx.db.get(negotiationId);
+    if (!negotiation || negotiation.status !== 'pending') return null;
+    const now = Date.now();
+    if (now < (negotiation.resolvesAt ?? Infinity)) return null;
+    const listing = await ctx.db.query('listings').withIndex('by_gameId', q => q.eq('gameId', negotiation.listingGameId)).unique();
+    const vehicle = listing ? await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', listing.vehicleGameId)).unique() : null;
+    if (!listing || listing.kind !== 'emergency' || listing.status !== 'active' || listing.emergencyState !== 'active'
+      || now < (listing.emergencyStartsAt ?? Infinity) || now >= (listing.emergencyEndsAt ?? 0)
+      || !vehicle || vehicle.ownerType !== 'system' || vehicle.ownerId !== listing.sellerId) {
+      await ctx.db.patch(negotiationId, { status: 'unavailable', accepted: false, resolvedAt: now });
+      return null;
+    }
+    const choice = Object.values(negotiationChoices).find(item => item.percent === negotiation.requestedDiscountPercent);
+    const discountedPrice = Math.round(listing.price * (1 - negotiation.requestedDiscountPercent / 100));
+    const accepted = Boolean(choice && discountedPrice >= Math.ceil(vehicle.marketValue * 0.65)
+      && discountedPrice < listing.price && Math.random() < choice.chance);
+    await ctx.db.patch(negotiationId, {
+      status: accepted ? 'accepted' : 'rejected', accepted,
+      price: accepted ? discountedPrice : listing.price, resolvedAt: now,
+    });
+    return null;
+  },
+});
+export const purchaseNegotiated = mutation({
+  args: { listingGameId: v.string() }, returns: v.object({ vehicleGameId: v.string(), price: v.number() }),
+  handler: async (ctx, { listingGameId }) => {
+    const buyer = await requirePlayer(ctx);
+    await checkRateLimit(ctx, buyer._id, 'purchaseNegotiated', 30, 60_000);
+    const listing = await ctx.db.query('listings').withIndex('by_gameId', q => q.eq('gameId', listingGameId)).unique();
+    const negotiation = await ctx.db.query('emergencyNegotiations')
+      .withIndex('by_listing_buyer', q => q.eq('listingGameId', listingGameId).eq('buyerId', buyer._id)).unique();
+    if (!listing || !negotiation?.accepted || (negotiation.status !== undefined && negotiation.status !== 'accepted')) throw new Error('Geçerli bir indirimli teklif bulunamadı.');
+    const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', listing.vehicleGameId)).unique();
+    if (!vehicle) throw new Error('Araç bulunamadı.');
+    if (negotiation.price < Math.ceil(vehicle.marketValue * 0.65)) throw new Error('Pazarlık fiyatı artık geçerli değil.');
+    await settleSale(ctx, { buyer, listing, vehicle, price: negotiation.price, source: 'listing' });
+    return { vehicleGameId: vehicle.gameId, price: negotiation.price };
   },
 });
 export const publish = internalMutation({
@@ -207,6 +346,31 @@ export const expire = internalMutation({
     return null;
   },
 });
+const EXPIRED_BATCH_SIZE = 25;
+const EXPIRY_SWEEP_GRACE_MS = 30_000;
+
+async function closeExpiredBatch(ctx: MutationCtx, now: number) {
+  const expired = await ctx.db.query('listings')
+    .withIndex('by_kind_status_emergencyEndsAt', q => q
+      .eq('kind', 'emergency').eq('status', 'active').lte('emergencyEndsAt', now - EXPIRY_SWEEP_GRACE_MS))
+    .take(EXPIRED_BATCH_SIZE);
+  for (const row of expired) {
+    if (row.emergencyState !== 'sold') await ctx.db.patch(row._id, { emergencyState: 'expired' });
+    await setListingStatus(ctx, row._id, 'closed');
+  }
+  if (expired.length === EXPIRED_BATCH_SIZE) {
+    await ctx.scheduler.runAfter(0, internal.emergencyListings.sweepExpired, {});
+  }
+}
+
+export const sweepExpired = internalMutation({
+  args: {}, returns: v.null(),
+  handler: async ctx => {
+    await closeExpiredBatch(ctx, Date.now());
+    return null;
+  },
+});
+
 export const tick = internalMutation({
   args: {}, returns: v.null(),
   handler: async ctx => {
@@ -216,26 +380,28 @@ export const tick = internalMutation({
     // saat-argümanı geçip her istemcide eşzamanlı cache-miss (thundering herd)
     // yaratmaya gerek kalmaz. Üretim ayarlarından bağımsız çalışır (devre dışıyken
     // bile mevcut aktifler süresi dolunca kapanmalı).
-    const activeEmergencies = await ctx.db
-      .query('listings')
-      .withIndex('by_kind_and_status', q => q.eq('kind', 'emergency').eq('status', 'active'))
-      .take(200);
-    for (const row of activeEmergencies) {
-      if (row.emergencyState !== 'sold' && (row.emergencyEndsAt ?? 0) <= now) {
-        await ctx.db.patch(row._id, { emergencyState: 'expired' });
-        await setListingStatus(ctx, row._id, 'closed');
-      }
-    }
+    await closeExpiredBatch(ctx, now);
     const s = await ctx.db.query('emergencySettings').withIndex('by_key', q => q.eq('key', 'default')).unique();
     if (!s?.enabled || now < s.nextRunAt) return null;
+    // Saat sınırı yalnızca yeni otomatik ilanları etkiler; mevcut ilanlar kendi süresinde kapanır.
+    if (!withinPublishingHours(now, s.startTime, s.endTime)) return null;
     const today = dayKey(now), count = s.dayKey === today ? s.generatedToday : 0;
     await ctx.db.patch(s._id, { nextRunAt: nextRun(s, now), dayKey: today, generatedToday: count });
     if (count >= s.dailyMaximum) { await ctx.db.patch(s._id, { lastResult: 'Günlük limite ulaşıldı.' }); return null; }
+    const liveAuction = await ctx.db.query('auctions').withIndex('by_status_endsAt', q => q.eq('status', 'live')).first();
+    const upcomingAuction = await ctx.db.query('auctions').withIndex('by_status_startsAt', q => q.eq('status', 'scheduled').lte('startsAt', now + (s.durationMinutes + 30) * 60_000)).first();
+    if (liveAuction || upcomingAuction) {
+      await ctx.db.patch(s._id, { nextRunAt: now + 30 * 60_000, lastResult: 'Açık artırmayla çakışmamak için ertelendi.' });
+      return null;
+    }
     // Katalog yönetimi küçük ve sınırlı; 1000 modelin üzeri için sayfalı havuz gerekir.
-    const models = s.brand
+    const models = s.modelId
+      ? [await ctx.db.get(s.modelId)].filter((model): model is NonNullable<typeof model> => model !== null)
+      : s.brand
       ? await ctx.db.query('vehicleCatalog').withIndex('by_brand', q => q.eq('brand', s.brand)).take(1000)
       : await ctx.db.query('vehicleCatalog').take(1000);
     const choices = models.flatMap(model => {
+      if (s.brand && model.brand !== s.brand) return [];
       if (s.category && model.category !== s.category) return [];
       const years = model.yearsData?.length ? model.yearsData : [{ year: new Date(now).getUTCFullYear(), marketValue: model.baseMarketValue }];
       return years.filter(y => Number.isFinite(y.marketValue) && y.marketValue >= s.minValue && y.marketValue <= s.maxValue).map(y => ({ model, ...y }));

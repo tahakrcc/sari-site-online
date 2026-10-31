@@ -93,7 +93,7 @@ async function insertListing(
 }
 
 describe('galeri bilgisinin ilana denormalizasyonu', () => {
-  it('galeri ve kişisel ilan haklarını seçilen yayın biçimine göre ayrı sayar', async () => {
+  it('eski istemcinin galerisiz seçimi galeri kotasını aşamaz', async () => {
     const t = convexTest(schema, modules);
     const seller = await createPlayer(t, 'HakTesti', { level: 20, gallery: { name: 'Hak Galeri' } });
     await insertListing(t, seller.playerId, 'gallery-right-1', { listedByGalleryId: seller.playerId, galleryName: 'Hak Galeri' });
@@ -103,8 +103,81 @@ describe('galeri bilgisinin ilana denormalizasyonu', () => {
     const galleryPreview = await seller.client.query(api.listings.feePreview, { price: 1_000_000, withGallery: true });
     const personalPreview = await seller.client.query(api.listings.feePreview, { price: 1_000_000, withGallery: false });
 
-    expect(galleryPreview).toMatchObject({ isGallery: true, usesGalleryQuota: true, activeCount: 2 });
-    expect(personalPreview).toMatchObject({ isGallery: true, usesGalleryQuota: false, activeCount: 1 });
+    expect(galleryPreview).toMatchObject({ isGallery: true, usesGalleryQuota: true, activeCount: 3 });
+    expect(personalPreview).toMatchObject({ isGallery: true, usesGalleryQuota: true, activeCount: 3 });
+  });
+
+  it('kuruluş 30 seviye, 50 satış ve 5 milyon gerektirir; mevcut galeriyi korur', async () => {
+    const t = convexTest(schema, modules);
+    const seller = await createPlayer(t, 'Kurulus', { level: 29 });
+    const args = { name: 'Yeni Garaj', description: '', theme: 'classic' };
+    await expect(seller.client.mutation(api.players.createGallery, args)).rejects.toThrow('Seviye 30');
+    expect((await t.run((ctx) => ctx.db.get(seller.playerId)))!.balance).toBe(50_000_000);
+    await t.run((ctx) => ctx.db.patch(seller.playerId, { level: 30, successfulSaleCount: 49 }));
+    await expect(seller.client.mutation(api.players.createGallery, args)).rejects.toThrow('50 tamamlanmış satış');
+    await t.run((ctx) => ctx.db.patch(seller.playerId, { successfulSaleCount: 50, balance: 4_999_999 }));
+    await expect(seller.client.mutation(api.players.createGallery, args)).rejects.toThrow('5.000.000');
+    expect((await t.run(ctx => ctx.db.get(seller.playerId)))!.gallery).toBeUndefined();
+    expect((await t.run(ctx => ctx.db.get(seller.playerId)))!.balance).toBe(4_999_999);
+    await t.run((ctx) => ctx.db.patch(seller.playerId, { balance: 5_000_000 }));
+    await seller.client.mutation(api.players.createGallery, args);
+    expect((await t.run((ctx) => ctx.db.get(seller.playerId)))!.gallery?.name).toBe('Yeni Garaj');
+    await t.run((ctx) => ctx.db.patch(seller.playerId, { level: 10, successfulSaleCount: 0, balance: 0 }));
+    const balance = (await t.run((ctx) => ctx.db.get(seller.playerId)))!.balance;
+    await seller.client.mutation(api.players.createGallery, args);
+    expect((await t.run((ctx) => ctx.db.get(seller.playerId)))!.balance).toBe(balance);
+    await seller.client.mutation(api.players.updateGallery, { ...args, name: 'Korunan Garaj' });
+    expect((await t.run((ctx) => ctx.db.get(seller.playerId)))!.gallery?.name).toBe('Korunan Garaj');
+    await expect(seller.client.mutation(api.garageContest.join, {})).rejects.toThrow('Seviye 25');
+  });
+
+  it('aktif bireysel ilanı garaja taşır; kapalı kaydı ve konsinye sahibini korur', async () => {
+    const t = convexTest(schema, modules);
+    const seller = await createPlayer(t, 'Donusum', { level: 30 });
+    await t.run(ctx => ctx.db.patch(seller.playerId, { successfulSaleCount: 50 }));
+    const activeId = await insertListing(t, seller.playerId, 'active-before-gallery', { hideGallery: true, sellerStatsCounted: true });
+    const closedId = await insertListing(t, seller.playerId, 'closed-before-gallery', { status: 'closed', sellerName: 'Eski İsim' });
+    await t.run((ctx) => ctx.db.insert('listingSellerStats', {
+      sellerId: seller.playerId, activePersonalCount: 1, activeGalleryCount: 0,
+      activeConsignmentCount: 0, updatedAt: Date.now(),
+    }));
+    await seller.client.mutation(api.players.createGallery, { name: 'Yeni Garaj', description: '', theme: 'classic' });
+    await t.run(async (ctx) => {
+      expect(await ctx.db.get(activeId)).toMatchObject({ sellerId: seller.playerId, listedByGalleryId: seller.playerId, sellerName: 'Yeni Garaj', galleryName: 'Yeni Garaj' });
+      expect((await ctx.db.get(activeId))!.hideGallery).toBeUndefined();
+      expect(await ctx.db.get(closedId)).toMatchObject({ sellerName: 'Eski İsim', status: 'closed' });
+      expect(await ctx.db.query('listingSellerStats').withIndex('by_seller', q => q.eq('sellerId', seller.playerId)).unique()).toMatchObject({ activePersonalCount: 0, activeGalleryCount: 1 });
+    });
+    const owner = await createPlayer(t, 'KonsinyeSahibi', { level: 25, gallery: { name: 'Sahip Garaji' } });
+    const consignment = await insertListing(t, seller.playerId, 'consigned', { consignedById: owner.playerId, listedByGalleryId: seller.playerId });
+    await t.mutation(internal.migrations.backfillListingGalleryFields.run, {});
+    expect(await t.run(ctx => ctx.db.get(consignment))).toMatchObject({ consignedById: owner.playerId, listedByGalleryId: seller.playerId, galleryName: 'Yeni Garaj' });
+    expect(await t.run(ctx => ctx.db.get(closedId))).toMatchObject({ sellerName: 'Eski İsim' });
+    expect((await t.mutation(internal.migrations.backfillListingGalleryFields.run, {})).updated).toBe(0);
+  });
+
+  it('galeri sahibi false gönderse de ilan galeri kimliği ve kotasıyla açılır', async () => {
+    const t = convexTest(schema, modules);
+    const seller = await createPlayer(t, 'Zorunlu', { level: 10, gallery: { name: 'Zorunlu Garaj' } });
+    const storageId = await t.run(async ctx => {
+      await ctx.db.insert('vehicles', {
+        gameId: 'gallery-publish-car', brand: 'Test', model: 'Car', trim: 'Base', year: 2026, mileage: 0,
+        color: 'black', colorName: 'Siyah', fuel: 'Benzin', transmission: 'Otomatik', marketValue: 100_000,
+        lastSalePrice: 100_000, rarity: 'standard', ownerType: 'player', ownerId: seller.playerId,
+        ownerName: 'Zorunlu', ownershipHistory: [], createdAt: 1,
+      });
+      const id = await ctx.storage.store(new Blob(['verified'], { type: 'image/jpeg' }));
+      await ctx.db.insert('listingMediaUploads', { playerId: seller.playerId, storageId: id, contentType: 'image/jpeg', size: 8, createdAt: Date.now() });
+      return id;
+    });
+    const gameId = await seller.client.mutation(api.listings.create, {
+      vehicleGameId: 'gallery-publish-car', price: 100_000, location: 'İstanbul', mediaStorageIds: [storageId], withGallery: false,
+    });
+    const listing = await t.run(ctx => ctx.db.query('listings').withIndex('by_gameId', q => q.eq('gameId', gameId)).unique());
+    expect(listing).toMatchObject({ sellerName: 'Zorunlu Garaj', galleryName: 'Zorunlu Garaj', listedByGalleryId: seller.playerId });
+    expect(listing!.hideGallery).toBeUndefined();
+    const preview = await seller.client.query(api.listings.feePreview, { withGallery: false });
+    expect(preview).toMatchObject({ usesGalleryQuota: true, activeCount: 1 });
   });
 
   it('liste sorgusu galeri bilgisini ilandan okur, satıcı belgesinden değil', async () => {
@@ -173,9 +246,9 @@ describe('galeri bilgisinin ilana denormalizasyonu', () => {
     expect(listings[0].galleryPlateText).toBe('34 BB');
   });
 
-  it('seviye atlayıp tier değiştiğinde aktif ilanların tier alanı tazelenir', async () => {
+  it('oyuncu seviyesi yükselirken galeri ticari tierı korunur', async () => {
     const t = convexTest(schema, modules);
-    // Seviye 14 → tier 1. Yeterli XP verildiğinde Sv15'i geçer ve tier 2 olur.
+    // Eski galeri hakları XP güncellemesinden önce yakalanır.
     const seller = await createPlayer(t, 'Yukselen', { level: 14, gallery: { name: 'Yükselen Galeri' } });
     await insertListing(t, seller.playerId, 'listing-tier', { galleryName: 'Yükselen Galeri', galleryTier: 1 });
 
@@ -192,8 +265,9 @@ describe('galeri bilgisinin ilana denormalizasyonu', () => {
     });
     const player = await t.run((ctx) => ctx.db.get(seller.playerId));
     expect(player!.level).toBeGreaterThanOrEqual(15);
-    expect(updated!.galleryTier).toBe(galleryTier(player!.level));
-    expect(updated!.galleryTier).toBeGreaterThan(1);
+    expect(updated!.galleryTier).toBe(galleryTier(player!));
+    expect(updated!.galleryTier).toBe(1);
+    expect(player!.gallery!.earnedTierFloor).toBe(1);
     expect(admin.playerId).toBeDefined();
   });
 

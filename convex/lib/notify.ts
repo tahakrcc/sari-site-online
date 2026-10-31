@@ -12,6 +12,8 @@ type NotifyArgs = {
   vehicleGameId?: string;
   // false ise yalnızca uygulama içi bildirim oluşturulur, push gönderilmez.
   push?: boolean;
+  // false ise uygulama içi kayıt oluşturulmaz; yalnızca push gönderilebilir.
+  inApp?: boolean;
   data?: Record<string, string | number | boolean | null>;
   now?: number;
 };
@@ -21,7 +23,7 @@ type NotifyArgs = {
 // bloklamaz (scheduler ile ayrı çalışır) ve hatası işlemi geri almaz.
 export async function notify(ctx: MutationCtx, args: NotifyArgs) {
   const now = args.now ?? Date.now();
-  await insertNotification(ctx, {
+  const notificationId = args.inApp === false ? null : await insertNotification(ctx, {
     playerId: args.playerId,
     listingGameId: args.listingGameId,
     vehicleGameId: args.vehicleGameId,
@@ -36,7 +38,7 @@ export async function notify(ctx: MutationCtx, args: NotifyArgs) {
   const registrations = await ctx.db.query('pushTokenRegistrations').withIndex('by_player', (q) => q.eq('playerId', args.playerId)).take(100);
   const tokens = registrations.map((registration) => registration.token);
   if (tokens.length === 0) return;
-  const data: Record<string, string | number | boolean | null> = { type: args.type, ...(args.data ?? {}) };
+  const data: Record<string, string | number | boolean | null> = { type: args.type, ...(args.data ?? {}), notificationId };
   if (args.listingGameId) data.listingGameId = args.listingGameId;
   if (args.vehicleGameId) data.vehicleGameId = args.vehicleGameId;
   await ctx.scheduler.runAfter(0, internal.push.deliver, {

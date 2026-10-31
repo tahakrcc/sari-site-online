@@ -1,0 +1,32 @@
+import React from 'react';
+import { readFileSync } from 'node:fs';
+import { beforeEach, expect, it, vi } from 'vitest';
+const state = vi.hoisted(() => ({ role: 'player', directory: vi.fn() }));
+vi.mock('react', async () => ({ ...await vi.importActual('react'), useState: () => ['', vi.fn()] }));
+vi.mock('expo-router', () => ({ Redirect: 'Redirect' }));
+vi.mock('react-native', () => ({ FlatList: 'List', Pressable: 'Button', View: 'View', StyleSheet: { create: (s: unknown) => s } }));
+vi.mock('@/store/player', () => ({ usePlayerStore: (select: any) => select({ player: { role: state.role } }) }));
+vi.mock('@/hooks/api', () => ({ usePlayerDirectoryState: state.directory }));
+vi.mock('@/hooks/useDebouncedValue', () => ({ useDebouncedValue: (s: unknown) => s }));
+vi.mock('@/lib/navigation', () => ({ useSafeRouter: () => ({}) }));
+vi.mock('@/components/ui/ScreenSafeArea', () => ({ ScreenSafeArea: 'Safe' }));
+vi.mock('@/components/gallery/GalleryIdentityMark', () => ({ GalleryIdentityMark: 'Mark' }));
+vi.mock('@/components/ui/AppIcon', () => ({ AppIcon: 'Icon' }));
+vi.mock('@/components/ui/LocalizedText', () => ({ LocalizedText: 'Text' }));
+vi.mock('@/components/ui/LocalizedTextInput', () => ({ LocalizedTextInput: 'Input' }));
+vi.mock('@/components/ui/MarketHeader', () => ({ MarketHeader: 'Header' }));
+vi.mock('@/components/ui/PlayerAvatar', () => ({ PlayerAvatar: 'Avatar' }));
+vi.mock('@/components/ui/ScreenState', () => ({ ScreenState: 'State' }));
+import Screen from '../app/players';
+vi.stubGlobal('React', React);
+beforeEach(() => { state.directory.mockReset().mockReturnValue({ items: [], isLoading: false }); });
+it.each(['player', 'admin', 'owner'])('keeps friend search and limits browse to admins (%s)', role => {
+  state.role = role;
+  const screen = Screen();
+  expect(screen.type).toBe('Safe');
+  expect(state.directory).toHaveBeenCalledWith('', role !== 'player');
+});
+it('labels the normal player entry as friend search', () => {
+  const source = readFileSync('app/(tabs)/profile.tsx', 'utf8');
+  expect(source).toContain('title={isAdminRole(player.role) ? "Oyuncular" : "Arkadaş ara"}');
+});

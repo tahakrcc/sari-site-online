@@ -79,7 +79,7 @@ describe('duyuru yayını', () => {
 
     const notifications = await t.run((ctx) => ctx.db.query('notifications').collect());
     expect(notifications).toHaveLength(TOTAL);
-    expect(notifications.every((row) => row.type === 'system')).toBe(true);
+    expect(notifications.every((row) => row.type === 'announcement')).toBe(true);
   });
 
   it('duyuru yayından kaldırılırsa zincir durur', async () => {

@@ -12,7 +12,7 @@ export type SellerGalleryInfo = { name: string; plateText?: string; tier: number
 export function galleryInfoFromSeller(seller: Doc<'players'> | null | undefined): SellerGalleryInfo | undefined {
   if (!seller?.gallery) return undefined;
   // Adminlerin ilanlarında VIP Galeri etiketi (tier 3) olmamalı, ancak galeri isimleri görünmeli
-  const tier = seller.role !== 'player' ? 1 : galleryTier(seller.level);
+  const tier = seller.role !== 'player' ? 1 : galleryTier(seller);
   return { name: seller.gallery.name, plateText: seller.gallery.plateText, tier };
 }
 
@@ -92,7 +92,7 @@ export async function resolveVehiclePhotos(
 
 // vehicles doc -> istemcinin beklediği Vehicle şekli.
 // photoUrls resolveVehiclePhotos ile kapak + katalog önceliğinde çözülür.
-export function toClientVehicle(v: Doc<'vehicles'>, photoUrls: string[] = []) {
+export function toClientVehicle(v: Doc<'vehicles'>, photoUrls: string[] = [], viewerId?: string) {
   return {
     photoUrls,
     id: v.gameId,
@@ -106,11 +106,13 @@ export function toClientVehicle(v: Doc<'vehicles'>, photoUrls: string[] = []) {
     fuel: v.fuel,
     transmission: v.transmission,
     marketValue: v.marketValue,
-    lastSalePrice: v.lastSalePrice,
+    // Keep the numeric wire shape for older builds; private cost is never sent.
+    lastSalePrice: viewerId === v.ownerId ? v.lastSalePrice : 0,
     rarity: v.rarity,
     serialNumber: v.serialNumber,
     specialName: v.specialName,
     collectionKey: v.collectionKey,
+    collectibleOnly: v.collectibleOnly,
     editionNumber: v.editionNumber,
     editionSize: v.editionSize,
     category: v.category,
@@ -123,7 +125,7 @@ export function toClientVehicle(v: Doc<'vehicles'>, photoUrls: string[] = []) {
     specifications: v.specifications,
     createdAt: iso(v.createdAt),
     currentOwner: { id: v.ownerId, displayName: v.ownerName, type: v.ownerType },
-    ownershipHistory: v.ownershipHistory.map((record) => ({
+    ownershipHistory: v.ownershipHistory.filter((record) => viewerId !== undefined && record.ownerId === viewerId).map((record) => ({
       id: record.id,
       owner: { id: record.ownerId, displayName: record.ownerName, type: record.ownerType },
       acquiredAt: iso(record.acquiredAt),
@@ -202,6 +204,7 @@ export async function toClientListing(
     sellerDeclaration = {
       bodyParts,
       damageRecordClaim: condition.damageRecord,
+      damageRecordKnown: condition.damageRecordKnown,
       airbagClaim: condition.airbagStatus,
       description: l.description ?? 'Araç kondisyonu sistem kayıtlarından alınmıştır.',
     };

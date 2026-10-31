@@ -1,9 +1,9 @@
+import { AppModal as Modal } from '@/components/ui/AppModal';
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
 import { useMemo, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardModalFrame } from './KeyboardModalFrame';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
 
@@ -21,7 +21,6 @@ type Props = {
 };
 
 export function LocationPicker({ value, onChange, label = 'KONUM', accessibilityLabel = 'Konum seç', provinceOnly = false, placeholder = 'İl ve ilçe seç' }: Props) {
-  const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<'province' | 'district'>('province');
   const [province, setProvince] = useState('');
@@ -60,9 +59,9 @@ export function LocationPicker({ value, onChange, label = 'KONUM', accessibility
         <AppIcon name="right" size={14} color={colors.subtle} />
       </Pressable>
 
-      <Modal visible={open} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setOpen(false)}>
-        <KeyboardAvoidingView behavior="padding" automaticOffset style={styles.overlay}>
-          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <KeyboardModalFrame style={styles.overlay}>
+          <View style={styles.sheet}>
             <View style={styles.header}>
               {step === 'district' ? <Pressable accessibilityRole="button" accessibilityLabel="İl seçimine dön" onPress={() => setStep('province')} style={styles.back}><AppIcon name="back" size={18} color={colors.surface} /></Pressable> : null}
               <Text style={styles.headerTitle}>{step === 'province' ? 'İl Seç' : `${province} · İlçe Seç`}</Text>
@@ -76,7 +75,7 @@ export function LocationPicker({ value, onChange, label = 'KONUM', accessibility
                    ...filteredDistricts.map((d) => <Pressable accessibilityRole="button" key={d} accessibilityLabel={`${d} ilçesi`} onPress={() => pickDistrict(d)} style={styles.row}><Text style={styles.rowText}>{d}</Text></Pressable>)]}
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardModalFrame>
       </Modal>
     </View>
   );
@@ -88,7 +87,7 @@ const styles = StyleSheet.create({
   fieldText: { flex: 1, color: colors.ink, fontSize: 12, fontWeight: '700' },
   placeholder: { color: colors.subtle, fontWeight: '400' },
   overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' },
-  sheet: { maxHeight: '80%', backgroundColor: colors.background },
+  sheet: { paddingBottom: spacing.sm, maxHeight: '80%', backgroundColor: colors.background },
   header: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, borderBottomWidth: 3, borderBottomColor: colors.primary, backgroundColor: '#2D2D2D' },
   back: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { flex: 1, color: colors.surface, fontSize: 14, fontWeight: '900' },

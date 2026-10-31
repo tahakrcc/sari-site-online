@@ -62,7 +62,15 @@ export function createAppConvexLogger(
     warn: (...args) => diagnosticLog('[convex-warning]', ...args),
     error: (...args) => {
       const raw = stringifyLogArgs(args);
+      // Telemetry delivery is best effort; its own failure must not alert users.
+      if (/\[CONVEX M\(operationalEvents:report\)\]/.test(raw)) return;
       diagnosticLog('[convex-error]', raw);
+      // Auth forms own their errors (including connection failures). Avoid a
+      // second generic server popup over the actionable inline message.
+      if (/\[CONVEX A\(auth:signIn\)\]/.test(raw)) return;
+      // A completed brokerage sale briefly blocks a new search; the sale hub
+      // displays the countdown and owns this expected response.
+      if (/\[CONVEX M\(brokerageSales:start\)\]/.test(raw) && raw.includes('BROKERAGE_COOLDOWN')) return;
 
       const fingerprint = raw
         .replace(/\[Request ID:\s*[^\]]+\]/gi, '')

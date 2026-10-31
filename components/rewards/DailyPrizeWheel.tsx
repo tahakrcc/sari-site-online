@@ -1,5 +1,7 @@
-import { useMemo, useRef, useState } from 'react';
-import { Image, Modal, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ModalScrollArea } from '@/components/ui/ModalScrollArea';
+import { AppModal as Modal } from '@/components/ui/AppModal';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Image, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { BlurView } from 'expo-blur';
 import Svg, { Circle, G, Path, Text as SvgText } from 'react-native-svg';
 import Animated, {
@@ -16,6 +18,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { AppIcon } from '@/components/ui/AppIcon';
+import { RewardedPromotionButton } from '@/components/ads/RewardedPromotionButton';
 import { colors, radius, spacing } from '@/constants/theme';
 import { useSpinDailyWheel } from '@/hooks/api';
 import { useSecondNow } from '@/hooks/useClockRefresh';
@@ -32,6 +35,10 @@ type Props = {
   onClose: () => void;
   canSpin: boolean;
   rewards: Reward[];
+  adRewards: Reward[];
+  canAdSpin: boolean;
+  adRewardIndex: number | null;
+  pendingAdNonce: string | null;
   lastRewardIndex: number | null;
   nextSpinAt: number;
 };
@@ -76,7 +83,7 @@ export function WheelGlyph({ size = 25, color = '#111111' }: { size?: number; co
   );
 }
 
-export function DailyPrizeWheel({ visible, onClose, canSpin, rewards, lastRewardIndex, nextSpinAt }: Props) {
+export function DailyPrizeWheel({ visible, onClose, canSpin, rewards, adRewards, canAdSpin, adRewardIndex, pendingAdNonce, lastRewardIndex, nextSpinAt }: Props) {
   const { width: windowWidth } = useWindowDimensions();
   const spin = useSpinDailyWheel();
   const now = useSecondNow();
@@ -88,8 +95,41 @@ export function DailyPrizeWheel({ visible, onClose, canSpin, rewards, lastReward
   const resultGlow = useSharedValue(0);
   const currentRotation = useRef(initialRotation);
   const [busy, setBusy] = useState(false);
+  const [adBusy, setAdBusy] = useState(false);
   const [result, setResult] = useState<Reward | null>(lastRewardIndex === null ? null : rewards[lastRewardIndex] ?? null);
   const [showOdds, setShowOdds] = useState(false);
+  const [mode, setMode] = useState<'free' | 'ad'>(adRewardIndex === null ? 'free' : 'ad');
+  const [adMessage, setAdMessage] = useState('');
+  const animatedAdIndex = useRef(adRewardIndex);
+  const activeRewards = mode === 'ad' ? adRewards : rewards;
+  const grandPrizeIndex = mode === 'ad' ? 7 : GRAND_PRIZE_INDEX;
+
+  useEffect(() => {
+    if (canSpin) {
+      animatedAdIndex.current = null;
+      setMode('free');
+      setResult(null);
+      setAdMessage('');
+    }
+  }, [canSpin]);
+
+  useEffect(() => {
+    if (mode !== 'ad' || adRewardIndex === null || animatedAdIndex.current === adRewardIndex) return;
+    animatedAdIndex.current = adRewardIndex;
+    setAdMessage('');
+    setResult(null);
+    animateToReward(adRewardIndex, adRewards[adRewardIndex]);
+  }, [adRewardIndex, mode]);
+
+  const changeMode = (nextMode: 'free' | 'ad') => {
+    if (busy || adBusy || nextMode === mode) return;
+    cancelAnimation(rotation);
+    const index = nextMode === 'ad' ? adRewardIndex : lastRewardIndex;
+    rotation.set(index === null ? 0 : normalizeDegrees(337.5 - index * SEGMENT_ANGLE));
+    setResult(index === null ? null : (nextMode === 'ad' ? adRewards : rewards)[index] ?? null);
+    setAdMessage('');
+    setMode(nextMode);
+  };
 
   const displayCountdown = useMemo(() => formatCountdown(nextSpinAt - now), [nextSpinAt, now]);
   const wheelStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${rotation.get()}deg` }] }));
@@ -172,23 +212,27 @@ export function DailyPrizeWheel({ visible, onClose, canSpin, rewards, lastReward
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={showOdds ? () => setShowOdds(false) : closeWheel}>
-      <BlurView intensity={42} tint="dark" style={styles.backdrop}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={showOdds ? () => setShowOdds(false) : closeWheel}>
+      <BlurView intensity={42} tint="dark" style={{ flex: 1 }}><ModalScrollArea style={styles.backdrop}>
         <Pressable accessibilityLabel="Çarkı kapat" onPress={closeWheel} style={StyleSheet.absoluteFill} />
         <View style={styles.card}>
           <Pressable accessibilityRole="button" accessibilityLabel="Ödül olasılıklarını göster" hitSlop={10} onPress={() => setShowOdds(true)} style={styles.infoButton}>
             <AppIcon name="info" size={20} color="#FFFFFF" />
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Çarkı kapat" hitSlop={10} onPress={closeWheel} style={styles.closeButton}>
+          <Pressable accessibilityRole="button" accessibilityLabel={showOdds ? "Ödül olasılıklarını kapat" : "Çarkı kapat"} hitSlop={10} onPress={showOdds ? () => setShowOdds(false) : closeWheel} style={styles.closeButton}>
             <AppIcon name="close" size={20} color="#FFFFFF" />
           </Pressable>
-      <View style={styles.headingRow}>
+      <View style={showOdds ? { display: 'none' } : undefined}><View style={styles.headingRow}>
         <View style={styles.headingIcon}><WheelGlyph /></View>
         <View style={styles.headingCopy}>
           <Text style={styles.eyebrow}>GÜNLÜK ŞANS ÇARKI</Text>
-          <Text style={styles.title}>{canSpin ? 'Bugünkü ödülün hazır' : 'Yarın yeniden çevir'}</Text>
+          <Text style={styles.title}>{mode === 'ad' ? 'Reklamlı ikinci hak' : canSpin ? 'Bugünkü ödülün hazır' : 'Bugünkü ücretsiz hak kullanıldı'}</Text>
         </View>
       </View>
+      {!canSpin ? <View style={styles.modeRow}>
+        <Pressable accessibilityRole="button" onPress={() => changeMode('free')} style={[styles.modeButton, mode === 'free' && styles.modeButtonActive]}><Text style={styles.modeText}>Ücretsiz çark</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => changeMode('ad')} style={[styles.modeButton, mode === 'ad' && styles.modeButtonActive]}><Text style={styles.modeText}>Reklamlı çark</Text></Pressable>
+      </View> : null}
 
       <View style={[styles.wheelStage, { height: 306 * wheelScale }]}>
         <View style={[styles.wheelScaleLayer, { transform: [{ scale: wheelScale }] }]}>
@@ -198,10 +242,10 @@ export function DailyPrizeWheel({ visible, onClose, canSpin, rewards, lastReward
           <Animated.View style={[styles.wheel, wheelStyle]}>
             <Svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`}>
               <Circle cx={CENTER} cy={CENTER} r={RADIUS + 9} fill="#090D10" stroke="#D79F00" strokeWidth={7} />
-              {rewards.map((reward, index) => {
+              {activeRewards.map((reward, index) => {
                 const midAngle = -90 + index * SEGMENT_ANGLE + SEGMENT_ANGLE / 2;
                 const labelPoint = polar(midAngle, 82);
-                const grandPrize = index === GRAND_PRIZE_INDEX;
+                const grandPrize = index === grandPrizeIndex;
                 return (
                   <G key={`${reward.kind}-${reward.amount}`}>
                     <Path d={wedgePath(index)} fill={grandPrize ? '#FFD21E' : WHEEL_COLORS[index]} stroke="#12171A" strokeWidth={1.5} />
@@ -230,13 +274,13 @@ export function DailyPrizeWheel({ visible, onClose, canSpin, rewards, lastReward
 
       {result ? (
         <View style={styles.resultCard}>
-          <Text style={styles.resultLabel}>{canSpin ? 'SON ÖDÜL' : 'BUGÜN KAZANDIN'}</Text>
+          <Text style={styles.resultLabel}>{mode === 'ad' ? 'REKLAMLI ÖDÜL' : 'BUGÜN KAZANDIN'}</Text>
           <Text style={styles.resultValue}>{result.label}</Text>
           <Text style={styles.resultMeta}>Ödül hesabına eklendi</Text>
         </View>
       ) : null}
 
-      <Pressable
+      {mode === 'free' ? <Pressable
         accessibilityRole="button"
         accessibilityLabel={canSpin ? 'Günlük şans çarkını çevir' : `Yeni çevirme hakkına ${displayCountdown}`}
         disabled={buttonDisabled}
@@ -244,9 +288,13 @@ export function DailyPrizeWheel({ visible, onClose, canSpin, rewards, lastReward
         style={[styles.spinButton, buttonDisabled && styles.spinButtonDisabled]}
       >
         <Text style={[styles.spinButtonText, buttonDisabled && styles.spinButtonTextDisabled]}>{busy ? 'ÇARK DÖNÜYOR…' : canSpin ? 'ÇARKI ÇEVİR' : `YENİ HAKKA ${displayCountdown}`}</Text>
-      </Pressable>
-      <Text style={styles.footnote}>{canSpin ? 'Ödül oranları farklıdır · Günlük hak 00.00’da yenilenir.' : `Yeni hakka ${displayCountdown}`}</Text>
+      </Pressable> : canAdSpin ? <RewardedPromotionButton purpose="wheel" resumeNonce={pendingAdNonce ?? undefined} disabled={busy || adBusy} onBusyChange={setAdBusy} onMessage={(message) => setAdMessage(message)} style={[styles.spinButton, busy && styles.spinButtonDisabled]}>
+        {(adBusy, label) => <Text style={styles.spinButtonText}>{adBusy ? label : 'REKLAM İZLE · İKİNCİ KEZ ÇEVİR'}</Text>}
+      </RewardedPromotionButton> : <View style={[styles.spinButton, styles.spinButtonDisabled]}><Text style={styles.spinButtonTextDisabled}>BUGÜNKÜ REKLAMLI HAK KULLANILDI</Text></View>}
+      {adMessage ? <Text style={styles.footnote}>{adMessage}</Text> : null}
+      <Text style={styles.footnote}>{mode === 'ad' ? 'Günde bir reklamlı hak · Ödül yalnız XP · Oranlar bilgi düğmesinde' : canSpin ? 'Ödül oranları farklıdır · Günlük hak 00.00’da yenilenir.' : `Yeni ücretsiz hakka ${displayCountdown}`}</Text>
 
+      </View>
       {showOdds ? (
         <View accessibilityViewIsModal style={styles.oddsPanel}>
           <View style={styles.oddsHeading}>
@@ -258,13 +306,13 @@ export function DailyPrizeWheel({ visible, onClose, canSpin, rewards, lastReward
           </View>
           <Text style={styles.oddsDescription}>Her dönüş sunucuda rastgele belirlenir. Büyük ödüller daha nadirdir.</Text>
           <View style={styles.oddsList}>
-            {rewards.map((reward, index) => (
-              <View key={`${reward.kind}-${reward.amount}`} style={[styles.oddsRow, index === GRAND_PRIZE_INDEX && styles.grandPrizeOddsRow]}>
+            {activeRewards.map((reward, index) => (
+              <View key={`${reward.kind}-${reward.amount}`} style={[styles.oddsRow, index === grandPrizeIndex && styles.grandPrizeOddsRow]}>
                 <View style={styles.oddsRewardCopy}>
-                  <Text style={[styles.oddsReward, index === GRAND_PRIZE_INDEX && styles.grandPrizeOddsText]}>{reward.label}</Text>
-                  {index === GRAND_PRIZE_INDEX ? <Text style={styles.rareLabel}>BÜYÜK ÖDÜL</Text> : null}
+                  <Text style={[styles.oddsReward, index === grandPrizeIndex && styles.grandPrizeOddsText]}>{reward.label}</Text>
+                  {index === grandPrizeIndex ? <Text style={styles.rareLabel}>BÜYÜK ÖDÜL</Text> : null}
                 </View>
-                <Text style={[styles.oddsPercent, index === GRAND_PRIZE_INDEX && styles.grandPrizeOddsText]}>%{reward.chancePercent}</Text>
+                <Text style={[styles.oddsPercent, index === grandPrizeIndex && styles.grandPrizeOddsText]}>%{reward.chancePercent}</Text>
               </View>
             ))}
           </View>
@@ -275,7 +323,7 @@ export function DailyPrizeWheel({ visible, onClose, canSpin, rewards, lastReward
         </View>
       ) : null}
         </View>
-      </BlurView>
+      </ModalScrollArea></BlurView>
     </Modal>
   );
 }
@@ -291,6 +339,10 @@ const styles = StyleSheet.create({
   eyebrow: { color: colors.primary, fontSize: 8, fontWeight: '900', letterSpacing: 1.1 },
   title: { color: colors.surface, fontSize: 15, fontWeight: '900', marginTop: 3 },
   wheelStage: { height: 306, alignItems: 'center', justifyContent: 'center', marginTop: spacing.sm },
+  modeRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md },
+  modeButton: { flex: 1, paddingVertical: 9, alignItems: 'center', borderWidth: 1, borderColor: '#43545D', borderRadius: radius.sm },
+  modeButtonActive: { borderColor: colors.primary, backgroundColor: '#2A260F' },
+  modeText: { color: '#EEF4F7', fontSize: 10, fontWeight: '800' },
   wheelScaleLayer: { width: SIZE, height: 306, alignItems: 'center', justifyContent: 'center' },
   wheel: { width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center' },
   logoCenter: { position: 'absolute', width: 62, height: 62, borderRadius: 31, overflow: 'hidden', borderWidth: 3, borderColor: '#FFFFFF', backgroundColor: '#FFFFFF' },
@@ -307,7 +359,7 @@ const styles = StyleSheet.create({
   spinButtonText: { color: '#111820', fontSize: 12, fontWeight: '900', letterSpacing: 0.5 },
   spinButtonTextDisabled: { color: '#E9F1F5' },
   footnote: { color: '#91A4AF', fontSize: 8, lineHeight: 13, textAlign: 'center', marginTop: spacing.sm },
-  oddsPanel: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 20, padding: spacing.lg, backgroundColor: '#07131B' },
+  oddsPanel: { paddingTop: 44, backgroundColor: '#07131B' },
   oddsHeading: { flexDirection: 'row', alignItems: 'center', paddingRight: 44 },
   oddsIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary },
   oddsHeadingCopy: { flex: 1, marginLeft: spacing.sm },

@@ -16,7 +16,7 @@ export function Transactions() {
         <td>{new Date(tx.completedAt).toLocaleString('tr-TR')}</td>
         <td>{tx.seller.id ? <Link to={`/players/${tx.seller.id}`}>{tx.seller.name}</Link> : tx.seller.name}</td>
         <td>{tx.buyer.id ? <Link to={`/players/${tx.buyer.id}`}>{tx.buyer.name}</Link> : tx.buyer.name}</td>
-        <td>{tx.listingGameId}<br /><span className="muted">{tx.vehicleGameId}</span></td><td>{tx.source}</td><td>{fmt(tx.price)} ₺</td>
+        <td>{tx.listingGameId}<br /><span className="muted">{tx.vehicleGameId}</span></td><td>{tx.source === 'brokerage' ? 'Simsarlık' : tx.source}</td><td>{fmt(tx.price)} ₺</td>
       </tr>)}
     </tbody></table>
     {history.status === 'CanLoadMore' ? <button className="btn" onClick={() => history.loadMore(40)}>Daha fazla</button> : null}

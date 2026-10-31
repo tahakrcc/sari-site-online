@@ -1,8 +1,9 @@
+import { internalMutation } from '../functions';
 import { v } from 'convex/values';
 import { makeFunctionReference } from 'convex/server';
 
 import type { Id } from '../_generated/dataModel';
-import { internalMutation } from '../_generated/server';
+
 import type { MutationCtx } from '../_generated/server';
 import { adjustSystemMetrics } from './metrics';
 

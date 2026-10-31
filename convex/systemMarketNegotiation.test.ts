@@ -1,7 +1,8 @@
 import { convexTest } from 'convex-test';
 import { describe, expect, test } from 'vitest';
 
-import { api } from './_generated/api';
+import { api, internal } from './_generated/api';
+import { DEFAULT_SELLER_BANDS } from '../shared/systemSellerPolicy';
 import type { Id } from './_generated/dataModel';
 import schema from './schema';
 
@@ -57,6 +58,63 @@ async function seed() {
 }
 
 describe('Sistem Pazarı pazarlık yönlendirmesi', () => {
+  test('bot 720 bin teklifine 810 bin karşı teklif verir ve alıcının 765 binlik yeni teklifini kabul eder', async () => {
+    const { t, buyerUserId, buyerId, targetId } = await seed();
+    const buyer = t.withIdentity({ subject: buyerUserId });
+    await t.run(ctx => ctx.db.insert('systemSellerSettings', { key: 'default', enabled: true, dryRun: false,
+      minimumReplySeconds: 60, maximumReplySeconds: 180, autoInspection: true, followupLimit: 2,
+      tradeAutoAccept: false, bands: DEFAULT_SELLER_BANDS, updatedAt: Date.now() }));
+    const offerId = await buyer.mutation(api.offers.submit, { listingGameId: 'system-negotiation-listing', amount: 720_000 });
+    const first = await t.run(ctx => ctx.db.get(offerId));
+    await t.mutation(internal.systemSeller.handleOffer, { offerId, expectedUpdatedAt: first!.updatedAt });
+    expect(await t.run(ctx => ctx.db.get(offerId))).toMatchObject({ status: 'countered', counterAmount: 810_000 });
+    await buyer.mutation(api.offers.respond, { offerId, action: 'buyer_counter', counterAmount: 765_000 });
+    const second = await t.run(ctx => ctx.db.get(offerId));
+    await t.mutation(internal.systemSeller.handleOffer, { offerId, expectedUpdatedAt: second!.updatedAt });
+    expect(await t.run(ctx => ctx.db.get(offerId))).toMatchObject({ status: 'accepted' });
+    expect((await t.run(ctx => ctx.db.get(targetId)))?.ownerId).toBe(buyerId);
+  });
+
+  test('sistem ilanı ekspertiz isteği 3 saniyelik işte onaylanır; yalnız ilgili alıcı kullanabilir', async () => {
+    const { t, buyerUserId, buyerId } = await seed();
+    const buyer = t.withIdentity({ subject: buyerUserId });
+    await t.run(ctx => ctx.db.insert('systemSellerSettings', { key: 'default', enabled: true, dryRun: false,
+      minimumReplySeconds: 60, maximumReplySeconds: 180, autoInspection: true, followupLimit: 2,
+      tradeAutoAccept: false, bands: DEFAULT_SELLER_BANDS, updatedAt: Date.now() }));
+    const threadId = await buyer.mutation(api.messaging.ensureThread, { otherPlayerId: 'system-market', listingGameId: 'system-negotiation-listing' });
+    await buyer.mutation(api.messaging.sendPreset, { threadId, presetId: 'inspection_request', listingGameId: 'system-negotiation-listing' });
+    expect(await buyer.query(api.inspections.permissionForListing, { listingGameId: 'system-negotiation-listing' })).toBe('pending');
+    await expect(buyer.mutation(api.inspections.beginInspection, { listingGameId: 'system-negotiation-listing' })).rejects.toThrow('onay');
+    await t.mutation(internal.systemSeller.approveInspection, { listingGameId: 'system-negotiation-listing', buyerId, threadId });
+    expect(await buyer.query(api.inspections.permissionForListing, { listingGameId: 'system-negotiation-listing' })).toBe('approved');
+  });
+
+  test('takasın toplam değerini hesaplar ve nakit farkına karşı teklif verir', async () => {
+    const { t, buyerUserId } = await seed();
+    const buyer = t.withIdentity({ subject: buyerUserId });
+    await t.run(ctx => ctx.db.insert('systemSellerSettings', { key: 'default', enabled: true, dryRun: false,
+      minimumReplySeconds: 60, maximumReplySeconds: 180, autoInspection: true, followupLimit: 2,
+      tradeAutoAccept: false, bands: DEFAULT_SELLER_BANDS, updatedAt: Date.now() }));
+    const tradeOfferId = await buyer.mutation(api.tradeOffers.submit, {
+      listingGameId: 'system-negotiation-listing', offeredVehicleGameId: 'SSO-PLAYER-0002', cashAmount: 100_000,
+    });
+    const offer = await t.run(ctx => ctx.db.get(tradeOfferId));
+    await t.mutation(internal.systemSeller.handleTrade, { tradeOfferId, expectedUpdatedAt: offer!.updatedAt });
+    expect(await t.run(ctx => ctx.db.get(tradeOfferId))).toMatchObject({ status: 'countered', counterCashAmount: 165_000 });
+  });
+
+  test('yönetici devralınca bekleyen bot fiyat teklifine müdahale etmez', async () => {
+    const { t, buyerUserId, adminId } = await seed();
+    const buyer = t.withIdentity({ subject: buyerUserId });
+    await t.run(ctx => ctx.db.insert('systemSellerSettings', { key: 'default', enabled: true, dryRun: false,
+      minimumReplySeconds: 60, maximumReplySeconds: 180, autoInspection: true, followupLimit: 2,
+      tradeAutoAccept: false, bands: DEFAULT_SELLER_BANDS, updatedAt: Date.now() }));
+    const offerId = await buyer.mutation(api.offers.submit, { listingGameId: 'system-negotiation-listing', amount: 720_000 });
+    const offer = await t.run(ctx => ctx.db.get(offerId));
+    await t.run(ctx => ctx.db.insert('systemSellerControls', { listingGameId: 'system-negotiation-listing', mode: 'manual', updatedBy: adminId, updatedAt: Date.now() }));
+    await t.mutation(internal.systemSeller.handleOffer, { offerId, expectedUpdatedAt: offer!.updatedAt });
+    expect(await t.run(ctx => ctx.db.get(offerId))).toMatchObject({ status: 'pending' });
+  });
   test('hurdalık ilanında mesaj, fiyat teklifi, takas ve ekspertiz kapalıdır', async () => {
     const { t, buyerUserId } = await seed();
     await t.run(async (ctx) => {
@@ -69,7 +127,8 @@ describe('Sistem Pazarı pazarlık yönlendirmesi', () => {
     await expect(buyer.mutation(api.offers.submit, { listingGameId: 'system-negotiation-listing', amount: 800_000 })).rejects.toThrow('Hurdalık');
     await expect(buyer.mutation(api.messaging.ensureThread, { otherPlayerId: 'system-scrap', listingGameId: 'system-negotiation-listing' })).rejects.toThrow('Hurdalık');
     await expect(buyer.mutation(api.tradeOffers.submit, { listingGameId: 'system-negotiation-listing', offeredVehicleGameId: 'SSO-PLAYER-0002', cashAmount: 0 })).rejects.toThrow('Hurdalık');
-    await expect(buyer.mutation(api.inspections.runInspection, { listingGameId: 'system-negotiation-listing' })).rejects.toThrow('Hurdalık');
+    await expect(buyer.mutation(api.inspections.beginInspection, { listingGameId: 'system-negotiation-listing' })).rejects.toThrow('Hurdalık');
+    await expect(buyer.mutation(api.inspections.runInspection, { listingGameId: 'system-negotiation-listing' })).rejects.toThrow();
     expect((await buyer.query(api.tradeOffers.myEligibleVehiclesPaged, {
       listingGameId: 'system-negotiation-listing',
       paginationOpts: { numItems: 20, cursor: null },

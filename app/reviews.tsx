@@ -1,6 +1,7 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
@@ -8,7 +9,7 @@ import { AppIcon } from '@/components/ui/AppIcon';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { colors, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
-import { useMyGivenReviews, useMyTransactions, useReviewMutations } from '@/hooks/api';
+import { useMyReviewForTransaction, useMyTransactions, useReviewMutations } from '@/hooks/api';
 import { useVehiclesByIdsBatch } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { canBuyerReviewSeller, canSellerRequestReview } from '@/shared/reviewEligibility';
@@ -17,7 +18,6 @@ export default function ReviewsScreen() {
   const router = useSafeRouter();
   const player = usePlayerStore((state) => state.player);
   const transactionState = useMyTransactions();
-  const reviewedIds = useMyGivenReviews();
   const { requestReview } = useReviewMutations();
   const [busyId, setBusyId] = useState('');
   const [requestedIds, setRequestedIds] = useState<string[]>([]);
@@ -26,19 +26,26 @@ export default function ReviewsScreen() {
     canSellerRequestReview(transaction, player.id));
   const vehicles = useVehiclesByIdsBatch(transactions.map((transaction) => transaction.vehicleGameId));
 
-  return <View style={styles.screen}><MarketHeader title="İşlem Değerlendirmeleri" compact onBack={() => router.back()} /><ScrollView contentContainerStyle={styles.content}>
+  return <ScreenSafeArea style={styles.screen}><MarketHeader title="İşlem Değerlendirmeleri" compact onBack={() => router.back()} /><FlatList
+    data={transactions}
+    keyExtractor={item => item.id}
+    initialNumToRender={8}
+    maxToRenderPerBatch={8}
+    windowSize={5}
+    contentContainerStyle={styles.content}
+    ListHeaderComponent={<>
     <View style={styles.summary}><Text style={styles.summaryValue}>{player.reputation.rating.toFixed(1)} / 5</Text><Text style={styles.stars}>{ratingStars(player.reputation.rating)}</Text><Text style={styles.summaryText}>{player.reputation.reviewCount} değerlendirme · Seviye puanından bağımsız itibar</Text></View>
     <Text style={styles.sectionTitle}>Tamamlanan İşlemler</Text>
-    {transactions.map((transaction) => {
+    </>}
+    renderItem={({ item: transaction }) => {
       const vehicle = vehicles.find((item) => item.id === transaction.vehicleGameId);
       const buyerView = transaction.buyerId === player.id;
       const otherName = buyerView ? transaction.sellerName : transaction.buyerName;
-      const reviewed = reviewedIds.includes(transaction.id);
       const requested = Boolean(transaction.reviewRequestedAt) || requestedIds.includes(transaction.id);
       return <View key={transaction.id} style={styles.card}>
         <View style={styles.photo}>{vehicle ? <VehiclePhoto photoUrls={vehicle.photoUrls} label={`${vehicle.brand} ${vehicle.model}`} style={styles.photoImage} /> : <AppIcon name="car" size={22} color={colors.brandBlue} />}</View>
         <View style={styles.copy}><Text style={styles.name}>{vehicle ? `${vehicle.brand} ${vehicle.model}` : transaction.vehicleTitle ?? transaction.vehicleGameId} · {otherName}</Text><Text style={styles.meta}>{formatPrice(transaction.price)}</Text></View>
-        {buyerView ? <Pressable disabled={reviewed} onPress={() => !reviewed && router.navigate(`/review/${transaction.id}`)} style={styles.pending}><Text style={[styles.pendingText, reviewed && styles.doneText]}>{reviewed ? 'GÖNDERİLDİ' : 'PUANLA'}</Text>{!reviewed ? <AppIcon name="right" size={13} color={colors.brandBlue} /> : null}</Pressable>
+        {buyerView ? <ReviewButton transactionId={transaction.id} onPress={() => router.navigate(`/review/${transaction.id}`)} />
           : <Pressable disabled={requested || busyId === transaction.id} onPress={() => {
             setBusyId(transaction.id);
             void requestReview({ transactionId: transaction.id as any })
@@ -47,10 +54,20 @@ export default function ReviewsScreen() {
               .finally(() => setBusyId(''));
           }} style={styles.pending}><Text style={[styles.pendingText, requested && styles.doneText]}>{requested ? 'İSTEK GÖNDERİLDİ' : busyId === transaction.id ? 'GÖNDERİLİYOR' : 'PUANLAMA İSTE'}</Text></Pressable>}
       </View>;
-    })}
-    {transactions.length === 0 ? <View style={styles.empty}><Text style={styles.emptyTitle}>Tamamlanan işlem yok</Text><Text style={styles.emptyText}>Oyuncularla tamamlanan alım ve satışlar burada görünür.</Text></View> : null}
-    {transactionState.canLoadMore ? <Pressable onPress={transactionState.loadMore} style={styles.empty}><Text style={styles.emptyTitle}>Daha Fazla Yükle</Text></Pressable> : null}
-  </ScrollView></View>;
+    }}
+    ListEmptyComponent={ <View style={styles.empty}><Text style={styles.emptyTitle}>Tamamlanan işlem yok</Text><Text style={styles.emptyText}>Oyuncularla tamamlanan alım ve satışlar burada görünür.</Text></View>}
+    ListFooterComponent={transactionState.canLoadMore ? <Pressable onPress={transactionState.loadMore} style={styles.empty}><Text style={styles.emptyTitle}>Daha Fazla Yükle</Text></Pressable> : null}
+  /></ScreenSafeArea>;
+}
+
+function ReviewButton({ transactionId, onPress }: { transactionId: string; onPress: () => void }) {
+  const reviewed = useMyReviewForTransaction(transactionId);
+  // Do not offer a duplicate review while the targeted lookup is still loading.
+  const ready = reviewed === false;
+  return <Pressable disabled={!ready} onPress={() => ready && onPress()} style={styles.pending}>
+    <Text style={[styles.pendingText, reviewed && styles.doneText]}>{reviewed === undefined ? 'KONTROL EDİLİYOR' : reviewed ? 'GÖNDERİLDİ' : 'PUANLA'}</Text>
+    {ready ? <AppIcon name="right" size={13} color={colors.brandBlue} /> : null}
+  </Pressable>;
 }
 
 const ratingStars = (rating: number) => `${'★'.repeat(Math.round(rating))}${'☆'.repeat(5 - Math.round(rating))}`;

@@ -1,7 +1,10 @@
+import { useScreenNow } from '@/hooks/useScreenNow';
 import { useSafeRouter } from '@/lib/navigation';
 import { EmergencyNotice } from "@/components/ui/EmergencyNotice";
 import { runtimeLocaleTag } from "@/lib/runtimeLocale";
 import { localAsset } from "@/lib/localAsset";
+import { vehicleModelSlug } from "@/data/catalog";
+import { useModelUrl } from "@/hooks/useVehicleModel";
 
 import { useLocalSearchParams } from "expo-router";
 import { useGo } from "@/lib/useGo";
@@ -13,7 +16,6 @@ import {
   Share,
   StyleSheet,
   View,
-  Image,
   NativeSyntheticEvent,
   NativeScrollEvent,
   LayoutChangeEvent,
@@ -22,17 +24,22 @@ import {
 import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
 import * as Clipboard from 'expo-clipboard';
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
-import { useEffect, useState, useRef } from "react";
+import { lazy, Suspense, useEffect, useState, useRef } from "react";
+import { Image } from 'expo-image';
+import { getListingPreview } from '@/lib/listingPreview';
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppIcon } from "@/components/ui/AppIcon";
+import { BrandIdentityMark } from "@/components/ui/BrandIdentityMark";
 import { MarketHeader } from "@/components/ui/MarketHeader";
 import { ReportButton } from "@/components/ui/ReportDialog";
 import { FollowButton } from "@/components/ui/FollowButton";
 import { PhotoWatermark } from "@/components/ui/PhotoWatermark";
 import { VehiclePhoto } from "@/components/ui/VehiclePhoto";
-import { Vehicle3DModal } from "@/components/3d/Vehicle3DModal";
+import { SimilarListings } from "@/components/listing/SimilarListings";
+const Vehicle3DModal = lazy(() => import('@/components/3d/Vehicle3DModal').then((module) => ({ default: module.Vehicle3DModal })));
 import { BodyConditionSelector } from "@/components/vehicle/BodyConditionSelector";
+import { SystemBuyerOfferCard, SystemBuyoutCard } from "@/components/vehicle/SystemBuyoutCard";
 import { InspectionComparison } from "@/components/vehicle/InspectionComparison";
 import { useInspectionTimers, inspectionRemainingMs } from "@/store/inspection";
 import { createOriginalBodyCondition } from "@/types/market";
@@ -43,6 +50,7 @@ import {
   useListingMutations,
   useMyPriceAlertForListing,
   useIsFavoriteListing,
+  useInspectionPermission,
   useMyInspectionForListing,
   usePreviousGarageContestWinner,
   usePublicProfile,
@@ -51,7 +59,6 @@ import {
   useWatchlistMutations,
 } from "@/hooks/api";
 import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
-import { badgeById } from "@/data/badges";
 import { BadgeChip } from "@/components/ui/BadgeChip";
 import { useListingById, useListingByIdRaw } from "@/hooks/useMarketData";
 import { usePlayerStore } from "@/store/player";
@@ -77,6 +84,10 @@ export default function ListingDetailScreen() {
     activeListing ??
     (anyListing as unknown as typeof activeListing) ??
     undefined;
+  // Resolve the small model metadata while the listing details are on screen.
+  // The large 3D file itself is still fetched only when the viewer opens.
+  const modelSlug = listing?.model3d ?? (listing ? vehicleModelSlug(listing.brand, listing.model) : undefined);
+  useModelUrl(modelSlug);
   // Yükleniyor: aktif sorgu beklemede ya da (aktif yok ama) getAny beklemede.
   const detailLoading = activeListingRaw === undefined
     || (activeResolved && !activeListing && anyListing === undefined);
@@ -85,18 +96,18 @@ export default function ListingDetailScreen() {
     : undefined;
   const isClosed = Boolean(closedStatus);
   const playerId = usePlayerStore((state) => state.player.id);
-  const hasGallery = usePlayerStore((state) => Boolean(state.player.gallery));
   const myReport = useMyInspectionForListing(id);
   const inspectionDone = Boolean(myReport && !myReport.isExpired);
-  const inspectionExpired = Boolean(myReport?.isExpired);
+  const inspectionPermission = useInspectionPermission(id);
+  const inspectionActionLabel = inspectionDone ? 'Raporu Gör'
+    : listing?.sellerType === 'player' && listing.sellerId !== playerId
+      ? inspectionPermission === 'pending' ? 'Yanıt Bekleniyor'
+        : inspectionPermission === 'denied' ? 'İzin Reddedildi'
+          : inspectionPermission === 'approved' ? 'Ekspertiz' : 'İzin İste'
+      : 'Ekspertiz';
   // Ekspertiz sürüyorsa butonda kalan süreyi akıt (süre arka planda store'da işler).
   const inspectionActive = useInspectionTimers((s) => s.active)[id ?? ""];
-  const [inspNow, setInspNow] = useState(Date.now());
-  useEffect(() => {
-    if (!inspectionActive) return;
-    const t = setInterval(() => setInspNow(Date.now()), 500);
-    return () => clearInterval(t);
-  }, [inspectionActive]);
+  const inspNow = useScreenNow(500, Boolean(inspectionActive));
   const inspRemainingSec = Math.ceil(inspectionRemainingMs(inspectionActive, inspNow) / 1000);
   const isFavorite = useIsFavoriteListing(id);
   const priceAlertForListing = useMyPriceAlertForListing(id);
@@ -120,10 +131,13 @@ export default function ListingDetailScreen() {
   const category = listing
     ? categoryMeta(listing.category)
     : categoryMeta("automobile");
-  const [activeTab, setActiveTab] = useState<
-    "info" | "description" | "history"
-  >("info");
+  const [activeTab, setActiveTab] = useState<"info" | "description">("info");
   const [show3D, setShow3D] = useState(false);
+  useEffect(() => {
+    if (!modelSlug) return;
+    const timer = setTimeout(() => { void import('@/components/3d/Vehicle3DModal'); }, 1_000);
+    return () => clearTimeout(timer);
+  }, [modelSlug]);
   // Görüntülenme yalnız ilan başına bir kez gönderilir; Convex sorgu referansı
   // her güncellemede değişse de tekrar tetiklenmez (sunucu ayrıca dedup eder).
   const viewedListingRef = useRef<string | null>(null);
@@ -146,6 +160,15 @@ export default function ListingDetailScreen() {
           onBack={() => router.back()}
         />
         <View style={styles.missing}>
+          {(() => {
+            const preview = getListingPreview(playerId, id);
+            return preview ? <View style={{ width: '100%', padding: spacing.lg }}>
+              <VehiclePhoto photoUrls={preview.photoUrls} model3d={preview.model3d} />
+              <Text style={styles.missingTitle}>{preview.title}</Text>
+              <Text>{formatPrice(preview.price)}</Text>
+              <Text>Güncel ilan bilgileri yükleniyor…</Text>
+            </View> : null;
+          })()}
           <ActivityIndicator color={colors.primary} />
         </View>
       </View>
@@ -198,7 +221,7 @@ export default function ListingDetailScreen() {
             <ImageSlider urls={listing.photoUrls} />
           ) : (
             <View style={styles.media}>
-              <VehiclePhoto label={listing.categoryLabel} />
+              <VehiclePhoto model3d={listing.model3d} label={listing.categoryLabel} />
             </View>
           )}
           <Pressable
@@ -218,10 +241,13 @@ export default function ListingDetailScreen() {
             </Pressable>
             <Text style={styles.time}>{listing.postedAt}</Text>
           </View>
-          <Text style={styles.title}>
-            {isChampion ? <Text style={{ color: '#FFD700' }}>♛ </Text> : null}
-            {listing.title ?? `${listing.brand} ${listing.model}${listing.specialName ? ` ${listing.specialName}` : ""} ${listing.trim}`}
-          </Text>
+          <View style={styles.listingTitleRow}>
+            <BrandIdentityMark brand={listing.brand} model={listing.model} size={36} />
+            <Text style={styles.title}>
+              {isChampion ? <Text style={{ color: '#FFD700' }}>♛ </Text> : null}
+              {listing.title ?? `${listing.brand} ${listing.model}${listing.specialName ? ` ${listing.specialName}` : ""} ${listing.trim}`}
+            </Text>
+          </View>
           {listing.rarity && listing.rarity !== "standard" && (
             <View style={styles.collectionBadge}>
               <AppIcon
@@ -243,9 +269,28 @@ export default function ListingDetailScreen() {
             </View>
           )}
           <Text style={styles.price}>{formatPrice(listing.price)}</Text>
-          <Text style={styles.breadcrumb}>
-            Vasıta › {category.label} › {listing.brand} › {listing.model}
-          </Text>
+          <View style={styles.breadcrumbRow}>
+            {[
+              { label: 'Vasıta', params: { category: 'all', brand: '', model: '' } },
+              { label: category.label, params: { category: listing.category ?? 'automobile', brand: '', model: '' } },
+              { label: listing.brand, params: { category: listing.category ?? 'automobile', brand: listing.brand, model: '' } },
+              { label: listing.model, params: { category: listing.category ?? 'automobile', brand: listing.brand, model: listing.model } },
+            ].map((item, index) => (
+              <View key={index} style={styles.breadcrumbItem}>
+                {index > 0 ? <Text style={styles.breadcrumbSeparator}>›</Text> : null}
+                <Pressable
+                  accessibilityRole="link"
+                  accessibilityLabel={`${item.label} ilanlarını göster`}
+                  onPress={() => router.push({ pathname: '/(tabs)/listings', params: {
+                    ...item.params, q: '', location: '', minPrice: '', maxPrice: '', sort: 'recommended',
+                  } })}
+                  style={({ pressed }) => [styles.breadcrumbLink, pressed && { opacity: 0.6 }]}
+                >
+                  <Text style={styles.breadcrumb}>{item.label}</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
           <View style={styles.locationRow}>
             <AppIcon name="location" size={14} color={colors.brandBlue} />
             <Text style={styles.location}>{listing.location}</Text>
@@ -262,13 +307,20 @@ export default function ListingDetailScreen() {
           </View>
         </View>
 
+        {isOwner && !isClosed ? <SystemBuyoutCard listingGameId={listing.id} onSold={() => router.back()} /> : null}
+        {isOwner && !isClosed ? <SystemBuyerOfferCard listingGameId={listing.id} onSold={() => router.back()} /> : null}
         <View style={styles.quickActions}>
           {isOwner ? (
             <>
+              {!isScrapListing && <QuickAction
+                icon="shield"
+                label={inspectionActionLabel}
+                onPress={() => router.push(`/inspection/${listing.id}`)}
+              />}
               <QuickAction
                 icon="document"
                 label="İlanı Yönet"
-                onPress={() => router.push(`/price-alert/${listing.id}`)}
+                onPress={() => router.push(listing.isConsignment ? `/listing/edit/${listing.id}` : `/price-alert/${listing.id}`)}
               />
               <QuickAction
                 icon="bell"
@@ -330,19 +382,6 @@ export default function ListingDetailScreen() {
               }
             >
               Açıklama
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityLabel="Vasıta geçmişi sekmesi"
-            onPress={() => setActiveTab("history")}
-            style={[styles.tab, activeTab === "history" && styles.activeTab]}
-          >
-            <Text
-              style={
-                activeTab === "history" ? styles.activeTabText : styles.tabText
-              }
-            >
-              Vasıta Geçmişi
             </Text>
           </Pressable>
         </View>
@@ -428,7 +467,7 @@ export default function ListingDetailScreen() {
                   <InfoRow
                     label="Beyan edilen hasar kaydı"
                     value={
-                      declaration.damageRecordClaim > 0
+                      declaration.damageRecordKnown === false ? 'Bilinmiyor' : declaration.damageRecordClaim > 0
                         ? formatPrice(declaration.damageRecordClaim)
                         : "Hasar kaydı yok"
                     }
@@ -445,7 +484,7 @@ export default function ListingDetailScreen() {
                 <View style={styles.warning}>
                   <AppIcon name="warning" size={20} color={colors.primaryDark} />
                   <Text style={styles.warningText}>
-                    {listing.kind === "emergency" ? "Bu bilgiler satıcı beyanıdır; doğruluğu garanti edilmez. Gerçek durum satın alma sonrası açılır. Ekspertiz, pazarlık ve rezervasyon yoktur." : isScrapListing
+                    {listing.kind === "emergency" ? "Bu bilgiler satıcı beyanıdır. Kısa ekspertizle gerçek durumu öğrenebilirsin; süre işlerken araç başka oyuncuya satılabilir. Rezervasyon yoktur." : isScrapListing
                       ? "Hurdalık kondisyonu sistem kaydından alınır ve kesin bilgidir. Bu ilanda ekspertiz, mesaj, teklif ve takas kullanılmaz."
                       : listing.conditionSource === "system"
                       ? "Bu kondisyon şeması aracın sistem kaydından oluşturulmuştur."
@@ -504,43 +543,10 @@ export default function ListingDetailScreen() {
           </>
         ) : null}
 
-        {activeTab === "history" ? (
-          <Section title="Doğrulanmış vasıta geçmişi">
-            <Text style={styles.historyIntro}>
-              Sahiplik ve devir kayıtları değiştirilemeyen vasıta kimliğiyle
-              birlikte tutulur.
-            </Text>
-            <View style={styles.historyFacts}>
-              <InfoRow label="Vasıta kimliği" value={listing.vehicleId} />
-              <InfoRow label="Satıcı" value={listing.seller} />
-              <InfoRow
-                label="Son ilan fiyatı"
-                value={formatPrice(listing.price)}
-              />
-            </View>
-            <Pressable
-              accessibilityLabel="Tam sahiplik geçmişini aç"
-              style={styles.vehicleProfileLink}
-              onPress={() => go(`/vehicle/${listing.vehicleId}`)}
-            >
-              <View style={styles.vehicleProfileIcon}>
-                <AppIcon name="verified" size={19} color={colors.brandBlue} />
-              </View>
-              <View style={styles.vehicleProfileCopy}>
-                <Text style={styles.vehicleProfileTitle}>
-                  Tam sahiplik ve devir kayıtlarını aç
-                </Text>
-                <Text style={styles.vehicleProfileId}>{listing.vehicleId}</Text>
-              </View>
-              <AppIcon name="right" size={16} color={colors.subtle} />
-            </Pressable>
-          </Section>
-        ) : null}
-
         {listing.isConsignment ||
         sharedReport?.shared ||
-        (listing.sellerId === playerId && hasGallery) ? (
-          <Section title="Galeri güvencesi">
+        listing.sellerId === playerId ? (
+          <Section title="Ekspertiz raporu">
             {listing.isConsignment && listing.galleryName ? (
               <View style={styles.declarationTable}>
                 <InfoRow
@@ -622,7 +628,7 @@ export default function ListingDetailScreen() {
                   <InfoRow
                     label="Hasar kaydı"
                     value={
-                      sharedReport.condition.damageRecord > 0
+                      sharedReport.condition.damageRecordKnown === false ? 'Bilinmiyor' : sharedReport.condition.damageRecord > 0
                         ? formatPrice(sharedReport.condition.damageRecord)
                         : "Yok"
                     }
@@ -637,6 +643,7 @@ export default function ListingDetailScreen() {
                           : "Açılmış"
                     }
                   />
+                  {sharedReport.condition.permanentHistory && <InfoRow label="Kalıcı geçmiş" value={permanentHistoryText(sharedReport.condition.permanentHistory)} />}
                 </View>
                 {(sharedReport.condition as any).scrapNote && (
                   <View style={[styles.securityNote, { borderColor: '#E8BABA', backgroundColor: '#FFF5F5', marginTop: spacing.lg }]}>
@@ -651,10 +658,14 @@ export default function ListingDetailScreen() {
                 durum raporunuzu alabilirsiniz.
               </Text>
             ) : null}
-            {listing.sellerId === playerId && hasGallery ? (
+            {listing.sellerId === playerId ? (
               <Pressable
                 accessibilityLabel="Ekspertiz raporu paylaşımını değiştir"
                 onPress={() => {
+                  if (!listing.inspectionShared && !inspectionDone) {
+                    router.push(`/inspection/${listing.id}`);
+                    return;
+                  }
                   setShared({
                     gameId: listing.id,
                     shared: !listing.inspectionShared,
@@ -668,7 +679,7 @@ export default function ListingDetailScreen() {
                 <Text style={styles.messageSellerText}>
                   {listing.inspectionShared
                     ? "Ekspertiz raporunu gizle"
-                    : "Ekspertiz raporunu alıcılara paylaş"}
+                    : inspectionDone ? "Ekspertiz raporunu alıcılara paylaş" : "Paylaşmak için ekspertiz yaptır"}
                 </Text>
                 <AppIcon name="right" size={14} color={colors.subtle} />
               </Pressable>
@@ -685,8 +696,6 @@ export default function ListingDetailScreen() {
               onPress={() => go(listing.galleryName ? `/gallery/${listing.listedByGalleryId ?? listing.sellerId}` : `/player/${listing.sellerId}`)}
               style={({ pressed }) => [
                 styles.sellerProfile,
-                listing.galleryTier === 3 && { borderColor: '#FFE4B5', borderWidth: 2, backgroundColor: '#FFFAF0' },
-                listing.galleryTier === 2 && { borderColor: '#B0E0E6', borderWidth: 2, backgroundColor: '#F4FAFF' },
                 pressed && styles.sellerPressed,
               ]}
             >
@@ -699,7 +708,6 @@ export default function ListingDetailScreen() {
               ) : (
                 <PlayerAvatar
                   style={sellerProfile?.avatarStyle}
-                  frame={sellerProfile?.profileFrame}
                   size={48}
                 />
               )}
@@ -749,6 +757,7 @@ export default function ListingDetailScreen() {
             />
           ) : null}
         </Section>
+        <SimilarListings listingId={listing.id} />
       </ScrollView>
 
       {isClosed ? (
@@ -760,7 +769,7 @@ export default function ListingDetailScreen() {
         </View>
       ) : !isOwner ? (
         <GuideTarget id="listing.actions" style={[styles.bottomBar, { paddingBottom: Math.max(spacing.xl, insets.bottom + spacing.sm) }]}>
-          {listing.kind !== "emergency" && !isScrapListing && <Pressable
+          {!isScrapListing && <Pressable
             accessibilityLabel="Durum raporu"
             onPress={() => router.push(`/inspection/${listing.id}`)}
             style={styles.secondaryButton}
@@ -768,9 +777,7 @@ export default function ListingDetailScreen() {
             <Text style={styles.secondaryText}>
               {inspectionActive
                 ? `Ekspertiz · ${inspRemainingSec}s`
-                : inspectionDone
-                  ? "Raporu Gör"
-                  : "Ekspertiz"}
+                : inspectionActionLabel}
             </Text>
           </Pressable>
           }
@@ -801,13 +808,13 @@ export default function ListingDetailScreen() {
           </Pressable>
         </GuideTarget>
       ) : null}
-      <Vehicle3DModal
+      {show3D ? <Suspense fallback={<View style={[StyleSheet.absoluteFill, { backgroundColor: '#ffffffee', alignItems: 'center', justifyContent: 'center' }]}><ActivityIndicator /><Text>3D görünüm hazırlanıyor…</Text></View>}><Vehicle3DModal
         visible={show3D}
         onClose={() => setShow3D(false)}
         brand={listing.brand}
         model={listing.model}
         model3dSlug={listing.model3d}
-      />
+      /></Suspense> : null}
     </View>
   );
 }
@@ -1057,7 +1064,10 @@ function ImageSlider({ urls }: { urls: string[] }) {
           <Image
             key={i}
             source={{ uri: localAsset(url) }}
-            resizeMode="cover"
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            recyclingKey={url}
+            priority={i === index ? 'high' : 'low'}
             style={{ width: viewportWidth, height: "100%" }}
           />
         ))}
@@ -1094,7 +1104,7 @@ function ImageSlider({ urls }: { urls: string[] }) {
                 onPress={() => { scrollRef.current?.scrollTo({ x: i * viewportWidth, animated: true }); setIndex(i); }}
                 style={[styles.thumb, i === index && styles.thumbActive]}
               >
-                <Image source={{ uri: localAsset(url) }} resizeMode="cover" style={styles.thumbImg} />
+                <Image source={{ uri: localAsset(url) }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={url} priority="low" style={styles.thumbImg} />
               </Pressable>
             ))}
           </ScrollView>
@@ -1174,12 +1184,18 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   time: { color: colors.subtle, fontSize: 9 },
+  listingTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+  },
   title: {
+    flex: 1,
     color: colors.text,
     fontSize: 20,
     fontWeight: "900",
     letterSpacing: -0.5,
-    marginTop: spacing.sm,
   },
   price: {
     color: colors.brandBlue,
@@ -1210,9 +1226,12 @@ const styles = StyleSheet.create({
   breadcrumb: {
     color: colors.brandBlue,
     fontSize: 10,
-    marginTop: spacing.md,
     fontWeight: "600",
   },
+  breadcrumbRow: { flexDirection: 'row', flexWrap: 'wrap', marginTop: spacing.sm },
+  breadcrumbItem: { flexDirection: 'row', alignItems: 'center' },
+  breadcrumbSeparator: { color: colors.subtle, marginHorizontal: 4 },
+  breadcrumbLink: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 3 },
   locationRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1252,35 +1271,6 @@ const styles = StyleSheet.create({
   },
   quickLabel: { color: colors.text, fontSize: 9, fontWeight: "700" },
   quickLabelActive: { color: colors.brandBlue },
-  vehicleProfileLink: {
-    minHeight: 64,
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  vehicleProfileIcon: {
-    width: 34,
-    height: 34,
-    borderWidth: 1,
-    borderColor: "#D5E2E9",
-    backgroundColor: "#F5F9FB",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  vehicleProfileCopy: { flex: 1, marginLeft: spacing.md },
-  vehicleProfileTitle: { color: colors.text, fontSize: 11, fontWeight: "700" },
-  vehicleProfileId: {
-    color: colors.brandBlue,
-    fontSize: 9,
-    fontWeight: "600",
-    letterSpacing: 0.4,
-    marginTop: 3,
-  },
   tabs: {
     height: 48,
     flexDirection: "row",
@@ -1477,12 +1467,6 @@ const styles = StyleSheet.create({
   reportText: { color: colors.danger, fontSize: 9, fontWeight: "800" },
   securityNote: { flexDirection: 'row', alignItems: 'flex-start', padding: spacing.md, backgroundColor: '#EAF1F8', borderWidth: 1, borderColor: '#C7D5DC', borderRadius: radius.md, gap: spacing.sm },
   securityText: { flex: 1, color: '#194F70', fontSize: 11, lineHeight: 16 },
-  historyIntro: { color: colors.muted, fontSize: 10, lineHeight: 16 },
-  historyFacts: {
-    marginTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
   bottomBar: {
     position: "absolute",
     left: 0,
@@ -1565,3 +1549,4 @@ const rarityLabel = (rarity: VehicleRarity) =>
   ({ special: "ÖZEL", rare: "NADİR", unique: "TEKİL", standard: "STANDART" })[
     rarity
   ];
+import { permanentHistoryText } from '@/shared/vehicleHistory';

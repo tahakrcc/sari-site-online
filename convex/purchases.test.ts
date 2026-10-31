@@ -53,7 +53,7 @@ function vehicle(gameId: string, ownerId: string, ownerName: string) {
 }
 
 describe('satın alma hazırlık kontrolü', () => {
-  test('dolu galeri envanterini işlem başlamadan bildirir ve atomik satışı da engeller', async () => {
+  test.each([true, false])('dolu garajı işlem başlamadan bildirir ve atomik satışı engeller (galeri=%s)', async (hasGallery) => {
     const t = convexTest(schema, modules);
     const data = await t.run(async (ctx) => {
       const buyerUserId = await ctx.db.insert('users', {});
@@ -62,14 +62,14 @@ describe('satın alma hazırlık kontrolü', () => {
         userId: buyerUserId,
         displayName: 'Dolu Galeri',
         username: 'dolu_galeri',
-        gallery: {
+        gallery: hasGallery ? {
           id: 'gallery-full',
           name: 'Dolu Galeri',
           slug: 'dolu-galeri',
           description: '',
           foundedAt: Date.now(),
           theme: 'classic',
-        },
+        } : undefined,
         createdAt: Date.now(),
       });
       for (let index = 0; index < 12; index += 1) {
@@ -118,7 +118,7 @@ describe('satın alma hazırlık kontrolü', () => {
       inventory: { used: 12, limit: 12, full: true },
     });
     await expect(buyer.mutation(api.purchases.purchaseListing, { listingGameId: data.listingGameId }))
-      .rejects.toThrow('envanterin dolu');
+      .rejects.toThrow('Garajın dolu');
 
     const state = await t.run(async (ctx) => ({
       buyer: await ctx.db.get(data.buyerId),
@@ -130,7 +130,7 @@ describe('satın alma hazırlık kontrolü', () => {
     expect(state.transactions).toHaveLength(0);
   });
 
-  test('aktif ilandaki galeri aracı garaj kapasitesini tüketmez', async () => {
+  test.each([true, false])('aktif ilandaki araç garaj kapasitesini tüketmez (galeri=%s)', async (hasGallery) => {
     const t = convexTest(schema, modules);
     const data = await t.run(async (ctx) => {
       const buyerUserId = await ctx.db.insert('users', {});
@@ -139,10 +139,10 @@ describe('satın alma hazırlık kontrolü', () => {
         userId: buyerUserId,
         displayName: 'İlanlı Galeri',
         username: 'ilanli_galeri',
-        gallery: {
+        gallery: hasGallery ? {
           id: 'gallery-listed', name: 'İlanlı Galeri', slug: 'ilanli-galeri',
           description: '', foundedAt: Date.now(), theme: 'classic',
-        },
+        } : undefined,
         createdAt: Date.now(),
       });
       for (let index = 0; index < 12; index += 1) {
@@ -213,13 +213,76 @@ describe('satın alma hazırlık kontrolü', () => {
       reason: 'ready',
       inventory: { used: 11, limit: 12, full: false },
     });
+    // Ownership may change while a stale listing remains active.
+    const originalOwner = await t.run(async ctx => {
+      const car = (await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', 'LISTED-CAPACITY-SALE-VEHICLE')).unique())!;
+      await ctx.db.patch(car._id, { ownerId: 'stale-owner' });
+      return car;
+    });
+    await expect(buyer.query(api.purchases.readiness, { listingGameId: data.listingGameId }))
+      .resolves.toMatchObject({ canPurchase: false, reason: 'vehicle_unavailable' });
+    await expect(buyer.mutation(api.purchases.purchaseListing, { listingGameId: data.listingGameId })).rejects.toThrow('sahipliği');
+    await t.run(ctx => ctx.db.patch(originalOwner._id, { ownerId: originalOwner.ownerId }));
+
+    // Duplicate taps/lost-response retries must settle only once.
+    const attempts = await Promise.allSettled([
+      buyer.mutation(api.purchases.purchaseListing, { listingGameId: data.listingGameId }),
+      buyer.mutation(api.purchases.purchaseListing, { listingGameId: data.listingGameId }),
+    ]);
+    expect(attempts.filter(result => result.status === 'fulfilled')).toHaveLength(2);
+    expect(attempts.filter(result => result.status === 'rejected')).toHaveLength(0);
     await expect(buyer.mutation(api.purchases.purchaseListing, { listingGameId: data.listingGameId }))
-      .resolves.toMatchObject({ vehicleGameId: 'LISTED-CAPACITY-SALE-VEHICLE' });
+      .resolves.toMatchObject({ vehicleGameId: 'LISTED-CAPACITY-SALE-VEHICLE', price: 1_000_000 });
+    await t.run(async ctx => {
+      const updatedBuyer = await ctx.db.get(data.buyerId);
+      expect(updatedBuyer?.purchaseCount).toBe(1);
+      // Sale XP can grant level rewards; a raw price subtraction is not the final balance.
+      expect(updatedBuyer!.balance).toBeGreaterThanOrEqual(19_000_000);
+      expect(updatedBuyer!.balance).toBeLessThan(20_000_000);
+      expect(await ctx.db.query('transactions').collect()).toHaveLength(1);
+      expect((await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', 'LISTED-CAPACITY-SALE-VEHICLE')).unique())?.ownerId).toBe(data.buyerId);
+    });
 
     const summary = await t.run((ctx) => ctx.db
       .query('vehicleOwnershipSummaries')
       .withIndex('by_playerId', (q) => q.eq('playerId', data.buyerId))
       .unique());
     expect(summary).toMatchObject({ activeOwnedCount: 13, activeListedCount: 1 });
+  });
+});
+
+test('two buyers competing for one listing produce one sale and leave the loser unchanged', async () => {
+  const t = convexTest(schema, modules);
+  const data = await t.run(async ctx => {
+    const players = [];
+    for (const name of ['Seller', 'BuyerOne', 'BuyerTwo']) {
+      const userId = await ctx.db.insert('users', {});
+      const playerId = await ctx.db.insert('players', {
+        ...playerDefaults, userId, displayName: name, username: name.toLowerCase(), createdAt: Date.now(),
+      });
+      players.push({ userId, playerId });
+    }
+    const seller = players[0];
+    const carId = await ctx.db.insert('vehicles', vehicle('RACE-CAR', seller.playerId, 'Seller'));
+    await ctx.db.insert('listings', {
+      gameId: 'RACE-LISTING', vehicleGameId: 'RACE-CAR', brand: 'Test', model: 'Araç', trim: 'Standart',
+      year: 2025, mileage: 1000, price: 1_000_000, location: 'Adana', sellerType: 'player',
+      sellerId: seller.playerId, sellerName: 'Seller', sellerRating: 5, status: 'active',
+      fuel: 'Benzin', transmission: 'Otomatik', color: 'Beyaz', postedAtLabel: 'Şimdi', publishedAt: Date.now(),
+    });
+    return { seller, buyers: players.slice(1), carId };
+  });
+  const results = await Promise.allSettled(data.buyers.map(buyer => t.withIdentity({ subject: buyer.userId })
+    .mutation(api.purchases.purchaseListing, { listingGameId: 'RACE-LISTING' })));
+  expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+  expect(results.filter(result => result.status === 'rejected')).toHaveLength(1);
+  const winner = data.buyers[results.findIndex(result => result.status === 'fulfilled')];
+  const loser = data.buyers[results.findIndex(result => result.status === 'rejected')];
+  await t.run(async ctx => {
+    expect((await ctx.db.get(data.carId))?.ownerId).toBe(winner.playerId);
+    expect(await ctx.db.query('transactions').collect()).toHaveLength(1);
+    expect(await ctx.db.get(loser.playerId)).toMatchObject({ balance: 20_000_000, purchaseCount: 0 });
+    expect(await ctx.db.get(winner.playerId)).toMatchObject({ purchaseCount: 1 });
+    expect(await ctx.db.get(data.seller.playerId)).toMatchObject({ saleCount: 1 });
   });
 });

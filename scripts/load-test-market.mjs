@@ -22,6 +22,14 @@ const percentile = (values, ratio) => {
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * ratio))];
 };
 
+const probeClient = new ConvexHttpClient(targetUrl);
+const probePage = await probeClient.query(api.listings.listActivePaged, {
+  paginationOpts: { cursor: null, numItems: 20 },
+});
+if (!probePage.page.length) throw new Error('Yük testi için en az bir aktif ilan gerekli.');
+const probeListingId = probePage.page[0].id;
+const nextPageCursor = probePage.isDone ? null : probePage.continueCursor;
+
 const journeys = [
   ['activeCount', (client) => client.query(api.listings.activeCount, {})],
   ['promoted', (client) => client.query(api.listings.listActivePromoted, {})],
@@ -29,6 +37,10 @@ const journeys = [
   ['firstPage', (client) => client.query(api.listings.listActivePaged, {
     paginationOpts: { cursor: null, numItems: 20 },
   })],
+  ...(nextPageCursor ? [['nextPage', (client) => client.query(api.listings.listActivePaged, {
+    paginationOpts: { cursor: nextPageCursor, numItems: 20 },
+  })]] : []),
+  ['listingDetail', (client) => client.query(api.listings.get, { gameId: probeListingId })],
   ['aggregations', (client) => client.query(api.listings.marketAggregationsPaged, {
     paginationOpts: { cursor: null, numItems: 100 },
   })],

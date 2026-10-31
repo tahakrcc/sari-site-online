@@ -1,8 +1,10 @@
+import { internalMutation } from '../functions';
+import { assertLegacyMetricRebuildAllowed } from '../lib/shardedMetrics';
 import { makeFunctionReference } from 'convex/server';
 import { v } from 'convex/values';
 
 import type { Doc } from '../_generated/dataModel';
-import { internalMutation } from '../_generated/server';
+
 import { enqueueGalleryMetricsJob, enqueueListingFavoriteJob } from './operationalMetricsJobs';
 
 const BATCH = 50;
@@ -68,6 +70,7 @@ export const run = internalMutation({
   args: { reset: v.optional(v.boolean()) },
   returns: v.object({ phase: phaseValidator, processed: v.number(), done: v.boolean() }),
   handler: async (ctx, args): Promise<{ phase: Phase; processed: number; done: boolean }> => {
+    await assertLegacyMetricRebuildAllowed(ctx);
     const now = Date.now();
     let state = await ctx.db
       .query('metricsBackfillState')

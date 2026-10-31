@@ -1,3 +1,4 @@
+import { usePlayerStore } from '@/store/player';
 import { useSafeRouter } from '@/lib/navigation';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
@@ -28,12 +29,15 @@ export default function GallerySellScreen() {
   const activeBuyRequest = useActiveBuyRequest(buyRequestId);
   const galleryId = activeBuyRequest?.galleryOwnerId ?? params.galleryId;
   const gallery = usePublicProfile(galleryId);
+  const playerId = usePlayerStore(state => state.player.id);
+  const requestUnavailable = Boolean(buyRequestId) && !activeBuyRequest;
+  const ownGallery = galleryId === playerId;
   const { requestToGallery: request } = useGalleryDealMutations();
 
   const [vehicleSearch, setVehicleSearch] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | undefined>();
-  const candidateState = useGallerySaleCandidatesPaged(vehicleSearch, buyRequestId, 40);
+  const candidateState = useGallerySaleCandidatesPaged(vehicleSearch, buyRequestId, 40, pickerOpen || !selectedVehicle);
   const eligibleCandidates = useMemo(
     () => candidateState.items.filter((vehicle) => !vehicle.activeGalleryDeal),
     [candidateState.items],
@@ -72,14 +76,25 @@ export default function GallerySellScreen() {
     if (eligibleCandidates.length !== 1 || candidateState.canLoadMore) setPickerOpen(true);
   }, [buyRequestId, candidateState.canLoadMore, candidateState.isLoadingFirst, eligibleCandidates.length, selectedVehicle]);
 
+  // The server checks request criteria after pagination. A full first page of
+  // unrelated garage vehicles can therefore yield an empty result even when a
+  // matching vehicle exists later. Continue until a usable match or the end.
+  useEffect(() => {
+    if (!buyRequestId || !activeBuyRequest || !pickerOpen || selectedVehicle
+      || eligibleCandidates.length || !candidateState.canLoadMore) return;
+    candidateState.loadMore(40);
+  }, [buyRequestId, activeBuyRequest, pickerOpen, selectedVehicle, eligibleCandidates.length, candidateState.canLoadMore, candidateState.loadMore]);
+
   if (!galleryId) {
     return <View style={styles.screen}><MarketHeader title="Galeriye Sat" compact onBack={() => router.back()} /><View style={styles.center}><Text style={styles.muted}>Galeri seçilmedi.</Text></View></View>;
   }
 
   const submit = async () => {
     setError(null);
+    if (ownGallery) { setError('Kendi galerine teklif gönderemezsin.'); return; }
+    if (buyRequestId && activeBuyRequest === undefined) { setError('Alım talebi yükleniyor.'); return; }
     if (buyRequestId && activeBuyRequest === null) { setError('Bu alım talebi artık aktif değil.'); return; }
-    if (!selectedVehicle) { setError('Bir araç seçin.'); return; }
+    if (!selectedVehicle) { setPickerOpen(true); return; }
     const p = Number(price);
     if (!p || p <= 0) { setError('Geçerli bir fiyat girin.'); return; }
     if (maxPrice && p > maxPrice) { setError(`Fiyat galerinin bütçesini (${formatPrice(maxPrice)}) aşamaz.`); return; }
@@ -172,10 +187,11 @@ export default function GallerySellScreen() {
           </>
         ) : null}
 
+        {ownGallery ? <Text style={styles.error}>Kendi galerine teklif gönderemezsin.</Text> : null}
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
-        <Pressable accessibilityLabel="Teklifi gönder" disabled={busy} onPress={submit} style={[styles.submit, busy && { opacity: 0.6 }]}>
-          {busy ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.submitText}>{selectedVehicle ? 'Teklifi Gönder' : 'Araç Seç ve Gönder'}</Text>}
+        <Pressable accessibilityLabel="Teklifi gönder" disabled={busy || requestUnavailable || ownGallery} onPress={submit} style={[styles.submit, busy && { opacity: 0.6 }]}>
+          {busy ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.submitText}>{selectedVehicle ? 'Teklifi Gönder' : 'Araç Seç'}</Text>}
         </Pressable>
       </KeyboardSafeForm>
       <GalleryVehiclePickerModal
@@ -186,7 +202,7 @@ export default function GallerySellScreen() {
         loading={candidateState.isLoadingFirst}
         loadingMore={candidateState.isLoadingMore}
         canLoadMore={candidateState.canLoadMore}
-        emptyMessage={buyRequestId ? 'Galerinin talebine uygun aracın yok.' : 'İlanda veya takas işleminde olmayan aracın yok.'}
+        emptyMessage={buyRequestId ? 'Talebin marka, model, yıl ve kilometre koşullarını kontrol et. Aktif ilan veya takastaki araçlar seçilemez.' : 'İlanda veya takas işleminde olmayan aracın yok.'}
         onSearch={setVehicleSearch}
         onLoadMore={() => candidateState.loadMore(40)}
         onRetry={candidateState.refresh}

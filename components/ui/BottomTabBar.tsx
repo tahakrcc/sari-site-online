@@ -1,5 +1,7 @@
 import { isRouteActive, useSafeRouter } from '@/lib/navigation';
 import { usePathname } from 'expo-router';
+import { useKeyboardState } from 'react-native-keyboard-controller';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
@@ -19,8 +21,11 @@ const TABS: { label: string; icon: AppIconName; route: string }[] = [
 export function BottomTabBar() {
   const router = useSafeRouter();
   const pathname = usePathname();
+  const insets = useSafeAreaInsets();
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
+  if (keyboardVisible) return null;
   return (
-    <GuideTarget id="nav.tabs" style={styles.bar}>
+    <GuideTarget id="nav.tabs" style={[styles.bar, { height: 64 + Math.max(insets.bottom, 8), paddingBottom: Math.max(insets.bottom, 8), paddingLeft: insets.left, paddingRight: insets.right }]}>
       {TABS.map((tab) => {
         const active = isRouteActive(pathname, tab.route as any);
         if (tab.route === '/create') {

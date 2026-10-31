@@ -40,7 +40,7 @@ const VALID_CATEGORIES = new Set<VehicleCategory>([
   'automobile', 'suv', 'electric', 'motorcycle', 'commercial', 'marine',
   'caravan', 'classic', 'atv', 'utv', 'scrap',
 ]);
-const VALID_SORTS = new Set<ListingFeedSortMode>(['recommended', 'newest', 'priceLow', 'priceHigh']);
+const VALID_SORTS = new Set<ListingFeedSortMode>(['recommended', 'newest', 'oldest', 'priceLow', 'priceHigh']);
 const ROUTE_PARAM_KEYS: (keyof ListingRouteParams)[] = [
   'category', 'q', 'brand', 'model', 'location', 'minPrice', 'maxPrice', 'sort',
 ];

@@ -2,9 +2,9 @@
 import { convexTest } from 'convex-test';
 import { describe, expect, it, vi } from 'vitest';
 
-import { internal } from './_generated/api';
+import { api, internal } from './_generated/api';
 import schema from './schema';
-import { istanbulWeekWindow } from './lib/weeklyLeaderboard';
+import { istanbulWeekWindow, recordWeeklyActivity } from './lib/weeklyLeaderboard';
 import {
   weeklyLeaderboardPoints,
   weeklyLeaderboardRewardForRank,
@@ -45,6 +45,51 @@ async function insertPlayer(t: ReturnType<typeof convexTest>, index: number) {
 }
 
 describe('weekly leaderboard', () => {
+  it('finishes multiple expired badge batches without rescheduling cleared players', async () => {
+    vi.useFakeTimers();
+    try {
+      const t = convexTest(schema, modules);
+      for (let i = 0; i < 101; i++) {
+        const playerId = await insertPlayer(t, 2000 + i);
+        await t.run((ctx) => ctx.db.patch(playerId, {
+          temporaryBadgeId: 'weekly-leader-gold', temporaryBadgeExpiresAt: Date.now() - 1,
+        }));
+      }
+      expect(await t.mutation(internal.weeklyLeaderboard.cleanupExpiredBadges, {})).toEqual({ cleaned: 100 });
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      expect(await t.mutation(internal.weeklyLeaderboard.cleanupExpiredBadges, {})).toEqual({ cleaned: 0 });
+      const players = await t.run((ctx) => ctx.db.query('players').collect());
+      expect(players.every((p) => p.temporaryBadgeExpiresAt === undefined && p.temporaryBadgeId === undefined)).toBe(true);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it('only cleans expired badges and does not loop over players without expiry', async () => {
+    vi.useFakeTimers();
+    try {
+      const t = convexTest(schema, modules);
+      for (let i = 0; i < 101; i++) await insertPlayer(t, 1000 + i);
+      const expiredId = await insertPlayer(t, 1200);
+      const futureId = await insertPlayer(t, 1201);
+      await t.run(async (ctx) => {
+        await ctx.db.patch(expiredId, { temporaryBadgeId: 'weekly-leader-gold', temporaryBadgeExpiresAt: Date.now() - 1, equippedBadgeId: 'weekly-leader-gold' });
+        await ctx.db.patch(futureId, { temporaryBadgeId: 'weekly-leader-gold', temporaryBadgeExpiresAt: Date.now() + 60_000 });
+      });
+      expect(await t.mutation(internal.weeklyLeaderboard.cleanupExpiredBadges, {})).toEqual({ cleaned: 1 });
+      expect(await t.mutation(internal.weeklyLeaderboard.cleanupExpiredBadges, {})).toEqual({ cleaned: 0 });
+      await t.run(async (ctx) => {
+        expect((await ctx.db.get(expiredId))?.equippedBadgeId).toBeUndefined();
+        expect((await ctx.db.get(futureId))?.temporaryBadgeId).toBe('weekly-leader-gold');
+        expect(await ctx.db.system.query('_scheduled_functions').collect()).toHaveLength(0);
+      });
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
   it('starts a new week at Monday 00:00 Europe/Istanbul', () => {
     const before = istanbulWeekWindow(Date.parse('2026-08-23T20:59:59.999Z'));
     const after = istanbulWeekWindow(Date.parse('2026-08-23T21:00:00.000Z'));
@@ -229,5 +274,43 @@ describe('weekly leaderboard', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+
+it('excludes a newly opened gallery from scoring, ranks and weekly rewards', async () => {
+  const t = convexTest(schema, modules);
+  const galleryId = await insertPlayer(t, 201);
+  const individualId = await insertPlayer(t, 202);
+  const now = Date.now();
+  const { weekKey } = istanbulWeekWindow(now);
+  await t.run(async ctx => {
+    const owner = (await ctx.db.get(galleryId))!;
+    await recordWeeklyActivity(ctx, owner, { sales: 10 }, now);
+    await recordWeeklyActivity(ctx, (await ctx.db.get(individualId))!, { sales: 1 }, now);
+    await ctx.db.patch(galleryId, { gallery: { id: 'test-gallery', name: 'Test Galeri', slug: 'test-gallery', description: '', theme: 'official', foundedAt: now } });
+    // Even a stale caller snapshot must not bypass gallery eligibility.
+    await recordWeeklyActivity(ctx, owner, { sales: 5 }, now);
+    const stat = await ctx.db.query('weeklyLeaderboardStats').withIndex('by_weekKey_and_playerId', q => q.eq('weekKey', weekKey).eq('playerId', galleryId)).unique();
+    expect(stat?.sales).toBe(10);
+    await ctx.db.insert('weeklyLeaderboardRuns', { weekKey, status: 'running', processedCount: 0, startedAt: now });
+  });
+  const individual = (await t.run(ctx => ctx.db.get(individualId)))!;
+  const owner = (await t.run(ctx => ctx.db.get(galleryId)))!;
+  const board = await t.withIdentity({ subject: individual.userId }).query(api.weeklyLeaderboard.leaderboard, {});
+  expect(board.entries.map(entry => entry.id)).toEqual([individualId]);
+  expect(board.myRank).toBe(1);
+  expect(board.groupSize).toBe(1);
+  const excluded = await t.withIdentity({ subject: owner.userId }).query(api.weeklyLeaderboard.leaderboard, {});
+  expect(excluded.myRank).toBeNull();
+  expect(excluded.myStats).toBeNull();
+  expect(excluded.estimatedReward).toBeNull();
+  await t.mutation(internal.weeklyLeaderboard.finalizeBatch, { weekKey, nextRank: 1 });
+  await t.run(async ctx => {
+    const rewards = await ctx.db.query('weeklyLeaderboardRewards').collect();
+    expect(rewards).toHaveLength(1);
+    expect(rewards[0]).toMatchObject({ playerId: individualId, rank: 1 });
+    expect((await ctx.db.get(galleryId))?.balance).toBe(owner.balance);
+    expect((await ctx.db.get(galleryId))?.temporaryBadgeId).toBeUndefined();
   });
 });

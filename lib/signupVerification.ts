@@ -1,7 +1,7 @@
 import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
 
-import { isLocalConvexUrl } from '@/shared/signupEnvironment';
+import { canSkipSignupProof } from '@/shared/signupEnvironment';
 
 const SIGNUP_VERIFICATION_URL = process.env.EXPO_PUBLIC_SIGNUP_VERIFICATION_URL
   ?? 'https://sariaraba.com.tr/kayit-dogrula.html';
@@ -9,9 +9,12 @@ const CALLBACK_URL = 'sariaraba://auth-verified';
 export type AuthVerificationScope = 'signup' | 'signin' | 'recovery' | 'recovery-regenerate';
 
 export async function obtainAuthVerification(scope: AuthVerificationScope) {
-  // Yerel Convex'te Cloudflare tarayıcısı açılmaz. Asıl yetki kontrolü sunucuda
-  // deployment bayrağı + loopback adresiyle birlikte yapılır.
-  if (isLocalConvexUrl(process.env.EXPO_PUBLIC_CONVEX_URL)) {
+  // Yerel doğrulama atlaması hem istemcide açıkça istenmiş hem de gerçek
+  // loopback sunucuya bağlı olmalı. Nihai yetki kontrolü yine sunucudadır.
+  if (canSkipSignupProof(
+    process.env.EXPO_PUBLIC_LOCAL_SIGNUP_WITHOUT_PROOF,
+    process.env.EXPO_PUBLIC_CONVEX_URL,
+  )) {
     return { authNonce: 'local-development', authProof: 'local-development' };
   }
 

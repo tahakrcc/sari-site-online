@@ -1,12 +1,16 @@
+import { mutation } from './functions';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 import { v } from 'convex/values';
-import { mutation, query } from './_generated/server';
+import { query } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
 import type { QueryCtx } from './_generated/server';
 import { requireAdmin, recordAdminAction } from './lib/admin';
 import { insertTransactionWithMetrics, insertVehicleWithMetrics, recordVehicleOwnerTypeChange, recordVehicleOwnershipChange } from './lib/metrics';
 import { recordOwnershipTransition } from './lib/vehicleOwnershipEvents';
-import { insertNotification } from './lib/commonCounters';
+import { adjustPromotionBalance, availablePromotionBalance, insertNotification } from './lib/commonCounters';
+import { changeTkBalance } from './lib/weeklyBrandCore';
+import { notify } from './lib/notify';
+import { PROMOTION_DURATION_HOURS } from '../shared/promotionConfig';
 
 const cleanReason = (value: string) => {
   const reason = value.trim().slice(0, 200);
@@ -31,7 +35,7 @@ const assertActiveTarget = (target: Doc<'players'> | null) => {
 const partyValidator = v.object({ id: v.union(v.id('players'), v.null()), name: v.string() });
 const transactionRowValidator = v.object({
   id: v.id('transactions'), listingGameId: v.string(), vehicleGameId: v.string(), buyer: partyValidator, seller: partyValidator,
-  price: v.number(), source: v.union(v.literal('listing'), v.literal('offer'), v.literal('direct'), v.literal('consignment'), v.literal('scrap'), v.literal('trade'), v.literal('admin_grant')), completedAt: v.number(),
+  price: v.number(), source: v.union(v.literal('listing'), v.literal('offer'), v.literal('direct'), v.literal('consignment'), v.literal('scrap'), v.literal('quick_sale'), v.literal('trade'), v.literal('admin_grant'), v.literal('auction'), v.literal('brokerage')), completedAt: v.number(),
 });
 const garageRowValidator = v.object({
   id: v.string(), brand: v.string(), model: v.string(), trim: v.string(), year: v.number(), mileage: v.number(), marketValue: v.number(), rarity: v.string(),
@@ -176,6 +180,86 @@ export const playerGaragePaged = query({
   },
 });
 
+export const playerResources = query({
+  args: { playerId: v.id('players') },
+  returns: v.object({ tkTokens: v.number(), seals: v.number(), promotionTokens: v.number() }),
+  handler: async (ctx, { playerId }) => {
+    await requireAdmin(ctx);
+    const [wallet, promotionTokens] = await Promise.all([
+      ctx.db.query('tkWallets').withIndex('by_playerId', q => q.eq('playerId', playerId)).unique(),
+      availablePromotionBalance(ctx, playerId),
+    ]);
+    return { tkTokens: wallet?.balance ?? 0, seals: wallet?.seals ?? 0, promotionTokens };
+  },
+});
+
+export const grantPlayerResource = mutation({
+  args: {
+    playerId: v.id('players'),
+    resource: v.union(v.literal('tk_token'), v.literal('seal'), v.literal('promotion_token')),
+    amount: v.number(), reason: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const admin = await requireAdmin(ctx);
+    const target = assertActiveTarget(await ctx.db.get(args.playerId));
+    const reason = cleanReason(args.reason);
+    const max = args.resource === 'tk_token' ? 100_000 : args.resource === 'seal' ? 100 : 20;
+    if (!Number.isSafeInteger(args.amount) || args.amount < 1 || args.amount > max) {
+      throw new Error(`Miktar 1–${max} arasında tam sayı olmalıdır.`);
+    }
+    const now = Date.now();
+    if (args.resource === 'tk_token') {
+      await changeTkBalance(ctx, {
+        playerId: target._id, eventKey: `tk:admin:${crypto.randomUUID()}`,
+        kind: 'admin_grant', amount: args.amount, now,
+      });
+    } else if (args.resource === 'seal') {
+      const wallet = await ctx.db.query('tkWallets').withIndex('by_playerId', q => q.eq('playerId', target._id)).unique();
+      const seals = (wallet?.seals ?? 0) + args.amount;
+      if (!Number.isSafeInteger(seals)) throw new Error('Mühür bakiyesi geçersiz.');
+      if (wallet) await ctx.db.patch(wallet._id, { seals, updatedAt: now });
+      else await ctx.db.insert('tkWallets', { playerId: target._id, balance: 0, seals, updatedAt: now });
+    } else {
+      for (let index = 0; index < args.amount; index += 1) {
+        await ctx.db.insert('promotionEntitlements', {
+          playerId: target._id, source: 'admin_grant', durationHours: PROMOTION_DURATION_HOURS,
+          status: 'available', createdAt: now, balanceCounted: true,
+        });
+      }
+      await adjustPromotionBalance(ctx, target._id, args.amount);
+    }
+    const label = args.resource === 'tk_token' ? 'TK Jetonu' : args.resource === 'seal' ? 'mühür' : 'öne çıkarma jetonu';
+    await recordAdminAction(ctx, admin, {
+      action: `admin_grant_${args.resource}`, target, amount: args.amount, note: reason,
+    });
+    await insertNotification(ctx, {
+      playerId: target._id, type: 'admin_resource', title: `${label} hesabına eklendi`,
+      message: `Yönetim tarafından +${args.amount} ${label} eklendi. Neden: ${reason}`,
+      read: false, createdAt: now,
+    });
+    return null;
+  },
+});
+
+export const sendPlayerNotification = mutation({
+  args: { playerId: v.id('players'), title: v.string(), message: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const admin = await requireAdmin(ctx);
+    const target = assertActiveTarget(await ctx.db.get(args.playerId));
+    const title = args.title.trim();
+    const message = args.message.trim();
+    if (title.length < 3 || title.length > 80) throw new Error('Bildirim başlığı 3–80 karakter olmalıdır.');
+    if (message.length < 3 || message.length > 500) throw new Error('Bildirim metni 3–500 karakter olmalıdır.');
+    await notify(ctx, { playerId: target._id, type: 'admin_message', title, message, data: { url: '/notifications' } });
+    await recordAdminAction(ctx, admin, {
+      action: 'admin_direct_notification', target, detail: title, note: message,
+    });
+    return null;
+  },
+});
+
 export const catalogOptions = query({
   args: {},
   returns: v.array(catalogOptionValidator),
@@ -242,7 +326,7 @@ export const addVehicleToGarage = mutation({
     await ctx.db.insert('adminOperationKeys', { adminId: admin._id, idempotencyKey, operation: 'add_vehicle', targetPlayerId: target._id, vehicleGameId, requestFingerprint, createdAt: now });
     await recordAdminAction(ctx, admin, { action: 'admin_add_vehicle', target, detail: `${catalog.brand} ${catalog.model} (${vehicleGameId})`, note: reason });
     await ctx.db.insert('vehicleEvents', { vehicleGameId, playerId: target._id, type: 'admin_added', title: 'Admin araç eklemesi', description: reason, createdAt: now });
-    await insertNotification(ctx, { playerId: target._id, vehicleGameId, type: 'system', title: 'Garajınıza araç eklendi', message: 'Admin tarafından garajınıza araç eklendi', read: false, createdAt: now });
+    await insertNotification(ctx, { playerId: target._id, vehicleGameId, type: 'admin_vehicle_added', title: 'Garajınıza araç eklendi', message: 'Admin tarafından garajınıza araç eklendi', read: false, createdAt: now });
     return { vehicleGameId, duplicate: false };
   },
 });
@@ -301,7 +385,7 @@ export const archiveGarageVehicle = mutation({
     await ctx.db.insert('adminOperationKeys', { adminId: admin._id, idempotencyKey, operation: 'archive_vehicle', targetPlayerId: target._id, vehicleGameId: vehicle.gameId, requestFingerprint, createdAt: now });
     await recordAdminAction(ctx, admin, { action: 'admin_archive_vehicle', target, detail: `${vehicle.brand} ${vehicle.model} (${vehicle.gameId})`, note: reason });
     await ctx.db.insert('vehicleEvents', { vehicleGameId: vehicle.gameId, playerId: target._id, type: 'admin_removed', title: 'Admin araç kaldırması', description: reason, createdAt: now });
-    await insertNotification(ctx, { playerId: target._id, vehicleGameId: vehicle.gameId, type: 'system', title: 'Garajınızdaki araç kaldırıldı', message: 'Admin tarafından garajınızdaki araç kaldırıldı', read: false, createdAt: now });
+    await insertNotification(ctx, { playerId: target._id, vehicleGameId: vehicle.gameId, type: 'admin_vehicle_removed', title: 'Garajınızdaki araç kaldırıldı', message: `${vehicle.brand} ${vehicle.model} (${vehicle.gameId}) garajınızdan kaldırıldı. Neden: ${reason}`, read: false, createdAt: now });
     return { vehicleGameId: vehicle.gameId, duplicate: false };
   },
 });

@@ -23,7 +23,7 @@ export function EmergencyListings({ enabled = true }: { enabled?: boolean }) {
   const active = rows?.filter(row => (row.emergencyStartsAt ?? 0) <= now && (row.emergencyEndsAt ?? 0) > now);
   if (!active?.length) return null;
   return <View>
-    <SectionHeading title="Acil Satılık" subtitle="Ekspertiz ve pazarlık yok · ilk alan kazanır" style={styles.heading} />
+    <SectionHeading title="Fırsat Araçları" subtitle="Ara sıra belirir · süre sınırlı · ekspertiz isteğe bağlı" style={styles.heading} />
     <View style={styles.grid}>{active.map(row => <View key={row.id} style={styles.item}>
       <MixedShowcaseCard item={{ kind: 'vehicle', id: row.id, listing: row as Listing }} now={now} onPress={() => router.push(`/listing/${row.id}`)} />
       <Pressable accessibilityLabel={`${row.brand} ${row.model} acil ilanını incele`} onPress={() => router.push(`/listing/${row.id}`)} style={styles.badge}>

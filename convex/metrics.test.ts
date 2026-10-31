@@ -1,3 +1,4 @@
+import { readSystemMetrics, readDailyMetrics } from './lib/shardedMetrics';
 import { convexTest } from 'convex-test';
 import { makeFunctionReference } from 'convex/server';
 import { describe, expect, it } from 'vitest';
@@ -16,6 +17,8 @@ import {
 } from './lib/metrics';
 import schema from './schema';
 import { modules } from './test.setup';
+import { availableBalance } from './lib/balance';
+import { UNLIMITED_MONEY_VALUE } from '../shared/economyPrivileges';
 
 const runMetricsBackfill = makeFunctionReference<
   'mutation',
@@ -129,14 +132,44 @@ describe('operational metrics', () => {
     });
 
     await t.run(async (ctx) => {
-      const system = await ctx.db.query('systemMetrics').withIndex('by_key', (q) => q.eq('key', 'global')).unique();
-      const daily = await ctx.db.query('dailyMetrics').collect();
+      const system = await readSystemMetrics(ctx);
+      const daily = [await readDailyMetrics(ctx, '2023-11-15')];
       const gallery = await ctx.db.query('galleryStats').collect();
       expect(system).toMatchObject({ transactionsTotal: 1, totalTradeVolume: 2_000_000 });
       expect(daily).toHaveLength(1);
       expect(daily[0]).toMatchObject({ transactionCount: 1, transactionVolume: 2_000_000, galleryCommission: 100_000 });
       expect(gallery[0]).toMatchObject({ totalSalesCount: 1, totalRevenue: 2_000_000, totalCommission: 100_000 });
     });
+  });
+
+  it('records completed vehicle sales for both the brand and overall market signal', async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      const vehicle = {
+        gameId: 'market-signal-vehicle', brand: 'Aurin', model: 'A4', trim: 'Premium', year: 2025,
+        mileage: 10_000, color: 'black', colorName: 'Siyah', fuel: 'Benzin', transmission: 'Otomatik',
+        marketValue: 1_000_000, lastSalePrice: 1_000_000, rarity: 'standard' as const, ownerType: 'system' as const,
+        ownerId: 'system', ownerName: 'Sistem', ownershipHistory: [], createdAt: 1_700_000_000_000,
+      };
+      await insertVehicleWithMetrics(ctx, vehicle);
+      await insertTransactionWithMetrics(ctx, {
+        listingGameId: 'market-signal-listing', vehicleGameId: vehicle.gameId,
+        buyerType: 'player', buyerId: 'buyer', buyerName: 'Alıcı',
+        sellerType: 'player', sellerId: 'seller', sellerName: 'Satıcı',
+        price: 1_100_000, source: 'listing', listingPublishedAt: 1_700_000_000_000 - 12 * 60 * 60_000,
+        completedAt: 1_700_000_000_000,
+      });
+      await insertTransactionWithMetrics(ctx, {
+        listingGameId: 'market-signal-admin', vehicleGameId: vehicle.gameId,
+        buyerType: 'player', buyerId: 'buyer', buyerName: 'Alıcı',
+        sellerType: 'system', sellerId: 'system', sellerName: 'Sistem',
+        price: 50_000_000, source: 'admin_grant', completedAt: 1_700_000_000_000,
+      });
+    });
+    const rows = await t.run(ctx => ctx.db.query('brandMarketActivityBuckets').collect());
+    expect(rows).toHaveLength(2);
+    expect(rows.map(row => row.brand)).toEqual(expect.arrayContaining(['Aurin', '__all_brands__']));
+    expect(rows[0]).toMatchObject({ weightedSales: 1, weightedPriceRatioTotal: 1.1, weightedListingDurationHours: 12 });
   });
 
   it('never lets gallery counters go below zero', async () => {
@@ -173,10 +206,25 @@ describe('operational metrics', () => {
     });
 
     await t.run(async (ctx) => {
-      const system = await ctx.db.query('systemMetrics').withIndex('by_key', (q) => q.eq('key', 'global')).unique();
-      const daily = await ctx.db.query('dailyMetrics').collect();
+      const system = await readSystemMetrics(ctx);
+      const daily = [await readDailyMetrics(ctx, '2023-11-15')];
       expect(system).toMatchObject({ moneySupply: 250_000, totalVehicles: 1, playerOwnedVehicles: 0, openReports: 1 });
       expect(daily[0]).toMatchObject({ storePurchaseCount: 1, storeCoinsGranted: 75_000, storeRefundCount: 1 });
+    });
+  });
+
+  it('keeps the admin portal owner balance unchanged while exposing unlimited spending power', async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      const userId = await ctx.db.insert('users', { email: 'admin-tk-economy@example.com' });
+      const playerId = await ctx.db.insert('players', { ...playerFields(userId, 'tahakaraca'), role: 'owner' });
+      const player = await ctx.db.get(playerId);
+      if (!player) throw new Error('fixture missing');
+      expect(availableBalance(player)).toBe(UNLIMITED_MONEY_VALUE);
+      await patchPlayerWithMetrics(ctx, player, { balance: player.balance - 900_000 });
+      expect((await ctx.db.get(playerId))?.balance).toBe(1_000_000);
+      await patchPlayerWithMetrics(ctx, player, { balance: player.balance + 500_000 });
+      expect((await ctx.db.get(playerId))?.balance).toBe(1_000_000);
     });
   });
 
@@ -245,7 +293,7 @@ describe('operational metrics', () => {
 
     await t.run(async (ctx) => {
       const state = await ctx.db.query('metricsBackfillState').withIndex('by_key', (q) => q.eq('key', 'v1')).unique();
-      const system = await ctx.db.query('systemMetrics').withIndex('by_key', (q) => q.eq('key', 'global')).unique();
+      const system = await readSystemMetrics(ctx);
       const gallery = await ctx.db.query('galleryStats').collect();
       const listing = await ctx.db.query('listingStats').withIndex('by_listing', (q) => q.eq('listingGameId', 'metrics-backfill-listing')).unique();
       expect(state).toMatchObject({ phase: 'done', totalPlayers: 1, totalGalleries: 1, activeListings: 1 });

@@ -1,58 +1,70 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
 import { useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { useQuery } from 'convex/react';
+import { brokerageInspectionApi } from '@/shared/brokerageInspectionApi';
+import { BrokerageReport } from '@/components/brokerage/brokerage-inspection';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { AppIcon } from '@/components/ui/AppIcon';
+import { BrandIdentityMark } from '@/components/ui/BrandIdentityMark';
 import { MarketHeader } from '@/components/ui/MarketHeader';
 import { VehiclePhoto } from '@/components/ui/VehiclePhoto';
-import { Vehicle3DModal } from '@/components/3d/Vehicle3DModal';
+import { vehicleModelSlug } from '@/data/catalog';
+import { useModelUrl } from '@/hooks/useVehicleModel';
 import { colors, radius, spacing } from '@/constants/theme';
 import { formatMileage, formatPrice } from '@/data/mock';
-import { useVehicleById, useVehicleEvents, useMyVehicleDeclarationDefaults } from '@/hooks/useMarketData';
-import { VehicleOwnershipRecord } from '@/types/vehicle';
+import { useVehicleByIdRaw, useMyVehicleDeclarationDefaults } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
 import { LocalizedAlert as Alert } from '@/lib/localizedAlert';
+
+const Vehicle3DModal = lazy(() => import('@/components/3d/Vehicle3DModal').then(module => ({ default: module.Vehicle3DModal })));
 
 export default function VehicleProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useSafeRouter();
-  const vehicle = useVehicleById(id);
-  const events = useVehicleEvents(id);
+  const vehicle = useVehicleByIdRaw(id);
   const playerId = usePlayerStore((state) => state.player.id);
-  const [show3D, setShow3D] = useState(false);
-
   const isOwner = vehicle?.currentOwner.type === 'player' && vehicle.currentOwner.id === playerId;
+  const [show3D, setShow3D] = useState(false);
+  useModelUrl(vehicle?.model3d ?? (vehicle ? vehicleModelSlug(vehicle.brand, vehicle.model) : undefined));
+  useEffect(() => {
+    if (!vehicle) return;
+    const timer = setTimeout(() => { void import('@/components/3d/Vehicle3DModal'); }, 1_000);
+    return () => clearTimeout(timer);
+  }, [vehicle?.id]);
+  const inspectionReports = useQuery(brokerageInspectionApi.vehicleReports, isOwner && vehicle ? { vehicleGameId: vehicle.id } : 'skip');
+
   const declarationDefaults = useMyVehicleDeclarationDefaults(isOwner && vehicle ? vehicle.id : undefined);
   const hasDamage = declarationDefaults ? Object.values(declarationDefaults.bodyParts).some(v => v === 'damaged') : false;
   const canScrap = declarationDefaults?.damageClass === 'heavy' || declarationDefaults?.damageClass === 'total_loss';
 
 
-  if (!vehicle) {
+  if (vehicle === undefined) {
     return (
-      <View style={styles.screen}>
+      <ScreenSafeArea style={styles.screen}>
         <MarketHeader title="Araç Profili" compact onBack={() => router.back()} />
-        <View style={styles.notFound}><Text style={styles.notFoundTitle}>Araç kaydı bulunamadı.</Text><Text style={styles.notFoundText}>Araç kimliği geçersiz veya kayıt artık erişilebilir değil.</Text></View>
-      </View>
+        <View style={styles.notFound}><ActivityIndicator color={colors.brandBlue} /></View>
+      </ScreenSafeArea>
     );
   }
 
-  const transfers = vehicle.ownershipHistory.slice(1).map((record, index) => ({
-    id: `transfer-${record.id}`,
-    previousOwner: vehicle.ownershipHistory[index].owner,
-    newOwner: record.owner,
-    transferredAt: record.acquiredAt,
-    price: record.acquiredPrice,
-  }));
-  const firstPrice = vehicle.ownershipHistory[0]?.acquiredPrice ?? vehicle.lastSalePrice;
-  const valueChange = firstPrice > 0 ? Math.round(((vehicle.lastSalePrice - firstPrice) / firstPrice) * 100) : 0;
+  if (vehicle === null) {
+    return (
+      <ScreenSafeArea style={styles.screen}>
+        <MarketHeader title="Araç Profili" compact onBack={() => router.back()} />
+        <View style={styles.notFound}><Text style={styles.notFoundTitle}>Araç kaydı bulunamadı.</Text><Text style={styles.notFoundText}>Araç kimliği geçersiz veya kayıt artık erişilebilir değil.</Text></View>
+      </ScreenSafeArea>
+    );
+  }
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Araç Profili" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.heroSection}>
@@ -69,7 +81,9 @@ export default function VehicleProfileScreen() {
         </View>
 
         <View style={styles.identityHeader}>
-          <View style={styles.verifiedIcon}><AppIcon name="verified" size={20} color={colors.brandBlue} /></View>
+          <View style={styles.brandMark}>
+            <BrandIdentityMark brand={vehicle.brand} model={vehicle.model} size={36} />
+          </View>
           <View style={styles.identityCopy}>
             <Text style={styles.vehicleName}>{vehicle.brand} {vehicle.model}{vehicle.specialName ? ` ${vehicle.specialName}` : ''} {vehicle.trim}</Text>
             <Pressable hitSlop={10} onPress={async () => { await Clipboard.setStringAsync(vehicle.id); Alert.alert('Kopyalandı', 'Araç kodu panoya kopyalandı.'); }}>
@@ -79,7 +93,7 @@ export default function VehicleProfileScreen() {
           <View style={styles.rarityBadge}><Text style={styles.rarityText}>{rarityLabel(vehicle.rarity)}</Text></View>
         </View>
 
-        {isOwner && hasDamage && (
+        {isOwner && !vehicle.collectibleOnly && hasDamage && (
           <View style={styles.damageWarning}>
             <View style={styles.damageWarningHeader}>
               <AppIcon name="close" size={20} color={colors.danger} />
@@ -101,21 +115,28 @@ export default function VehicleProfileScreen() {
 
         <Section title="Araç kimliği">
           <InfoRow label="Marka / Model" value={`${vehicle.brand} ${vehicle.model}`} />
-          <InfoRow label="Paket" value={vehicle.trim} />
-          <InfoRow label="Model yılı" value={`${vehicle.year}`} />
-          <InfoRow label="Kilometre" value={formatMileage(vehicle.mileage)} />
-          <InfoRow label="Renk" value={vehicle.colorName} />
-          <InfoRow label="Yakıt" value={vehicle.fuel} />
-          <InfoRow label="Vites" value={vehicle.transmission} />
+          {vehicle.collectibleOnly ? <InfoRow label="Tür" value="Numaralı koleksiyon aracı" accent /> : <>
+            <InfoRow label="Paket" value={vehicle.trim} />
+            <InfoRow label="Model yılı" value={`${vehicle.year}`} />
+            <InfoRow label="Kilometre" value={formatMileage(vehicle.mileage)} />
+            <InfoRow label="Renk" value={vehicle.colorName} />
+            <InfoRow label="Yakıt" value={vehicle.fuel} />
+            <InfoRow label="Vites" value={vehicle.transmission} />
+          </>}
           <InfoRow label="Oluşturulma" value={formatDate(vehicle.createdAt)} />
         </Section>
 
-        {vehicle.rarity !== 'standard' && <Section title="Koleksiyon kimliği"><InfoRow label="Özel ad" value={vehicle.specialName ?? 'Belirtilmedi'} /><InfoRow label="Nadirlik seviyesi" value={rarityLabel(vehicle.rarity)} accent />{vehicle.serialNumber && <InfoRow label="Seri numarası" value={vehicle.serialNumber} accent />}{vehicle.editionSize && <InfoRow label="Üretim adedi" value={`${vehicle.editionSize} adet`} />}<View style={styles.collectionProtection}><AppIcon name="shield" size={17} color={colors.primaryDark} /><Text style={styles.collectionProtectionText}>{vehicle.rarity === 'unique' ? 'Tekil koleksiyon kimliği sistem tarafından korunur; bu araç yeniden üretilemez.' : 'Seri numarası bu aracın koleksiyon geçmişi boyunca değişmez.'}</Text></View></Section>}
+        {vehicle.rarity !== 'standard' && <Section title="Koleksiyon kimliği">{!vehicle.collectibleOnly && vehicle.specialName ? <InfoRow label="Özel ad" value={vehicle.specialName} /> : null}<InfoRow label="Nadirlik seviyesi" value={rarityLabel(vehicle.rarity)} accent />{vehicle.serialNumber && <InfoRow label="Seri numarası" value={vehicle.serialNumber} accent />}{vehicle.editionSize && <InfoRow label="Seri adedi" value={`${vehicle.editionSize} adet`} />}<View style={styles.collectionProtection}><AppIcon name="shield" size={17} color={colors.primaryDark} /><Text style={styles.collectionProtectionText}>{vehicle.rarity === 'unique' ? 'Tekil koleksiyon kimliği sistem tarafından korunur; bu araç yeniden üretilemez.' : 'Seri numarası bu aracın koleksiyon geçmişi boyunca değişmez.'}</Text></View></Section>}
 
-        <Section title="Değer bilgileri">
+        {!vehicle.collectibleOnly && <Section title="Değer bilgileri">
           <InfoRow label="Tahmini piyasa değeri" value={formatPrice(vehicle.marketValue)} accent />
-          <InfoRow label="Son satış fiyatı" value={formatPrice(vehicle.lastSalePrice)} />
-        </Section>
+          {isOwner && <InfoRow label="Alış fiyatın" value={formatPrice(vehicle.lastSalePrice)} />}
+        </Section>}
+
+        {isOwner && !vehicle.collectibleOnly && <View style={styles.quickSellSection}>
+          <View style={styles.quickSellCopy}><Text style={styles.quickSellTitle}>Hızlı Sat</Text><Text style={styles.quickSellDescription}>Teklifini gör, beklemeden sistem pazarına sat.</Text></View>
+          <Pressable accessibilityRole="button" accessibilityLabel="Hızlı Sat teklifini gör" onPress={() => router.push(`/vehicle/quick-sell/${vehicle.id}`)} style={styles.quickSellButton}><Text style={styles.quickSellButtonText}>TEKLİFİ GÖR</Text></Pressable>
+        </View>}
 
         <Section title="Mevcut sahip">
           <View style={styles.ownerRow}>
@@ -124,73 +145,25 @@ export default function VehicleProfileScreen() {
           </View>
         </Section>
 
-        <View style={styles.lockedCondition}>
+        {isOwner && inspectionReports && inspectionReports.length > 0 && <Section title="Satın alma öncesi ekspertiz">
+          <Text style={styles.lockText}>Bu raporlar satın alma öncesindeki durumu gösterir. Sonraki kullanım ve onarımları içermez.</Text>
+          {inspectionReports.map(row => row.report && <BrokerageReport key={row.id} report={row.report} />)}
+        </Section>}
+        {isOwner && inspectionReports === undefined && !vehicle.collectibleOnly && <ActivityIndicator accessibilityLabel="Ekspertiz raporları yükleniyor" color={colors.brandBlue} />}
+        {!vehicle.collectibleOnly && (!isOwner || inspectionReports?.length === 0) && <View style={styles.lockedCondition}>
           <View style={styles.lockIcon}><AppIcon name="lock" size={21} color={colors.brandBlue} /></View>
           <View style={styles.lockCopy}>
             <Text style={styles.lockTitle}>Gerçek kondisyon bilgisi gizli</Text>
             <Text style={styles.lockText}>Motor, şanzıman, boya, değişen, hasar kaydı ve airbag durumu yalnızca ekspertiz sonrasında gösterilir.</Text>
           </View>
-        </View>
+        </View>}
 
-        <View style={styles.sectionHeading}>
-          <Text style={styles.sectionHeadingText}>Sahiplik geçmişi</Text>
-          <Text style={styles.sectionHeadingCount}>{vehicle.ownershipHistory.length} kayıt</Text>
-        </View>
-        <View style={styles.timeline}>
-          {vehicle.ownershipHistory.map((record, index) => (
-            <OwnershipItem key={record.id} record={record} current={index === vehicle.ownershipHistory.length - 1} first={index === 0} />
-          ))}
-        </View>
-
-        <View style={styles.historySummary}>
-          <HistoryStat label="İlk kayıt değeri" value={formatPrice(firstPrice)} />
-          <HistoryStat label="Son devir değeri" value={formatPrice(vehicle.lastSalePrice)} />
-          <HistoryStat label="Değer değişimi" value={`${valueChange >= 0 ? '+' : ''}%${valueChange}`} positive={valueChange >= 0} />
-        </View>
-
-        {events && events.length > 0 && (
-          <>
-            <View style={styles.sectionHeading}>
-              <Text style={styles.sectionHeadingText}>Araç Olayları ve Kazalar</Text>
-              <Text style={styles.sectionHeadingCount}>{events.length} olay</Text>
-            </View>
-            <View style={styles.timeline}>
-              {events.map((event, index) => (
-                <View key={event._id} style={styles.historyItem}>
-                  <View style={styles.timelineRail}>
-                    <View style={[styles.timelineDot, { backgroundColor: event.type === 'accident' ? colors.danger : colors.brandBlue }]} />
-                    {index < events.length - 1 && <View style={styles.timelineLine} />}
-                  </View>
-                  <View style={styles.historyCard}>
-                    <View style={styles.historyTop}>
-                      <Text style={styles.historyOwner}>{event.title}</Text>
-                      <Text style={styles.historyStatus}>{formatDate(event.createdAt)}</Text>
-                    </View>
-                    <Text style={styles.historyDate}>{event.description}</Text>
-                    {event.location && <Text style={[styles.historyPrice, { fontSize: 10, color: colors.subtle }]}>{event.location}</Text>}
-                  </View>
-                </View>
-              ))}
-            </View>
-          </>
-        )}
-
-        <View style={styles.sectionHeading}>
-          <Text style={styles.sectionHeadingText}>Devir işlemleri</Text>
-          <Text style={styles.sectionHeadingCount}>{transfers.length} satış</Text>
-        </View>
-        <View style={styles.transfers}>
-          {transfers.map((transfer, index) => <View key={transfer.id} style={[styles.transferCard, index > 0 && styles.transferBorder]}><View style={styles.transferNumber}><Text style={styles.transferNumberText}>{String(index + 1).padStart(2, '0')}</Text></View><View style={styles.transferCopy}><View style={styles.transferOwners}><Text style={styles.transferOwner}>{transfer.previousOwner.displayName}</Text><AppIcon name="right" size={13} color={colors.subtle} /><Text style={[styles.transferOwner, styles.transferNewOwner]}>{transfer.newOwner.displayName}</Text></View><Text style={styles.transferDate}>{formatFullDate(transfer.transferredAt)}</Text><Text style={styles.transferId}>DOĞRULANMIŞ SAHİPLİK DEVRİ</Text></View><Text style={styles.transferPrice}>{formatPrice(transfer.price)}</Text></View>)}
-          {transfers.length === 0 && <View style={styles.noTransfer}><Text style={styles.noTransferText}>Araç henüz ilk sahibinden başka bir oyuncuya devredilmedi.</Text></View>}
-        </View>
       </ScrollView>
-      <Vehicle3DModal visible={show3D} onClose={() => setShow3D(false)} brand={vehicle.brand} model={vehicle.model} model3dSlug={vehicle.model3d} />
-    </View>
+      {show3D ? <Suspense fallback={<ActivityIndicator accessibilityLabel="3D görünüm hazırlanıyor" color={colors.brandBlue} />}>
+        <Vehicle3DModal visible onClose={() => setShow3D(false)} brand={vehicle.brand} model={vehicle.model} model3dSlug={vehicle.model3d} />
+      </Suspense> : null}
+    </ScreenSafeArea>
   );
-}
-
-function HistoryStat({ label, value, positive = false }: { label: string; value: string; positive?: boolean }) {
-  return <View style={styles.historyStat}><Text style={styles.historyStatValue}>{value}</Text><Text style={styles.historyStatLabel}>{label}</Text>{positive && <View style={styles.positiveLine} />}</View>;
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -201,25 +174,8 @@ function InfoRow({ label, value, accent = false }: { label: string; value: strin
   return <View style={styles.infoRow}><Text style={styles.infoLabel}>{label}</Text><Text style={[styles.infoValue, accent && styles.infoAccent]}>{value}</Text></View>;
 }
 
-function OwnershipItem({ record, current, first }: { record: VehicleOwnershipRecord; current: boolean; first: boolean }) {
-  return (
-    <View style={styles.historyItem}>
-      <View style={styles.timelineRail}>
-        <View style={[styles.timelineDot, current && styles.timelineDotCurrent]} />
-        {!current && <View style={styles.timelineLine} />}
-      </View>
-      <View style={styles.historyCard}>
-        <View style={styles.historyTop}><Text style={styles.historyOwner}>{record.owner.displayName}</Text><Text style={[styles.historyStatus, current && styles.currentStatus]}>{current ? 'ŞU AN' : first ? 'İLK SAHİP' : 'ÖNCEKİ SAHİP'}</Text></View>
-        <Text style={styles.historyDate}>{formatDate(record.acquiredAt)} tarihinde devraldı</Text>
-        <Text style={styles.historyPrice}>{formatPrice(record.acquiredPrice)}</Text>
-      </View>
-    </View>
-  );
-}
-
 const rarityLabel = (rarity: 'standard' | 'special' | 'rare' | 'unique') => ({ standard: 'STANDART', special: 'ÖZEL', rare: 'NADİR', unique: 'TEKİL' })[rarity];
 const formatDate = (value: string | number) => new Intl.DateTimeFormat(runtimeLocaleTag(), { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(value));
-const formatFullDate = (value: string | number) => new Intl.DateTimeFormat(runtimeLocaleTag(), { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
 const initials = (value: string) => value.split(' ').slice(0, 2).map((part) => part[0]).join('').toLocaleUpperCase(runtimeLocaleTag());
 
 const styles = StyleSheet.create({
@@ -242,7 +198,7 @@ const styles = StyleSheet.create({
   scrapButton: { flex: 1, height: 44, backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.danger, alignItems: 'center', justifyContent: 'center', borderRadius: radius.sm },
   scrapButtonText: { color: colors.danger, fontSize: 12, fontWeight: '800' },
   identityHeader: { flexDirection: 'row', alignItems: 'center', padding: spacing.lg, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  verifiedIcon: { width: 36, height: 36, borderWidth: 1, borderColor: '#D5E2E9', backgroundColor: '#F5F9FB', alignItems: 'center', justifyContent: 'center' },
+  brandMark: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   identityCopy: { flex: 1, marginLeft: spacing.md },
   vehicleName: { color: colors.ink, fontSize: 16, fontWeight: '700' },
   vehicleId: { color: colors.brandBlue, fontSize: 10, fontWeight: '700', letterSpacing: 0.6, marginTop: 4 },
@@ -256,6 +212,12 @@ const styles = StyleSheet.create({
   infoLabel: { color: colors.muted, fontSize: 10 },
   infoValue: { maxWidth: '58%', color: colors.text, fontSize: 10, fontWeight: '600', textAlign: 'right' },
   infoAccent: { color: colors.brandBlue, fontSize: 12, fontWeight: '700' },
+  quickSellSection: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginHorizontal: spacing.lg, marginTop: spacing.sm, padding: spacing.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm },
+  quickSellCopy: { flex: 1 },
+  quickSellTitle: { color: colors.ink, fontSize: 13, fontWeight: '800' },
+  quickSellDescription: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 3 },
+  quickSellButton: { minHeight: 40, paddingHorizontal: spacing.md, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue, borderRadius: radius.sm },
+  quickSellButtonText: { color: colors.surface, fontSize: 9, fontWeight: '900' },
   ownerRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#ECECEC' },
   ownerAvatar: { width: 38, height: 38, borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F2F7F9', alignItems: 'center', justifyContent: 'center' },
   ownerInitials: { color: colors.brandBlue, fontSize: 10, fontWeight: '700' },
@@ -267,41 +229,6 @@ const styles = StyleSheet.create({
   lockCopy: { flex: 1, marginLeft: spacing.md },
   lockTitle: { color: colors.brandBlue, fontSize: 11, fontWeight: '700' },
   lockText: { color: colors.muted, fontSize: 9, lineHeight: 14, marginTop: 4 },
-  sectionHeading: { flexDirection: 'row', justifyContent: 'space-between', marginTop: spacing.xxl, marginBottom: spacing.sm, paddingHorizontal: spacing.lg },
-  sectionHeadingText: { color: colors.ink, fontSize: 14, fontWeight: '700' },
-  sectionHeadingCount: { color: colors.brandBlue, fontSize: 9, fontWeight: '600' },
-  timeline: { marginHorizontal: spacing.lg, padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  historySummary: { flexDirection: 'row', marginHorizontal: spacing.lg, marginTop: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  historyStat: { flex: 1, minHeight: 66, alignItems: 'center', justifyContent: 'center', borderRightWidth: 1, borderRightColor: colors.border },
-  historyStatValue: { color: colors.ink, fontSize: 10, fontWeight: '800' },
-  historyStatLabel: { color: colors.muted, fontSize: 7, marginTop: 4 },
-  positiveLine: { width: 20, height: 2, marginTop: 5, backgroundColor: colors.success },
-  historyItem: { flexDirection: 'row', minHeight: 82 },
-  timelineRail: { width: 24, alignItems: 'center' },
-  timelineDot: { width: 10, height: 10, marginTop: 5, borderRadius: 5, borderWidth: 2, borderColor: colors.subtle, backgroundColor: colors.surface },
-  timelineDotCurrent: { borderColor: colors.brandBlue, backgroundColor: colors.brandBlue },
-  timelineLine: { width: 1, flex: 1, backgroundColor: colors.border },
-  historyCard: { flex: 1, paddingBottom: spacing.lg, marginLeft: spacing.sm },
-  historyTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  historyOwner: { color: colors.text, fontSize: 11, fontWeight: '700' },
-  historyStatus: { color: colors.muted, fontSize: 7, fontWeight: '700', letterSpacing: 0.5 },
-  currentStatus: { color: colors.brandBlue },
-  historyDate: { color: colors.muted, fontSize: 9, marginTop: 5 },
-  historyPrice: { color: colors.ink, fontSize: 10, fontWeight: '700', marginTop: 5 },
-  transfers: { marginHorizontal: spacing.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  transferCard: { minHeight: 78, flexDirection: 'row', alignItems: 'center', padding: spacing.md },
-  transferBorder: { borderTopWidth: 1, borderTopColor: colors.border },
-  transferNumber: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#CADCE5', backgroundColor: '#F4F8FA' },
-  transferNumberText: { color: colors.brandBlue, fontSize: 8, fontWeight: '900' },
-  transferCopy: { flex: 1, marginLeft: spacing.md },
-  transferOwners: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  transferOwner: { color: colors.muted, fontSize: 8, fontWeight: '700' },
-  transferNewOwner: { color: colors.ink },
-  transferDate: { color: colors.muted, fontSize: 7, marginTop: 5 },
-  transferId: { color: colors.success, fontSize: 6, fontWeight: '800', letterSpacing: 0.4, marginTop: 4 },
-  transferPrice: { color: colors.brandBlue, fontSize: 10, fontWeight: '900', marginLeft: spacing.sm },
-  noTransfer: { minHeight: 62, alignItems: 'center', justifyContent: 'center', padding: spacing.md },
-  noTransferText: { color: colors.muted, fontSize: 8, textAlign: 'center' },
   notFound: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
   notFoundTitle: { color: colors.ink, fontSize: 16, fontWeight: '700' },
   notFoundText: { color: colors.muted, fontSize: 10, textAlign: 'center', marginTop: spacing.sm },

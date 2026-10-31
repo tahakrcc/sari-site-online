@@ -1,6 +1,7 @@
+import { internalMutation } from '../functions';
 import { v } from 'convex/values';
 import { internal } from '../_generated/api';
-import { internalMutation } from '../_generated/server';
+
 import { recordVehicleOwnershipChange } from '../lib/metrics';
 
 const BATCH_SIZE = 100;

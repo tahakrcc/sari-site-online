@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { type Href, usePathname, useRouter } from 'expo-router';
+import { type Href, usePathname, useRootNavigationState, useRouter } from 'expo-router';
 import {
   claimNavigation,
+  duplicateBackCount,
   normalizeRoutePath,
   resolveNavigationTarget,
   settleNavigation,
@@ -17,15 +18,16 @@ export { isRouteActive } from './navigationPolicy';
 export function useSafeRouter() {
   const router = useRouter();
   const pathname = usePathname();
+  const rootState = useRootNavigationState();
   const pathnameRef = useRef(normalizeRoutePath(pathname));
   pathnameRef.current = normalizeRoutePath(pathname);
 
-  useEffect(() => settleNavigation(pathname), [pathname]);
+  useEffect(() => settleNavigation(pathname), [pathname, rootState]);
 
   const go = useCallback((href: Href) => {
     const target = resolveNavigationTarget(href);
     if (pathnameRef.current === target.pathname) {
-      if (target.hasQueryParams) router.setParams(target.params as never);
+      router.replace(href);
       return;
     }
     if (!claimNavigation(target.pathname)) return;
@@ -35,11 +37,11 @@ export function useSafeRouter() {
   const replace = useCallback((href: Href) => {
     const target = resolveNavigationTarget(href);
     if (pathnameRef.current === target.pathname) {
-      if (target.hasQueryParams) router.setParams(target.params as never);
+      router.replace(href);
       return;
     }
     if (!claimNavigation(target.pathname)) return;
-    router.replace(href);
+    router.dismissTo(href);
   }, [router]);
 
   const dismissTo = useCallback((href: Href) => {
@@ -61,8 +63,11 @@ export function useSafeRouter() {
 
   const back = useCallback(() => {
     if (!claimNavigation('__back__')) return;
-    router.canGoBack() ? router.back() : router.replace('/');
-  }, [router]);
+    if (!router.canGoBack()) { router.replace('/'); return; }
+    const count = duplicateBackCount(rootState);
+    if (count > 1) router.dismiss(count);
+    else router.back();
+  }, [rootState, router]);
 
   return useMemo(() => ({
     ...router,

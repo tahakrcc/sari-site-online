@@ -1,7 +1,9 @@
+import { internalMutation } from './functions';
 import { v } from 'convex/values';
 import { makeFunctionReference } from 'convex/server';
-import { env, internalAction, internalMutation } from './_generated/server';
+import { env, internalAction } from './_generated/server';
 import { internal } from './_generated/api';
+import type { Id } from './_generated/dataModel';
 
 const scalar = v.union(v.string(), v.number(), v.boolean(), v.null());
 const dataValidator = v.record(v.string(), scalar);
@@ -54,7 +56,7 @@ export const deliver = internalAction({
   returns: v.object({ accepted: v.number(), rejected: v.number() }),
   handler: async (ctx, args) => {
     if (args.recipients.length > 100 || args.title.length > 120 || args.body.length > 500) throw new Error('Geçersiz push paketi.');
-    const recipients = args.recipients.filter((recipient) => validToken(recipient.token));
+    const recipients: {playerId:Id<'players'>;token:string}[] = await ctx.runQuery(makeFunctionReference<'query', {recipients:{playerId:Id<'players'>;token:string}[];type:string}, {playerId:Id<'players'>;token:string}[]>('notificationPreferences:filterPush'), {recipients:args.recipients.filter((recipient) => validToken(recipient.token)),type:typeof args.data?.type==='string'?args.data.type:'other'});
     if (!recipients.length) return { accepted: 0, rejected: args.recipients.length };
     let response: Response;
     try { response = await expoFetch('https://exp.host/--/api/v2/push/send', recipients.map(({ token }) => ({ to: token, title: args.title, body: args.body, sound: 'default', data: args.data ?? {} }))); }

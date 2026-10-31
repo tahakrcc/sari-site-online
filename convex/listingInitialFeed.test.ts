@@ -9,6 +9,58 @@ import schema from './schema';
 const modules = import.meta.glob('./**/*.*s');
 
 describe('ilan ilk ekran performansı', () => {
+  it.each(['promoted', 'scrap'] as const)('engellenen ilk sayfadan sonra %s vitrininin devamını getirir', async (kind) => {
+    const t = convexTest(schema, modules);
+    const userId = await t.run(async ctx => {
+      const userId = await ctx.db.insert('users', {});
+      const viewer = await ctx.db.insert('players', player(userId));
+      const sellerUser = await ctx.db.insert('users', {});
+      const seller = await ctx.db.insert('players', { ...player(sellerUser), username: 'blocked_seller' });
+      await ctx.db.insert('listings', { ...listing('visible', { category: kind === 'scrap' ? 'scrap' : 'automobile' }), featured: true });
+      for (let i = 0; i < 12; i++) await ctx.db.insert('listings', {
+        ...listing(`hidden-${i}`, { category: kind === 'scrap' ? 'scrap' : 'automobile' }), featured: true, sellerId: seller,
+      });
+      await ctx.db.insert('playerBlocks', { blockerId: seller, blockedId: viewer, createdAt: 1 });
+      return userId;
+    });
+    const client = t.withIdentity({ subject: userId });
+    const first = await client.query(api.listings.showcasePaged, { kind, asOf: 1_000_000, paginationOpts: { numItems: 8, cursor: null } });
+    expect(first.page).toEqual([]);
+    expect(first.isDone).toBe(false);
+    const next = await client.query(api.listings.showcasePaged, { kind, asOf: 1_000_000, paginationOpts: { numItems: 8, cursor: first.continueCursor } });
+    expect(next.page.map(row => row.id)).toEqual(['visible']);
+    expect(await client.query(api.listings.activeFilteredCount, {})).toBeNull();
+  });
+
+  it('süre ilerleyince biten promosyonları çıkarır, kalanları sayfalayarak sunar', async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async ctx => {
+      for (let i = 0; i < 15; i++) await ctx.db.insert('listings', { ...listing(`editorial-${i}`), featured: true });
+      await ctx.db.insert('listings', listing('expires', { featuredUntil: 120_000 }));
+    });
+    const before = await t.query(api.listings.showcasePaged, { kind: 'promoted', asOf: 60_000, paginationOpts: { numItems: 8, cursor: null } });
+    expect(before.page.some(row => row.id === 'expires')).toBe(true);
+    const after = await t.query(api.listings.showcasePaged, { kind: 'promoted', asOf: 120_000, paginationOpts: { numItems: 8, cursor: null } });
+    expect(after.page).toHaveLength(8);
+    expect(after.page.some(row => row.id === 'expires')).toBe(false);
+    const next = await t.query(api.listings.showcasePaged, { kind: 'promoted', asOf: 120_000, paginationOpts: { numItems: 8, cursor: after.continueCursor } });
+    expect(new Set([...after.page, ...next.page].map(row => row.id)).size).toBe(15);
+  });
+
+  it('ana sayfa süreli ve süresiz öne çıkanları gösterir; kapalı ve süresi bitmiş ilanları göstermez', async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      await ctx.db.insert('listings', { ...listing('editorial'), featured: true });
+      await ctx.db.insert('listings', listing('paid', { featuredUntil: Date.now() + 86_400_000 }));
+      await ctx.db.insert('listings', { ...listing('expired', { featuredUntil: Date.now() - 1000 }), featured: true });
+      await ctx.db.insert('listings', { ...listing('closed'), featured: true, status: 'closed' });
+      await ctx.db.insert('listings', listing('ordinary'));
+    });
+    const rows = await t.query(api.listings.listActivePromoted, {});
+    expect(rows.map((row) => row.id).sort()).toEqual(['editorial', 'paid']);
+    expect(rows.every((row) => row.featured)).toBe(true);
+  });
+
   it('listeye yalnız kapağı ve favori durumunu toplu yanıt içinde ekler; detay tüm fotoğrafları korur', async () => {
     const t = convexTest(schema, modules);
     const { userId, listingGameId } = await t.run(async (ctx) => {

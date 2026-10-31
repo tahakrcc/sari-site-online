@@ -1,10 +1,20 @@
+import { isAdminRole } from '@/shared/roles';
+import { useConvexAuth, useQuery, useMutation } from 'convex/react';
+import { makeFunctionReference } from 'convex/server';
+import type { NotificationPreferences } from '@/shared/notificationPreferences';
+import { notificationGroups, notificationGroupEnabled, type NotificationGroup } from '@/shared/notificationPreferences';
+import { formatModelLoadMetrics, resetModelLoadMetrics } from '@/lib/modelLoadMetrics';
+import { formatFlowPerformance, resetFlowPerformance } from '@/lib/flowPerformance';
+import { clearUnusedModelCache, getModelCacheUsage, type ModelCacheUsage } from '@/lib/vehicleModelCache';
+import { clearUnusedGalleryCache, getGalleryCacheUsage } from '@/lib/galleryAssetCache';
+import { useFocusEffect } from 'expo-router';
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, View, useWindowDimensions } from 'react-native';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import Constants from 'expo-constants';
-import * as Clipboard from 'expo-clipboard';
-import { performanceReport } from '@/lib/performance';
-import * as Notifications from 'expo-notifications';
+import * as Linking from 'expo-linking';
+import { storeRatingUrl } from '@/lib/storeLinks';
 import { useAuthActions } from '@convex-dev/auth/react';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
@@ -17,17 +27,78 @@ import { useSettings, FONT_SCALES } from '@/store/settings';
 import { haptics } from '@/lib/haptics';
 import { sfx } from '@/lib/sound';
 import { LocalizedAlert } from '@/lib/localizedAlert';
-import { useUnregisterPushTokenMutation } from '@/hooks/api';
+import { useClearMyPushTokensMutation, useRegisterPushTokenMutation, useUnregisterPushTokenMutation } from '@/hooks/api';
+import {
+  ensureDevicePushRegistration,
+  pushAvailable,
+  requestPushPermission,
+  unregisterDevicePushRegistration,
+  usePushRegistrationState,
+} from '@/lib/pushRegistrationDevice';
 import { AccountDeletionDialog } from '@/components/account/account-deletion-dialog';
+import { useDailyWheelModal } from '@/components/rewards/DailyWheelProvider';
 
 const ACCESSIBLE_DANGER = '#C43C3C';
+const cacheSize = (bytes: number) => `${(bytes / (1024 * 1024)).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} MiB`;
 
 export default function SettingsScreen() {
+  const auth = useConvexAuth();
+  const notificationPrefs = useQuery(makeFunctionReference<'query', Record<string,never>, NotificationPreferences>('notificationPreferences:mine'), auth.isAuthenticated ? {} : 'skip');
+  const saveNotificationGroup = useMutation(makeFunctionReference<'mutation', {group:NotificationGroup;enabled:boolean}, null>('notificationPreferences:setGroup'));
+  const [prefBusy, setPrefBusy] = useState(false);
+  const changePreference = async (group:NotificationGroup,enabled:boolean) => {
+    if(prefBusy)return;
+    setPrefBusy(true);
+    try { await saveNotificationGroup({group,enabled}); }
+    catch { LocalizedAlert.alert('Kaydedilemedi','Bağlantını kontrol edip tekrar dene.'); }
+    finally { setPrefBusy(false); }
+  };
   const router = useSafeRouter();
   const player = usePlayerStore((state) => state.player);
+  const { openFeedback, feedbackSubmitted } = useDailyWheelModal();
   const { signOut } = useAuthActions();
+  const registerPushToken = useRegisterPushTokenMutation();
   const unregisterPushToken = useUnregisterPushTokenMutation();
+  const clearMyPushTokens = useClearMyPushTokensMutation();
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [cacheUsage, setCacheUsage] = useState<ModelCacheUsage | null>(null);
+  const refreshCacheUsage = useCallback(() => {
+    try {
+      const models = getModelCacheUsage();
+      const gallery = getGalleryCacheUsage();
+      setCacheUsage({ bytes: models.bytes + gallery.bytes, protectedBytes: models.protectedBytes + gallery.protectedBytes, downloading: models.downloading + gallery.downloading });
+    }
+    catch { setCacheUsage(null); }
+  }, []);
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'web') refreshCacheUsage();
+  }, [refreshCacheUsage]));
+
+  const confirmCacheCleanup = () => {
+    refreshCacheUsage();
+    LocalizedAlert.alert('3D önbelleği temizlensin mi?',
+      'Araç 3D dosyaları tekrar açıldığında yeniden indirilecek. Galeri binası uygulama dosyalarından yeniden hazırlanacak. Açık 3D görünümleri ve devam eden indirmeler korunur. Oyun ilerlemen silinmez.', [
+        { text: 'Vazgeç', style: 'cancel' },
+        { text: 'Temizle', onPress: () => {
+          try {
+            const models = clearUnusedModelCache();
+            const gallery = clearUnusedGalleryCache();
+            const usage = { bytes: models.usage.bytes + gallery.usage.bytes, protectedBytes: models.usage.protectedBytes + gallery.usage.protectedBytes, downloading: models.usage.downloading + gallery.usage.downloading };
+            setCacheUsage(usage);
+            const failedFiles = models.failedFiles + gallery.failedFiles;
+            LocalizedAlert.alert(failedFiles ? 'Önbellek kısmen temizlendi' : 'Önbellek temizlendi',
+              `${cacheSize(models.removedBytes + gallery.removedBytes)} alan boşaltıldı. Kalan: ${cacheSize(usage.bytes)}.`
+              + (usage.protectedBytes > 0 || usage.downloading > 0 ? ' Açık 3D görünümleri ve devam eden indirmeler korundu.' : '')
+              + (failedFiles ? ' Bazı dosyalar silinemedi; tekrar deneyebilirsin.' : ''));
+          } catch {
+            refreshCacheUsage();
+            LocalizedAlert.alert('Önbellek temizlenemedi', 'Depolama bilgisine erişilemedi. Lütfen tekrar dene.');
+          }
+        } },
+      ]);
+  };
+  const pushPhase = usePushRegistrationState((state) => state.accountId === player.id ? state.phase : 'idle');
   const { haptics: hapticsOn, sound, celebration, notifications, fontScale, setHaptics, setSound, setCelebration, setNotifications, setFontScale } = useSettings();
   const { width, fontScale: systemFontScale } = useWindowDimensions();
   const compactLayout = width <= 360 || systemFontScale >= 1.3 || fontScale >= 1.3;
@@ -37,46 +108,90 @@ export default function SettingsScreen() {
   const confirmSignOut = () => {
     LocalizedAlert.alert('Çıkış yapılsın mı?', 'Hesabından çıkış yapacaksın.', [
       { text: 'Vazgeç', style: 'cancel' },
-      { text: 'Çıkış yap', style: 'destructive', onPress: () => signOut() },
+      { text: 'Çıkış yap', style: 'destructive', onPress: () => { void (async () => {
+        let pushCleanupFailed = false;
+        try {
+          if (pushAvailable()) await unregisterDevicePushRegistration(player.id, unregisterPushToken, clearMyPushTokens);
+        } catch {
+          // Ağ hatası kullanıcının hesabından çıkmasını engellememeli.
+          // Yerel bildirim tercihini kapat; eski kayıt hesaba yeniden girilince temizlenebilir.
+          pushCleanupFailed = true;
+        }
+        try {
+          await signOut();
+          setNotifications(false);
+          if (pushCleanupFailed) {
+            LocalizedAlert.alert('Bildirim kaydı temizlenemedi', 'Çıkış yaptın. İnternet bağlantısı gelene kadar bu cihaza eski hesaptan bildirim gelebilir. Bağlantı kurulduğunda hesabına yeniden girip bildirimleri kapatabilirsin.');
+          }
+        } catch {
+          LocalizedAlert.alert('Çıkış yapılamadı', 'Lütfen biraz sonra yeniden dene.');
+        }
+      })(); } },
     ]);
   };
 
   const changeNotifications = async (enabled: boolean) => {
-    if (!enabled) {
-      if (Platform.OS !== 'web') {
-        try {
-          const projectId =
-            (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId
-            ?? (Constants as { easConfig?: { projectId?: string } }).easConfig?.projectId;
-          const current = await Notifications.getPermissionsAsync();
-          if (current.status === 'granted') {
-            const token = await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined);
-            if (token.data) await unregisterPushToken({ token: token.data });
-          }
-        } catch {
-          LocalizedAlert.alert('Bildirim tercihi', 'Cihaz kaydı kaldırılamadı. İnternet bağlantını kontrol edip tekrar dene.');
-          return;
-        }
+    if (pushBusy) return;
+    if (!pushAvailable()) {
+      LocalizedAlert.alert('Bildirimler', Platform.OS === 'web'
+        ? 'Push bildirimleri yalnızca iOS ve Android uygulamasında kullanılabilir.'
+        : 'Push bildirimlerini denemek için Expo Go yerine uygulama derlemesini aç.');
+      return;
+    }
+    setPushBusy(true);
+    let registrationRequested = false;
+    try {
+      if (!enabled) {
+        setNotifications(false);
+        await unregisterDevicePushRegistration(player.id, unregisterPushToken, clearMyPushTokens);
+        return;
       }
-      setNotifications(false);
-      return;
+      if (!await requestPushPermission()) {
+        setNotifications(false);
+        await Linking.openSettings();
+        return;
+      }
+      // This is the desired setting. The row shows registration progress until
+      // both Expo token retrieval and the server mutation have succeeded.
+      setNotifications(true);
+      registrationRequested = true;
+      await ensureDevicePushRegistration(player.id, registerPushToken, unregisterPushToken);
+    } catch {
+      if (enabled && !registrationRequested) {
+        LocalizedAlert.alert('Bildirim izni kontrol edilemedi', 'Lütfen biraz sonra yeniden dene.');
+      } else {
+        LocalizedAlert.alert('Bildirim kaydı bekliyor', enabled
+          ? 'Cihaz kaydı tamamlanamadı. Bağlantı geldiğinde otomatik yeniden denenecek.'
+          : 'Sunucu kaydı kaldırılamadı. Bağlantı geldiğinde otomatik yeniden denenecek.');
+      }
+    } finally {
+      setPushBusy(false);
     }
-    if (Platform.OS === 'web') {
-      LocalizedAlert.alert('Bildirimler', 'Push bildirimleri yalnızca iOS ve Android uygulamasında kullanılabilir.');
-      return;
+  };
+
+  const pushDescription = notifications
+    ? pushPhase === 'registered'
+      ? 'Teklif, satış, mesaj ve ödül bildirimleri bu cihazda açık.'
+      : pushPhase === 'retrying'
+        ? 'Cihaz kaydı tamamlanmadı; bağlantı geldiğinde yeniden denenecek.'
+        : 'Cihaz kaydı yapılıyor; tamamlanana kadar bildirimler gelmeyebilir.'
+    : pushPhase === 'removal-retrying'
+      ? 'Sunucu kaydı henüz kaldırılamadı; bağlantı geldiğinde yeniden denenecek.'
+      : pushPhase === 'unregistering'
+        ? 'Cihaz kaydı kaldırılıyor.'
+      : 'Teklif, satış, mesaj ve ödül bildirimlerini cihazında gösterir.';
+
+  const openStoreRating = async () => {
+    const url = storeRatingUrl(Platform.OS);
+    try {
+      await Linking.openURL(url);
+    } catch {
+      LocalizedAlert.alert('Mağaza açılamadı', 'Bağlantıyı şu anda açamıyoruz. Lütfen daha sonra tekrar dene.');
     }
-    const current = await Notifications.getPermissionsAsync();
-    const permission = current.status === 'granted' ? current : await Notifications.requestPermissionsAsync();
-    if (permission.status !== 'granted') {
-      setNotifications(false);
-      LocalizedAlert.alert('Bildirim izni verilmedi', 'Teklif, satış ve ödül bildirimlerini almak için cihaz ayarlarından bildirim izni verebilirsin.');
-      return;
-    }
-    setNotifications(true);
   };
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Ayarlar" compact hideActions onBack={goBack} />
       <ScrollView
         contentContainerStyle={[styles.content, compactLayout && styles.contentCompact]}
@@ -93,8 +208,8 @@ export default function SettingsScreen() {
         >
           <PlayerAvatar style={player.avatarStyle} frame={player.profileFrame} size={52} />
           <View style={styles.profileCopy}>
-            <Text style={styles.profileName} numberOfLines={1}>{player.displayName}</Text>
-            <Text style={styles.profileMeta} numberOfLines={1}>@{player.username} · Sv {player.level}</Text>
+            <Text style={styles.profileName}>{player.displayName}</Text>
+            <Text style={styles.profileMeta}>@{player.username} · Sv {player.level}</Text>
           </View>
           <View style={styles.editPill}>
             <Text style={styles.editPillText}>DÜZENLE</Text>
@@ -105,14 +220,29 @@ export default function SettingsScreen() {
         <View style={styles.card}>
           <ToggleRow
             icon="bell"
-            title="Push bildirimleri"
-            desc="Teklif, satış, mesaj ve ödül gelişmelerini cihazında gösterir."
+            title="Bildirimler"
+            desc={pushDescription}
             value={notifications}
+            disabled={pushBusy || pushPhase === 'registering' || pushPhase === 'unregistering'}
             onValueChange={(value) => { void changeNotifications(value); }}
             last
           />
         </View>
 
+        {auth.isAuthenticated && <View style={styles.card}>
+          {Object.entries(notificationGroups).map(([key, group]) => <ToggleRow
+            key={key}
+            icon="bell"
+            title={group.title}
+            desc={group.description}
+            value={notificationGroupEnabled(notificationPrefs, key as NotificationGroup)}
+            disabled={prefBusy || !notificationPrefs}
+            onValueChange={(enabled) => void changePreference(key as NotificationGroup, enabled)}
+          />)}
+          <View style={styles.preferenceNotice}>
+            <Text style={styles.preferenceNoticeText}>Güvenlik, ödeme ve işlem sonuçları uygulama içinde görünmeye devam eder. Telefon bildirimleri ayrıca cihaz izni gerektirir.</Text>
+          </View>
+        </View>}
         <Text style={styles.sectionTitle}>SES VE GERİ BİLDİRİM</Text>
         <View style={styles.card}>
           <ToggleRow
@@ -134,22 +264,12 @@ export default function SettingsScreen() {
           <ToggleRow
             icon="verified"
             title="Satın alma efekti"
-            desc='Araç alınca ekrandaki "SATIN ALINDI" kutlama damgasını aç/kapat.'
+            desc="Araç satın alınca kısa 3D stüdyo kutlamasını aç/kapat."
             value={celebration}
             onValueChange={(v) => { setCelebration(v); if (v) { haptics.success(); sfx.success(); } }}
             last
           />
         </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Animasyon, ses ve titreşimi önizle"
-          onPress={() => { haptics.success(); sfx.success(); }}
-          style={({ pressed }) => [styles.previewButton, pressed && styles.pressed]}
-        >
-          <AppIcon name="rare" size={15} color={colors.brandBlue} />
-          <Text style={styles.previewText}>ÖNİZLE</Text>
-        </Pressable>
-
         <Text style={styles.sectionTitle}>GÖRÜNÜM</Text>
         <View style={styles.card}>
           <View style={styles.fontRow}>
@@ -185,16 +305,53 @@ export default function SettingsScreen() {
         <Text style={styles.sectionTitle}>YARDIM VE YASAL</Text>
         <View style={styles.card}>
           <LinkRow
+            icon="star"
+            title="Oyunu Değerlendir"
+            desc={feedbackSubmitted ? 'Geri bildirimin alındı; tek seferlik ödülün hesabına eklendi.' : 'Fikrini paylaş; ilk gönderimde 250.000 ₺ ve 50 XP kazan.'}
+            onPress={openFeedback}
+          />
+          <LinkRow
+            icon="star"
+            title="Mağazada Puan Ver"
+            desc="App Store veya Play Store sayfasını açar. Oyun içi ödülden bağımsızdır."
+            onPress={() => { void openStoreRating(); }}
+          />
+          <LinkRow
             icon="message"
             title="Destek"
             desc="Bir sorun bildir veya oyun yöneticisiyle özel olarak konuş."
             onPress={() => router.push('/support' as never)}
           />
           <LinkRow icon="document" title="Yasal bilgiler" desc="Koşullar, Gizlilik / KVKK ve destek politikası." onPress={() => router.push('/legal')} last />
-          <LinkRow icon="chartUp" title="Hız raporunu kopyala" desc="Bu oturumdaki yükleme süreleri; hesap veya fotoğraf bilgisi içermez." onPress={() => {
-            void Clipboard.setStringAsync(performanceReport()).then(() => LocalizedAlert.alert('Rapor kopyalandı', 'Yükleme sürelerini destek mesajına yapıştırabilirsin.')).catch(() => LocalizedAlert.alert('Kopyalanamadı', 'Lütfen tekrar dene.'));
-          }} last />
         </View>
+
+        {Platform.OS !== 'web' ? <>
+          <Text style={styles.sectionTitle}>DEPOLAMA</Text>
+          <View style={styles.card}>
+            <LinkRow icon="document" title="3D önbelleği" desc={cacheUsage
+              ? `Araç ve galeri: ${cacheSize(cacheUsage.bytes)} · Sen temizleyene kadar saklanır. Bilgiyi yenilemek için dokun.`
+              : 'Depolama bilgisi okunamadı. Yeniden denemek için dokun.'} onPress={refreshCacheUsage} />
+            <LinkRow icon="car" title="3D önbelleğini temizle" desc="Araç ve galeri modelleri gerektiğinde yeniden indirilir. Açık görünümler korunur." onPress={confirmCacheCleanup} last />
+          </View>
+        </> : null}
+
+        {isAdminRole(player.role) ? <>
+          <Text style={styles.sectionTitle}>YÖNETİCİ</Text>
+          <View style={styles.card}>
+            <LinkRow icon="document" title="3D yükleme ölçümü" desc="Bu cihazdaki oturumun indirme ve açılış özeti." onPress={() => {
+              LocalizedAlert.alert('3D yükleme ölçümü', formatModelLoadMetrics(), [
+                { text: 'Kapat', style: 'cancel' },
+                { text: 'Ölçümü sıfırla', onPress: () => { resetModelLoadMetrics(); } },
+              ]);
+            }} />
+            <LinkRow icon="document" title="Galeri, albüm ve reklam süreleri" desc="Bu cihazdaki oturumun p50/p95 süreleri." last onPress={() => {
+              LocalizedAlert.alert('Akış süreleri', formatFlowPerformance(), [
+                { text: 'Kapat', style: 'cancel' },
+                { text: 'Ölçümü sıfırla', onPress: () => { resetFlowPerformance(); } },
+              ]);
+            }} />
+          </View>
+        </> : null}
 
         <Text style={styles.sectionTitle}>HESAP İŞLEMLERİ</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Çıkış yap" onPress={confirmSignOut} style={({ pressed }) => [styles.signOut, pressed && styles.pressed]}>
@@ -208,11 +365,11 @@ export default function SettingsScreen() {
         <Text style={styles.version}>Sürüm {Constants.expoConfig?.version ?? '1.0.0'}</Text>
       </ScrollView>
       <AccountDeletionDialog visible={deleteOpen} onClose={() => setDeleteOpen(false)} />
-    </View>
+    </ScreenSafeArea>
   );
 }
 
-function ToggleRow({ icon, title, desc, value, onValueChange, last }: { icon: AppIconName; title: string; desc: string; value: boolean; onValueChange: (v: boolean) => void; last?: boolean }) {
+function ToggleRow({ icon, title, desc, value, onValueChange, disabled, last }: { icon: AppIconName; title: string; desc: string; value: boolean; onValueChange: (v: boolean) => void; disabled?: boolean; last?: boolean }) {
   return (
     <View style={[styles.row, !last && styles.rowBorder]}>
       <View style={styles.rowIcon}><AppIcon name={icon} size={17} color={colors.brandBlue} /></View>
@@ -222,8 +379,10 @@ function ToggleRow({ icon, title, desc, value, onValueChange, last }: { icon: Ap
       </View>
       <Switch
         accessibilityLabel={title}
+        accessibilityHint={desc}
         accessibilityState={{ checked: value }}
         value={value}
+        disabled={disabled}
         onValueChange={onValueChange}
         trackColor={{ false: '#C9D4DA', true: colors.brandBlue }}
         thumbColor={colors.surface}
@@ -264,6 +423,8 @@ const styles = StyleSheet.create({
   rowCopy: { flex: 1, minWidth: 0 },
   rowTitle: { color: colors.ink, fontSize: 12, fontWeight: '900' },
   rowDesc: { color: colors.muted, fontSize: 9, lineHeight: 13, marginTop: 3 },
+  preferenceNotice: { padding: spacing.md, backgroundColor: '#F1F7FA' },
+  preferenceNoticeText: { color: colors.muted, fontSize: 11, lineHeight: 16 },
   fontRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.md, paddingTop: spacing.md },
   segments: { flexDirection: 'row', gap: 6, padding: spacing.md },
   segmentsCompact: { flexDirection: 'column' },
@@ -272,8 +433,6 @@ const styles = StyleSheet.create({
   segmentText: { color: colors.muted, fontWeight: '900' },
   segmentLabel: { color: colors.muted, fontSize: 9, fontWeight: '800', textAlign: 'center' },
   segmentTextActive: { color: colors.primary },
-  previewButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, paddingVertical: 12, borderWidth: 1, borderColor: colors.brandBlue, backgroundColor: '#F1F7FA' },
-  previewText: { color: colors.brandBlue, fontSize: 10, fontWeight: '900', letterSpacing: 0.4 },
   signOut: { minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingVertical: 14, borderWidth: 1, borderColor: ACCESSIBLE_DANGER, backgroundColor: colors.surface, marginTop: spacing.sm },
   signOutText: { color: ACCESSIBLE_DANGER, fontSize: 12, fontWeight: '900' },
   deleteAccount: { minHeight: 56, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },

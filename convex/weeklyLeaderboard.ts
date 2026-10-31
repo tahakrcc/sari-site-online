@@ -1,5 +1,6 @@
+import { internalMutation } from './functions';
 import { v } from 'convex/values';
-import { internalMutation, query, type MutationCtx } from './_generated/server';
+import { query, type MutationCtx } from './_generated/server';
 import { internal } from './_generated/api';
 import { currentPlayer } from './lib/players';
 import { blockedPlayerIds } from './lib/blocks';
@@ -118,7 +119,7 @@ export const leaderboard = query({
   handler: async (ctx) => {
     const me = await currentPlayer(ctx);
     const week = istanbulWeekWindow(Date.now());
-    const myStats = me
+    const myStats = me && !me.gallery
       ? await ctx.db.query('weeklyLeaderboardStats')
         .withIndex('by_weekKey_and_playerId', (q) => q.eq('weekKey', week.weekKey).eq('playerId', me._id))
         .unique()
@@ -131,7 +132,8 @@ export const leaderboard = query({
       .take(30);
     const hydrated = await Promise.all(stats.map(async (stat) => ({ stat, player: await ctx.db.get(stat.playerId) })));
     const blockedIds = me ? await blockedPlayerIds(ctx, me._id, stats.map((stat) => stat.playerId)) : new Set<string>();
-    const visible = hydrated.map((item, index) => ({ ...item, actualRank: index + 1 })).filter(({ player }) => (
+    const eligible = hydrated.filter(({ player }) => player && player.role === 'player' && !player.gallery && !isSystemUsername(player.username));
+    const visible = eligible.map((item, index) => ({ ...item, actualRank: index + 1 })).filter(({ player }) => (
       player
       && player.role === 'player'
       && !isSystemUsername(player.username)
@@ -140,7 +142,7 @@ export const leaderboard = query({
     const entries = visible.map(({ stat, player, actualRank }) => ({
       rank: actualRank,
       id: player!._id,
-      displayName: player!.displayName,
+      displayName: player!.gallery?.name ?? player!.displayName,
       username: player!.username,
       avatarStyle: player!.avatarStyle ?? 'driver',
       profileFrame: player!.profileFrame,
@@ -157,7 +159,7 @@ export const leaderboard = query({
       isMe: me ? player!._id === me._id : false,
     }));
 
-    const pointsTop = stats;
+    const pointsTop = eligible.map(({ stat }) => stat);
     const pointsIndex = me ? pointsTop.findIndex((stat) => stat.playerId === me._id) : -1;
     const myRank = pointsIndex >= 0 ? pointsIndex + 1 : null;
     const estimatedReward = myStats && myStats.points > 0
@@ -185,7 +187,7 @@ export const leaderboard = query({
       .take(3);
     const previousWinners = await Promise.all(previousTop.map(async (reward) => {
       const player = await ctx.db.get(reward.playerId);
-      return player ? {
+      return player && !player.gallery ? {
         rank: reward.rank,
         playerId: player._id,
         displayName: player.displayName,
@@ -207,9 +209,9 @@ export const leaderboard = query({
       league,
       leagueLabel: WEEKLY_LEAGUES[league].label,
       group,
-      groupSize: stats.length,
-      movement: myRank ? weeklyLeagueMovement(myRank, stats.length) : null,
-      nextLeagueLabel: myRank ? WEEKLY_LEAGUES[nextWeeklyLeague(league, weeklyLeagueMovement(myRank, stats.length))].label : null,
+      groupSize: eligible.length,
+      movement: myRank ? weeklyLeagueMovement(myRank, eligible.length) : null,
+      nextLeagueLabel: myRank ? WEEKLY_LEAGUES[nextWeeklyLeague(league, weeklyLeagueMovement(myRank, eligible.length))].label : null,
       entries,
       myRank,
       myRankLabel: myStats?.points ? (myRank ? `#${myRank}` : '100+') : null,
@@ -302,15 +304,20 @@ export const finalizeBatch = internalMutation({
         .order('desc')
         .take(30);
       processed += groupStats.length;
-      for (const [index, stat] of groupStats.entries()) {
+      const eligibleStats = [];
+      for (const stat of groupStats) {
+        const player = await ctx.db.get(stat.playerId);
+        if (player && player.role === 'player' && !player.gallery && !isSystemUsername(player.username)) eligibleStats.push(stat);
+      }
+      for (const [index, stat] of eligibleStats.entries()) {
         const rank = index + 1;
         const existingReward = await ctx.db.query('weeklyLeaderboardRewards')
           .withIndex('by_weekKey_and_playerId', (q) => q.eq('weekKey', args.weekKey).eq('playerId', stat.playerId))
           .unique();
         if (existingReward) continue;
         const player = await ctx.db.get(stat.playerId);
-        if (!player || player.role !== 'player' || isSystemUsername(player.username)) continue;
-        const movement = weeklyLeagueMovement(rank, groupStats.length);
+        if (!player || player.gallery || player.role !== 'player' || isSystemUsername(player.username)) continue;
+        const movement = weeklyLeagueMovement(rank, eligibleStats.length);
         const nextLeague = nextWeeklyLeague(leagueGroup.league, movement);
         const reward = weeklyLeaderboardRewardForRank(rank, leagueGroup.league);
         let levelBonus = 0;
@@ -388,7 +395,9 @@ export const cleanupExpiredBadges = internalMutation({
   handler: async (ctx) => {
     const now = Date.now();
     const expired = await ctx.db.query('players')
-      .withIndex('by_temporaryBadgeExpiresAt', (q) => q.lt('temporaryBadgeExpiresAt', now))
+      // Missing optional fields sort before timestamps; exclude them so cleaned
+      // players cannot be selected again by the next scheduled batch.
+      .withIndex('by_temporaryBadgeExpiresAt', (q) => q.gt('temporaryBadgeExpiresAt', undefined).lt('temporaryBadgeExpiresAt', now))
       .take(100);
     for (const player of expired) {
       await ctx.db.patch(player._id, {

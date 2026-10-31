@@ -2,7 +2,6 @@ import { Suspense } from 'react';
 import { Canvas } from '@react-three/fiber/native';
 import { OrbitControls } from '@react-three/drei/native';
 
-import { StudioEnvironment } from '@/components/3d/StudioEnvironment';
 import { GalleryBuilding } from '@/components/3d/GalleryBuilding';
 
 export type GalleryTierSceneProps = { tier: 1 | 2 | 3 };
@@ -20,7 +19,7 @@ export function GalleryTierScene({ tier }: GalleryTierSceneProps) {
 
       <GalleryBuilding tier={tier} name="GALERİ" showSignage={false} />
       <Suspense fallback={null}>
-        <StudioEnvironment />
+
       </Suspense>
 
       <OrbitControls target={[0, 1.5, -7]} enableZoom={false} enablePan={false} enableRotate={false} maxPolarAngle={Math.PI / 2.1} />

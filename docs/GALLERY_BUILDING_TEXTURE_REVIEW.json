@@ -1,0 +1,294 @@
+[
+  {
+    "source": "models-dist/gallery-building/v1/ground-f412a749234d03c3.glb",
+    "destination": "models-dist/gallery-building/review-2048/ground.glb",
+    "textureLimit": 2048,
+    "originalBytes": 25002104,
+    "optimizedBytes": 16096652,
+    "reductionPercent": 35.62,
+    "originalSha256": "f412a749234d03c337fdb02f106967c72a274663d5e133630557df48ff1e7679",
+    "optimizedSha256": "7dd5087cbec9e397ddc5ae2f57171f031e5aee6c8f755442f92fa2958aa1802f",
+    "geometryUnchanged": true,
+    "sceneMaterialsUnchanged": true,
+    "textures": [
+      {
+        "name": "schwarz",
+        "before": [
+          256,
+          256
+        ],
+        "after": [
+          256,
+          256
+        ],
+        "bytes": 42,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "carbon.dds",
+        "before": [
+          1280,
+          1024
+        ],
+        "after": [
+          1280,
+          1024
+        ],
+        "bytes": 288396,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "WoodQuarteredChiffon001_COL_2K",
+        "before": [
+          2048,
+          2048
+        ],
+        "after": [
+          2048,
+          2048
+        ],
+        "bytes": 2060686,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "Leather036D_2K_Color.dds",
+        "before": [
+          2048,
+          2048
+        ],
+        "after": [
+          2048,
+          2048
+        ],
+        "bytes": 2465932,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "beton.dds",
+        "before": [
+          2048,
+          2048
+        ],
+        "after": [
+          2048,
+          2048
+        ],
+        "bytes": 1241190,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "grey",
+        "before": [
+          56,
+          56
+        ],
+        "after": [
+          56,
+          56
+        ],
+        "bytes": 44,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "marble.dds",
+        "before": [
+          2048,
+          2048
+        ],
+        "after": [
+          2048,
+          2048
+        ],
+        "bytes": 2579384,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "Metal009_2K_Color.dds",
+        "before": [
+          2048,
+          2048
+        ],
+        "after": [
+          2048,
+          2048
+        ],
+        "bytes": 1446878,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "WoodFineDark004_COL_2K",
+        "before": [
+          2048,
+          2048
+        ],
+        "after": [
+          2048,
+          2048
+        ],
+        "bytes": 2375588,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "MetalPanelRectangular001_COL_2K_METALNESS.dds",
+        "before": [
+          2048,
+          2048
+        ],
+        "after": [
+          2048,
+          2048
+        ],
+        "bytes": 3262142,
+        "resizedPixelsLossless": true
+      }
+    ],
+    "id": "ground"
+  },
+  {
+    "source": "models-dist/gallery-building/v1/upper-0868e2e2dec43bfe.glb",
+    "destination": "models-dist/gallery-building/review-2048/upper.glb",
+    "textureLimit": 2048,
+    "originalBytes": 19478820,
+    "optimizedBytes": 12323868,
+    "reductionPercent": 36.73,
+    "originalSha256": "0868e2e2dec43bfe6ab251f6bb8843016482d5e65b5b4a0ba44e4d1acfb46947",
+    "optimizedSha256": "5317041c8a26f9a1a1e5ea64c4707b86b2d74de9cf1cb76900efd62c4544e71f",
+    "geometryUnchanged": true,
+    "sceneMaterialsUnchanged": true,
+    "textures": [
+      {
+        "name": "schwarz",
+        "before": [
+          256,
+          256
+        ],
+        "after": [
+          256,
+          256
+        ],
+        "bytes": 42,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "WoodQuarteredChiffon001_COL_2K",
+        "before": [
+          2048,
+          2048
+        ],
+        "after": [
+          2048,
+          2048
+        ],
+        "bytes": 2060686,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "beton.dds",
+        "before": [
+          2048,
+          2048
+        ],
+        "after": [
+          2048,
+          2048
+        ],
+        "bytes": 1241190,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "marble.dds",
+        "before": [
+          2048,
+          2048
+        ],
+        "after": [
+          2048,
+          2048
+        ],
+        "bytes": 2579384,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "Metal009_2K_Color.dds",
+        "before": [
+          2048,
+          2048
+        ],
+        "after": [
+          2048,
+          2048
+        ],
+        "bytes": 1446878,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "WoodFineDark004_COL_2K",
+        "before": [
+          2048,
+          2048
+        ],
+        "after": [
+          2048,
+          2048
+        ],
+        "bytes": 2375588,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "Leather036D_2K_Color.dds",
+        "before": [
+          2048,
+          2048
+        ],
+        "after": [
+          2048,
+          2048
+        ],
+        "bytes": 2465932,
+        "resizedPixelsLossless": true
+      }
+    ],
+    "id": "upper"
+  },
+  {
+    "source": "models-dist/gallery-building/v1/roof-27789c58343447b5.glb",
+    "destination": "models-dist/gallery-building/review-2048/roof.glb",
+    "textureLimit": 2048,
+    "originalBytes": 825164,
+    "optimizedBytes": 423972,
+    "reductionPercent": 48.62,
+    "originalSha256": "27789c58343447b50f41475d44196cb0a952e856e400dc727f1194d71e89bc5c",
+    "optimizedSha256": "957d4221bc21f0b2efea298e6f96b56fba303935f500d5d9603ebed0bd2691a0",
+    "geometryUnchanged": true,
+    "sceneMaterialsUnchanged": true,
+    "textures": [
+      {
+        "name": "carbon.dds",
+        "before": [
+          1280,
+          1024
+        ],
+        "after": [
+          1280,
+          1024
+        ],
+        "bytes": 288396,
+        "resizedPixelsLossless": true
+      },
+      {
+        "name": "grey",
+        "before": [
+          56,
+          56
+        ],
+        "after": [
+          56,
+          56
+        ],
+        "bytes": 44,
+        "resizedPixelsLossless": true
+      }
+    ],
+    "id": "roof"
+  }
+]

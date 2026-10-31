@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react';
-import { useMutation, usePaginatedQuery } from 'convex/react';
+import { useMutation, usePaginatedQuery, useQuery } from 'convex/react';
 import { Link } from 'react-router-dom';
 
 import { api } from '../../../convex/_generated/api';
 import { listingPhotoOrder } from '../../../shared/listingPhotoOrder';
 import { BodyDiagram, emptyBodyMap, randomBodyMap, toPaintedReplaced, type BodyMap } from '../components/BodyDiagram';
+import { useMinuteRefreshKey } from '../lib/useMinuteRefreshKey';
 
 // Adım 2: Katalogdan bir marka/model seç → araca özel bilgileri gir (hasar/boya random) →
 // createSystemVehicle. 3D, seçilen katalog modelinden (model3d) otomatik gelir.
@@ -26,6 +27,7 @@ type Condition = {
 const freshCondition = (): Condition => ({ enginePercent: 90, transmissionPercent: 90, bodyPercent: 90, overallPercent: 90, damageRecord: 0, airbagStatus: 'original', mileageVerified: true });
 
 export function CreateListing() {
+  const refreshKey = useMinuteRefreshKey();
   const [catalogSearch, setCatalogSearch] = useState('');
   const catalogPage = usePaginatedQuery(
     api.catalog.listPaged,
@@ -34,6 +36,20 @@ export function CreateListing() {
   );
   const catalog = catalogPage.results;
   const createVehicle = useMutation(api.admin.createSystemVehicle);
+  const createTokenOffer = useMutation(api.tkOffers.create);
+  const tokenOffersPage = usePaginatedQuery(api.tkOffers.adminListPaged, {}, { initialNumItems: 40 });
+  const tokenOffers = tokenOffersPage.results;
+  const setTokenOfferPublished = useMutation(api.tkOffers.setPublished);
+  const listedTokenVehiclesPage = usePaginatedQuery(api.admin.tokenVehiclesPaged, { listed: true }, { initialNumItems: 40 });
+  const hiddenTokenVehiclesPage = usePaginatedQuery(api.admin.tokenVehiclesPaged, { listed: false }, { initialNumItems: 40 });
+  const tokenVehicles = [...listedTokenVehiclesPage.results, ...hiddenTokenVehiclesPage.results];
+  const tokenFeatureEnabled = useQuery(api.admin.tokenFeatureStatus, {});
+  const tokenShopStats = useQuery(api.admin.tokenShopStats, { refreshKey });
+  const tokenShopSales = useQuery(api.admin.tokenShopSales, {});
+  const setTokenVehicleListed = useMutation(api.admin.setTokenVehicleListed);
+  const setTokenFeatureStatus = useMutation(api.admin.setTokenFeatureStatus);
+  const weeklyBrands = useQuery(api.adminWeeklyBrand.current, { refreshKey });
+  const replaceWeeklyBrand = useMutation(api.adminWeeklyBrand.replace);
 
   const [modelId, setModelId] = useState('');
   const selected = catalog.find((c) => c.id === modelId);
@@ -42,13 +58,18 @@ export function CreateListing() {
     trim: 'Standart', year: 2022, mileage: 30000, color: 'graphite', colorName: 'Grafit Gri',
     fuel: 'Benzin', transmission: 'Otomatik', bodyType: 'Sedan', motorPower: 120, engineVolume: 1600,
     traction: 'Önden Çekiş', marketValue: 1500000, salePrice: 1450000, rarity: 'standard' as (typeof RARITIES)[number],
-    specialName: '', editionSize: 25, publishAsListing: true,
+    specialName: '', editionSize: 25, saleChannel: 'cash' as 'cash' | 'token' | 'token-draft' | 'draft', tkTokenPrice: 160, tkRequiredSeals: 4,
   });
   const set = (patch: Partial<typeof d>) => setD((prev) => ({ ...prev, ...patch }));
   const [cond, setCond] = useState<Condition>(freshCondition());
   const setC = (patch: Partial<Condition>) => setCond((prev) => ({ ...prev, ...patch }));
   const [bodyMap, setBodyMap] = useState<BodyMap>(emptyBodyMap());
   const [count, setCount] = useState(1);
+  const [startsAt, setStartsAt] = useState('');
+  const [endsAt, setEndsAt] = useState('');
+  const [oldWeeklyBrand, setOldWeeklyBrand] = useState('');
+  const [newWeeklyBrand, setNewWeeklyBrand] = useState('');
+  const [weeklyBrandReason, setWeeklyBrandReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -74,6 +95,28 @@ export function CreateListing() {
     const photoStart = selected.photos.length > 1 ? Math.floor(Math.random() * selected.photos.length) : 0;
     let made = 0;
     try {
+      if (d.saleChannel === 'token' || d.saleChannel === 'token-draft') {
+        if (!selected.photos.length) throw new Error('Jeton serisi için katalog fotoğrafı ekle.');
+        if (d.rarity !== 'rare' && d.rarity !== 'unique') throw new Error('Jeton serisinde nadir veya tekil araç seç.');
+        const stock = d.rarity === 'unique' ? 1 : Number(d.editionSize);
+        await createTokenOffer({
+          vehicle: {
+            brand: selected.brand, model: selected.model, model3d: selected.model3d,
+            category: selected.category,
+            photoStorageId: selected.photos[photoStart].id,
+            trim: d.trim, year: Number(d.year), mileage: Number(d.mileage), color: d.color, colorName: d.colorName,
+            fuel: d.fuel, transmission: d.transmission, bodyType: d.bodyType, motorPower: Number(d.motorPower),
+            engineVolume: Number(d.engineVolume), traction: d.traction, marketValue: Number(d.marketValue),
+            rarity: d.rarity, specialName: d.specialName.trim(), condition: { ...cond, ...toPaintedReplaced(bodyMap) },
+          },
+          price: Number(d.tkTokenPrice), requiredSeals: Number(d.tkRequiredSeals), stock,
+          published: d.saleChannel === 'token',
+          startsAt: startsAt ? new Date(startsAt).getTime() : undefined,
+          endsAt: endsAt ? new Date(endsAt).getTime() : undefined,
+        });
+        setMsg(`${selected.brand} ${selected.model} · ${stock} araçlık seri oluşturuldu ✓`);
+        return;
+      }
       for (let i = 0; i < n; i++) {
         const many = n > 1;
         // Toplu eklemede her araç birbirinden farklı olsun: km + hasar/boya rastgele.
@@ -91,7 +134,12 @@ export function CreateListing() {
             fuel: d.fuel, transmission: d.transmission, bodyType: d.bodyType, motorPower: Number(d.motorPower),
             engineVolume: Number(d.engineVolume), traction: d.traction, marketValue: Number(d.marketValue),
             salePrice: Number(d.salePrice), rarity: d.rarity, specialName: d.specialName.trim() || undefined,
-            editionSize: d.rarity === 'rare' ? Number(d.editionSize) : undefined, publishAsListing: d.publishAsListing, condition,
+            editionSize: d.rarity === 'rare' ? Number(d.editionSize) : undefined,
+            publishAsListing: d.saleChannel === 'cash',
+            tkTokenPrice: undefined,
+            tkRequiredSeals: undefined,
+            tkTokenListed: undefined,
+            condition,
           },
         });
         made += 1;
@@ -162,11 +210,24 @@ export function CreateListing() {
                   {d.rarity === 'rare' && <Field label="Üretim adedi"><input type="number" value={d.editionSize} onChange={(e) => set({ editionSize: Number(e.target.value) })} /></Field>}
                 </div>
               )}
-              <label className="checkline"><input type="checkbox" checked={d.publishAsListing} onChange={(e) => set({ publishAsListing: e.target.checked })} /> İlan olarak yayınla</label>
-              <div className="row2" style={{ marginTop: 12 }}>
+              <Field label="Satış kanalı"><select value={d.saleChannel} onChange={(e) => set({ saleChannel: e.target.value as typeof d.saleChannel })}>
+                <option value="cash">Sistem pazarı · ₺</option><option value="token">Koleksiyon mağazası · TK Jetonu</option><option value="token-draft">TK Jetonu taslağı · gizli</option><option value="draft">Taslak · satışa kapalı</option>
+              </select></Field>
+              {(d.saleChannel === 'token' || d.saleChannel === 'token-draft') && <>
+                <p className="hint">Yalnızca nadir veya tekil araçlar jetonla satılır. Araç ve seri numarası satın alma anında üretilir.</p>
+                <div className="row2">
+                  <Field label="TK Jetonu fiyatı"><input type="number" min={1} max={100000} value={d.tkTokenPrice} onChange={(e) => set({ tkTokenPrice: Number(e.target.value) })} /></Field>
+                  <Field label="Gereken haftalık mühür"><input type="number" min={0} max={100} value={d.tkRequiredSeals} onChange={(e) => set({ tkRequiredSeals: Number(e.target.value) })} /></Field>
+                </div>
+                <div className="row2">
+                  <Field label="Satış başlangıcı (isteğe bağlı)"><input type="datetime-local" value={startsAt} onChange={e => setStartsAt(e.target.value)} /></Field>
+                  <Field label="Satış bitişi (isteğe bağlı)"><input type="datetime-local" value={endsAt} onChange={e => setEndsAt(e.target.value)} /></Field>
+                </div>
+              </>}
+              {d.saleChannel !== 'token' && d.saleChannel !== 'token-draft' && <div className="row2" style={{ marginTop: 12 }}>
                 <Field label="Adet (toplu ekleme)"><input type="number" min={1} max={100} value={count} onChange={(e) => setCount(Number(e.target.value))} /></Field>
                 <div style={{ display: 'flex', alignItems: 'flex-end' }}><p className="hint" style={{ margin: 0 }}>1'den büyükse her araç farklı km + hasar/boya ile eklenir. Nadir/tekil için 1 kullan.</p></div>
-              </div>
+              </div>}
             </section>
 
             <section className="card form">
@@ -190,6 +251,79 @@ export function CreateListing() {
             <button className="btn primary big" disabled={busy} onClick={submit}>{busy ? 'Ekleniyor…' : 'Aracı Ekle'}</button>
           </>
         )}
+        <section className="card form">
+          <h2>TK Jetonu koleksiyon stoğu</h2>
+          {tokenShopStats ? <p className="hint">{tokenShopStats.sales} satış · {tokenShopStats.spentTokens.toLocaleString('tr-TR')} TK harcandı</p> : null}
+          {err && !selected ? <div className="error card">{err}</div> : null}
+          <p className="hint">Oyuncu özelliği: <strong>{tokenFeatureEnabled ? 'Açık' : 'Kapalı'}</strong>. Kapalıyken yeni görev kazanımı ve jetonlu satın alma durur; mevcut bakiyeler korunur.</p>
+          <button className="btn" disabled={busy || tokenFeatureEnabled === undefined} onClick={async () => {
+            setBusy(true); setErr('');
+            try { await setTokenFeatureStatus({ enabled: !tokenFeatureEnabled }); }
+            catch (error) { setErr(error instanceof Error ? error.message : 'Özellik durumu değiştirilemedi.'); }
+            finally { setBusy(false); }
+          }}>{tokenFeatureEnabled ? 'Oyuncu özelliğini kapat' : 'Oyuncu özelliğini aç'}</button>
+          <p className="hint">Jetonluk taslakları buradan yayınlayabilir veya satıştan kaldırabilirsin. Satılan araçlar yeniden yayınlanmaz.</p>
+          {tokenOffers?.map(item => <div key={item.id} className="row2" style={{ alignItems: 'center', marginBottom: 10 }}>
+            <div><strong>{item.name}</strong><div className="hint">{item.price} TK · {item.requiredSeals} mühür · {item.sold}/{item.stock} satıldı · {item.published ? 'Yayında' : 'Gizli'}</div></div>
+            <button className="btn" disabled={busy || (item.published === false && item.sold >= item.stock)} onClick={async () => {
+              setBusy(true); setErr('');
+              try { await setTokenOfferPublished({ offerId: item.id, published: !item.published }); }
+              catch (error) { setErr(error instanceof Error ? error.message : 'Yayın durumu değiştirilemedi.'); }
+              finally { setBusy(false); }
+            }}>{item.published ? 'Satıştan kaldır' : 'Yayınla'}</button>
+          </div>)}
+          {tokenOffersPage.status === 'CanLoadMore' ? <button className="btn load-more" onClick={() => tokenOffersPage.loadMore(40)}>Daha fazla seri yükle</button> : null}
+          {tokenVehicles?.length ? tokenVehicles.map((item) => <div key={item.gameId} className="row2" style={{ alignItems: 'center', marginBottom: 10 }}>
+            <div><strong>{item.name}</strong><div className="hint">{item.gameId} · {item.price} TK · {item.requiredSeals} mühür · {item.sold ? 'Satıldı' : item.listed ? 'Yayında' : 'Gizli'}</div></div>
+            <button className="btn" disabled={item.sold || busy} onClick={async () => {
+              setBusy(true); setErr('');
+              try { await setTokenVehicleListed({ gameId: item.gameId, listed: !item.listed }); }
+              catch (error) { setErr(error instanceof Error ? error.message : 'Yayın durumu değiştirilemedi.'); }
+              finally { setBusy(false); }
+            }}>{item.listed ? 'Satıştan kaldır' : 'Yayınla'}</button>
+          </div>) : <p className="hint">Henüz jetonluk araç yok.</p>}
+          {listedTokenVehiclesPage.status === 'CanLoadMore' ? <button className="btn load-more" onClick={() => listedTokenVehiclesPage.loadMore(40)}>Daha fazla yayındaki araç yükle</button> : null}
+          {hiddenTokenVehiclesPage.status === 'CanLoadMore' ? <button className="btn load-more" onClick={() => hiddenTokenVehiclesPage.loadMore(40)}>Daha fazla gizli araç yükle</button> : null}
+          {tokenShopSales?.length ? <>
+            <h3>Son satışlar</h3>
+            {tokenShopSales.slice(0, 10).map(sale => <div key={`${sale.vehicleGameId}-${sale.purchasedAt}`} className="hint" style={{ marginBottom: 8 }}>
+              <strong>{sale.vehicleName}</strong> {sale.serialNumber ?? ''} · {sale.playerName} · {sale.price} TK · {new Date(sale.purchasedAt).toLocaleString('tr-TR')}
+            </div>)}
+          </> : null}
+        </section>
+        <section className="card form">
+          <h2>Haftalık marka görevleri</h2>
+          {err ? <div className="error card">{err}</div> : null}
+          {msg ? <div className="ok card">{msg}</div> : null}
+          {!weeklyBrands ? <p className="hint">Bu haftanın marka görevleri henüz oluşmadı.</p> : <>
+            <p className="hint">Aktif markalar: {weeklyBrands.brands.map(item => `${item.brand} (${item.available})`).join(' · ')}</p>
+            <p className="hint">Arzı tükenen bir markayı değiştirirken alınmış ödüller korunur; aynı ödül yeni markadan ikinci kez alınamaz.</p>
+            <div className="row2">
+              <Field label="Değiştirilecek marka"><select value={oldWeeklyBrand} onChange={event => setOldWeeklyBrand(event.target.value)}>
+                <option value="">— seç —</option>{weeklyBrands.brands.map(item => <option key={item.brand} value={item.brand}>{item.brand} · {item.available} aktif</option>)}
+              </select></Field>
+              <Field label="Yeni marka"><select value={newWeeklyBrand} onChange={event => setNewWeeklyBrand(event.target.value)}>
+                <option value="">— seç —</option>{weeklyBrands.candidates.map(item => <option key={item.brand} value={item.brand}>{item.brand} · {item.available} aktif</option>)}
+              </select></Field>
+            </div>
+            <Field label="Değişiklik gerekçesi"><input value={weeklyBrandReason} onChange={event => setWeeklyBrandReason(event.target.value)} placeholder="Örn. aktif ilan kalmadı" /></Field>
+            <button className="btn" disabled={busy || !oldWeeklyBrand || !newWeeklyBrand || weeklyBrandReason.trim().length < 5} onClick={async () => {
+              setBusy(true); setErr(''); setMsg('');
+              try {
+                await replaceWeeklyBrand({ oldBrand: oldWeeklyBrand, newBrand: newWeeklyBrand, reason: weeklyBrandReason });
+                setMsg(`${oldWeeklyBrand} yerine ${newWeeklyBrand} getirildi ✓`);
+                setOldWeeklyBrand(''); setNewWeeklyBrand(''); setWeeklyBrandReason('');
+              } catch (error) { setErr(error instanceof Error ? error.message : 'Marka değiştirilemedi.'); }
+              finally { setBusy(false); }
+            }}>Markayı değiştir</button>
+            {weeklyBrands.changes.length ? <>
+              <h3>Değişiklik geçmişi</h3>
+              {weeklyBrands.changes.map(change => <p key={`${change.changedAt}-${change.oldBrand}`} className="hint">
+                {change.oldBrand} → {change.newBrand} · {change.reason} · {change.changedByName} · {new Date(change.changedAt).toLocaleString('tr-TR')}
+              </p>)}
+            </> : null}
+          </>}
+        </section>
       </>
   );
 }

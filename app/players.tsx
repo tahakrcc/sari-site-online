@@ -1,8 +1,11 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
+import { GalleryIdentityMark } from '@/components/gallery/GalleryIdentityMark';
 import { useSafeRouter } from '@/lib/navigation';
-import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
 import { type Href } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { usePlayerStore } from '@/store/player';
+import { isAdminRole } from '@/shared/roles';
+import { useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppIcon } from '@/components/ui/AppIcon';
@@ -13,24 +16,22 @@ import { PlayerAvatar } from '@/components/ui/PlayerAvatar';
 import { ScreenState } from '@/components/ui/ScreenState';
 import { colors, radius, spacing } from '@/constants/theme';
 import { usePlayerDirectoryState } from '@/hooks/api';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 
 export default function PlayersScreen() {
+  const role = usePlayerStore(state => state.player.role);
+  const canBrowse = isAdminRole(role);
   const router = useSafeRouter();
-  const directory = usePlayerDirectoryState();
   const [query, setQuery] = useState('');
-  const players = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase(runtimeLocaleTag());
-    if (!normalized) return directory.items;
-    return directory.items.filter((player) =>
-      `${player.displayName} ${player.username} ${player.city} ${player.gallery?.name ?? ''}`
-        .toLocaleLowerCase(runtimeLocaleTag())
-        .includes(normalized),
-    );
-  }, [directory.items, query]);
+  const deferredQuery = useDebouncedValue(query, 250);
+  const searching = query.trim().length >= 2;
+  const searchText = searching && deferredQuery.trim().length >= 2 ? deferredQuery : '';
+  const directory = usePlayerDirectoryState(searchText, canBrowse);
+  const players = query.trim() && !searchText ? [] : directory.items;
 
   return (
-    <View style={styles.screen}>
-      <MarketHeader title="Oyuncular" compact onBack={() => router.back()} />
+    <ScreenSafeArea keyboardAvoiding style={styles.screen}>
+      <MarketHeader title={canBrowse ? "Oyuncular" : "Arkadaş ara"} compact onBack={() => router.back()} />
       <View style={styles.searchBar}>
         <AppIcon name="search" size={17} color={colors.muted} />
         <TextInput
@@ -43,6 +44,8 @@ export default function PlayersScreen() {
         />
       </View>
       <FlatList
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
         data={players}
         keyExtractor={(player) => player.id}
         contentContainerStyle={styles.content}
@@ -66,25 +69,31 @@ export default function PlayersScreen() {
               </View>
               <AppIcon name="right" size={15} color={colors.subtle} />
             </Pressable>
-            <Text style={styles.count}>{players.length} oyuncu</Text>
+            <Text style={styles.count}>
+              {query.trim()
+                ? !searchText ? 'Aramak için en az 2 karakter yaz' : `${directory.canLoadMore || directory.isLoadingMore ? 'En az ' : ''}${players.length} sonuç`
+                : !canBrowse ? 'Arkadaşını bulmak için en az 2 karakter yaz' : directory.total == null
+                  ? 'Oyuncu sayısı hesaplanıyor'
+                  : `Toplam ${directory.total.toLocaleString('tr-TR')} oyuncu`}
+            </Text>
           </View>
         }
         renderItem={({ item: player }) => (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${player.displayName} profilini aç`}
-            onPress={() => router.push(`/player/${player.id}`)}
+            accessibilityLabel={`${player.gallery?.name ?? player.displayName} profilini aç`}
+            onPress={() => router.push(player.gallery ? `/gallery/${player.id}` : `/player/${player.id}`)}
             style={({ pressed }) => [styles.card, pressed && styles.pressed]}
           >
-            <PlayerAvatar
+            {player.gallery ? <GalleryIdentityMark name={player.gallery.name} logoText={player.gallery.logoText} size={54} /> : <PlayerAvatar
               style={player.avatarStyle}
               frame={player.profileFrame}
               size={54}
-            />
+            />}
             <View style={styles.copy}>
               <View style={styles.nameRow}>
                 <Text style={styles.name} numberOfLines={1}>
-                  {player.displayName}
+                  {player.gallery?.name ?? player.displayName}
                 </Text>
                 {player.gallery ? (
                   <View style={styles.galleryBadge}>
@@ -93,16 +102,11 @@ export default function PlayersScreen() {
                 ) : null}
               </View>
               <Text style={styles.username} numberOfLines={1}>
-                @{player.username} · {player.city}
+                {player.gallery ? "Galeri" : `@${player.username}`} · {player.city}
               </Text>
               <Text style={styles.stats} numberOfLines={1}>
                 Seviye {player.level} · ★ {player.rating.toFixed(1)} · {player.followerCount} takipçi
               </Text>
-              {player.gallery ? (
-                <Text style={styles.galleryName} numberOfLines={1}>
-                  {player.gallery.name}
-                </Text>
-              ) : null}
             </View>
             <AppIcon name="right" size={16} color={colors.subtle} />
           </Pressable>
@@ -120,21 +124,21 @@ export default function PlayersScreen() {
               kind="empty"
               compact
               icon="profile"
-              title="Oyuncu bulunamadı"
-              description={query ? 'Aramana uygun bir oyuncu yok.' : 'Henüz başka bir oyuncu bulunmuyor.'}
+              title={!canBrowse && !query ? "Arkadaş ara" : "Oyuncu bulunamadı"}
+              description={query.trim().length === 1 ? 'Oyuncu aramak için bir harf daha yaz.' : query ? 'Aramana uygun bir oyuncu yok.' : !canBrowse ? 'İsim veya kullanıcı adıyla ara.' : 'Henüz başka bir oyuncu bulunmuyor.'}
             />
           )
         }
         ListFooterComponent={directory.isLoadingMore ? <ScreenState kind="loading" compact title="Daha fazla oyuncu yükleniyor" /> : null}
       />
-    </View>
+    </ScreenSafeArea>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   searchBar: {
-    height: 46,
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,

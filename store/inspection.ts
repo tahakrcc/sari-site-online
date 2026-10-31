@@ -30,3 +30,8 @@ export function inspectionRemainingMs(active: ActiveInspection | undefined, now:
   if (!active) return 0;
   return Math.max(0, active.durationMs - (now - active.startAt));
 }
+
+// A finished request from an old account/timer must not clear a replacement timer.
+export function isCurrentInspection(id: string, timer: ActiveInspection): boolean {
+  return useInspectionTimers.getState().active[id] === timer;
+}

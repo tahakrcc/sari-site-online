@@ -1,5 +1,6 @@
+import { AppModal as Modal } from '@/components/ui/AppModal';
 import { useState } from 'react';
-import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
 import { KeyboardSafeForm } from '@/components/ui/keyboard-safe-layout';
@@ -107,8 +108,8 @@ const styles = StyleSheet.create({
   reasonText: { flex: 1, color: colors.text, fontSize: 11, fontWeight: '600' },
   note: { minHeight: 54, marginTop: spacing.md, padding: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: '#FAFAFA', color: colors.text, fontSize: 11, textAlignVertical: 'top' },
   error: { color: colors.danger, fontSize: 9, marginTop: spacing.sm },
-  actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md },
-  button: { flex: 1, minHeight: 44, paddingVertical: spacing.sm, alignItems: 'center', justifyContent: 'center' },
+  actions: { flexDirection: 'row', flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.md },
+  button: { flex: 1, flexBasis: 140, minWidth: 0, minHeight: 44, paddingVertical: spacing.sm, alignItems: 'center', justifyContent: 'center' },
   cancel: { borderWidth: 1, borderColor: colors.border },
   cancelText: { color: colors.muted, fontSize: 11, fontWeight: '700' },
   send: { backgroundColor: colors.danger },

@@ -1,5 +1,8 @@
+import type { GalleryBuildingState } from '@/shared/galleryBuilding';
+import { AppModal as Modal } from '@/components/ui/AppModal';
+import { PhotoThumbnail } from './PhotoThumbnail';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Modal, StyleSheet, View, Pressable, Image, ScrollView, Platform } from 'react-native';
+import { StyleSheet, View, Pressable, ScrollView, Platform } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { captureRefSafe as captureRef } from '@/lib/viewShot';
 import { ActivityIndicator } from 'react-native';
@@ -8,37 +11,45 @@ const VehicleCanvas = lazy(() => import('../3d/VehicleCanvas').then((module) => 
 import { WebViewVehicleStudio, type StudioHandle } from '../3d/WebViewVehicleStudio';
 import { WebViewGalleryViewer } from '../3d/WebViewGalleryViewer';
 import { vehicleModelSlug } from '@/data/catalog';
-import { useModelUrl } from '@/hooks/useVehicleModel';
-import { useLoadTiming } from '@/hooks/useLoadTiming';
+import { useStudioModelSource } from '@/hooks/useVehicleModel';
 import * as FileSystemLegacy from 'expo-file-system/legacy';
 import { AppIcon } from '../ui/AppIcon';
-import { colors, radius, spacing } from '@/constants/theme';
+import { colors, spacing } from '@/constants/theme';
 
 type Props = {
   visible: boolean;
   onClose: () => void;
   onPhotosTaken: (uris: string[]) => void;
+  onPhotosChanged?: (uris: string[]) => void;
+  uploadMessage?: string;
+  onRetryUpload?: () => void;
   color: string;
   category: string;
   initialPhotos?: string[];
   maxPhotos?: number;
   brand?: string;
   model?: string;
+  model3d?: string;
   vehicleId?: string;
-  studioScene: 'white' | 'showroom';
+  studioScene: 'white' | 'showroom' | 'gallery-studio';
   galleryName?: string;
+  galleryBuildingState?: GalleryBuildingState;
   galleryMonogram?: string;
   galleryTier?: 1 | 2 | 3;
   galleryCustomizationIds?: string[];
 };
 
 export function PhotoStudioModal(props: Props) {
-  return props.visible ? <PhotoStudioSession key={`${props.vehicleId}:${props.brand}:${props.model}:${props.studioScene}`} {...props} /> : null;
+  return props.visible ? <PhotoStudioSession key={`${props.vehicleId}:${props.model3d}:${props.brand}:${props.model}:${props.studioScene}`} {...props} /> : null;
 }
 
-function PhotoStudioSession({ visible, onClose, onPhotosTaken, color, category, initialPhotos = [], maxPhotos = 4, brand, model, vehicleId, studioScene, galleryName, galleryMonogram, galleryTier = 1, galleryCustomizationIds = [] }: Props) {
+function PhotoStudioSession({ visible, onClose, onPhotosTaken, onPhotosChanged, uploadMessage, onRetryUpload, color, category, initialPhotos = [], maxPhotos = 4, brand, model, model3d, vehicleId, studioScene, galleryName, galleryBuildingState, galleryMonogram, galleryTier = 1, galleryCustomizationIds = [] }: Props) {
   const [photos, setPhotos] = useState<string[]>(initialPhotos.slice(0, maxPhotos));
+  const photosChanged = useRef(onPhotosChanged);
+  photosChanged.current = onPhotosChanged;
+  useEffect(() => { photosChanged.current?.(photos); }, [photos]);
   const [capturing, setCapturing] = useState(false);
+  const photosComplete = photos.length >= maxPhotos;
   const capturingRef = useRef(false);
   const canvasRef = useRef<View>(null);
   const studioRef = useRef<StudioHandle>(null);
@@ -59,11 +70,10 @@ function PhotoStudioSession({ visible, onClose, onPhotosTaken, color, category, 
   }, [visible]);
 
   // 3D model kaynağı yalnızca modal açıkken çözülür (kapalıyken indirme yok).
-  const slug = visible ? vehicleModelSlug(brand, model) : undefined;
-  const remoteUrl = useModelUrl(slug);
+  const slug = visible ? model3d || vehicleModelSlug(brand, model) : undefined;
+  const remoteUrl = useStudioModelSource(slug);
   const noModel = visible && slug === undefined; // katalogda 3D modeli yok
   const loadingModel = !noModel && !ready && !loadError;
-  useLoadTiming('studio.first-frame', loadingModel, !noModel, Boolean(loadError));
   useEffect(() => {
     if (ready || noModel || loadError) return;
     const timer = setTimeout(() => setLoadError('3D araç yüklenemedi. Bağlantını kontrol edip tekrar dene.'), 30_000);
@@ -137,8 +147,8 @@ function PhotoStudioSession({ visible, onClose, onPhotosTaken, color, category, 
   };
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleDone}>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+    <Modal systemBarStyle="light" visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleDone}>
+      <SafeAreaView style={styles.container} edges={['top', 'bottom', 'left', 'right']}>
         <View style={styles.header}>
           <Pressable onPress={handleDone} style={styles.headerBtn}>
             <AppIcon name="left" size={24} color={colors.surface} />
@@ -154,7 +164,7 @@ function PhotoStudioSession({ visible, onClose, onPhotosTaken, color, category, 
           <View
             style={[
               styles.canvasWrapper,
-              { backgroundColor: studioScene === 'showroom' ? '#161A1F' : '#FFFFFF' },
+              { backgroundColor: studioScene === 'gallery-studio' ? '#08090B' : studioScene === 'showroom' ? '#26323A' : '#FFFFFF' },
             ]}
             ref={canvasRef}
             collapsable={false}
@@ -167,32 +177,38 @@ function PhotoStudioSession({ visible, onClose, onPhotosTaken, color, category, 
                 onError={() => handleLoadError('3D araç yüklenemedi. Tekrar dene.')}
                 brand={brand}
                 model={model}
+                model3dSlug={slug}
                 vehicleId={vehicleId}
                 color={color}
                 category={category}
                 autoRotate={false}
                 cameraPosition={[-6, 3.4, 8]}
                 studioScene={studioScene}
-                galleryName={studioScene === 'showroom' ? galleryName : undefined}
+                galleryBuildingState={galleryBuildingState}
+                galleryName={studioScene === 'showroom' || studioScene === 'gallery-studio' ? galleryName : undefined}
                 galleryMonogram={galleryMonogram}
                 galleryTier={galleryTier}
                 galleryCustomizationIds={galleryCustomizationIds}
                 preserveDrawingBuffer
               />
               </Suspense>
-            ) : studioScene === 'showroom' ? (
+            ) : !remoteUrl ? null : studioScene === 'showroom' || studioScene === 'gallery-studio' ? (
               <WebViewGalleryViewer
                 key={attempt}
                 onReady={() => setReady(true)}
                 onError={handleLoadError}
                 ref={studioRef}
                 carUrls={remoteUrl ? [remoteUrl] : []}
+                carCategories={category ? [category] : []}
+                buildingState={galleryBuildingState}
                 galleryName={galleryName}
                 monogram={galleryMonogram}
                 tier={galleryTier}
                 customizationIds={galleryCustomizationIds}
                 onPhoto={handleStudioPhoto}
                 focusCar
+                photoStudio={studioScene === 'gallery-studio'}
+                backgroundColor={studioScene === 'gallery-studio' ? '#08090B' : undefined}
               />
             ) : (
               <WebViewVehicleStudio
@@ -205,8 +221,6 @@ function PhotoStudioSession({ visible, onClose, onPhotosTaken, color, category, 
                 backgroundColor="#FFFFFF"
               />
             )}
-          </View>
-
           {loadingModel && (
             <View style={styles.studioLoading} pointerEvents="none">
               <ActivityIndicator color={colors.brandBlue} />
@@ -222,6 +236,7 @@ function PhotoStudioSession({ visible, onClose, onPhotosTaken, color, category, 
               <Text style={styles.studioLoadingText}>Bu araç için 3D model bulunmuyor.</Text>
             </View>
           )}
+          </View>
 
           <Text style={styles.instruction}>
             Aracı parmağınızla döndürüp istediğiniz açıyı ayarlayın, ardından çekim tuşuna basın.
@@ -230,25 +245,26 @@ function PhotoStudioSession({ visible, onClose, onPhotosTaken, color, category, 
           {/* Shutter Button */}
           <Pressable 
             accessibilityRole="button"
-            accessibilityLabel="Fotoğraf çek"
+            accessibilityLabel={photosComplete ? `${maxPhotos} fotoğraf hazır` : capturing ? 'Fotoğraf çekiliyor' : 'Fotoğraf çek'}
+            accessibilityState={{ disabled: !ready || Boolean(loadError) || capturing || photosComplete, busy: capturing }}
             onPress={takePhoto} 
             disabled={!ready || Boolean(loadError) || capturing || photos.length >= maxPhotos}
             style={[styles.shutterBtn, (!ready || Boolean(loadError) || capturing || photos.length >= maxPhotos) && styles.shutterBtnDisabled]}
           >
-            <View style={styles.shutterInner} />
+            <View style={styles.shutterInner}>
+              {capturing ? <ActivityIndicator size="small" color={colors.ink} /> : <AppIcon name="camera" size={28} color={colors.ink} />}
+            </View>
           </Pressable>
-          <Text style={styles.counter}>{photos.length} / {maxPhotos} Çekildi</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.shutterLabel}>{photosComplete ? `${maxPhotos} fotoğraf hazır` : capturing ? 'Çekiliyor…' : 'Fotoğraf çek'}</Text>
+          <Text style={styles.counter}>{photos.length}/{maxPhotos} fotoğraf</Text>
         </View>
 
         <View style={styles.galleryArea}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.galleryScroll}>
+          {uploadMessage ? <Text accessibilityLiveRegion="polite" style={{ color: colors.muted, padding: spacing.sm, textAlign: 'center' }}>{uploadMessage}</Text> : null}
+          {onRetryUpload ? <Pressable accessibilityRole="button" onPress={onRetryUpload} style={{ padding: spacing.sm }}><Text style={{ color: colors.brandBlue, textAlign: 'center' }}>Yüklemeyi tekrar dene</Text></Pressable> : null}
+          <ScrollView horizontal style={{ flexGrow: 0 }} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.galleryScroll}>
             {photos.map((uri, index) => (
-              <View key={index} style={styles.thumbnailWrap}>
-                <Image source={{ uri }} style={styles.thumbnail} />
-                <Pressable onPress={() => removePhoto(index)} style={styles.removeBtn}>
-                  <AppIcon name="close" size={14} color="#fff" />
-                </Pressable>
-              </View>
+              <PhotoThumbnail key={uri} uri={uri} index={index} onRemove={() => removePhoto(index)} />
             ))}
             {photos.length === 0 && (
               <View style={styles.emptyGallery}>
@@ -354,8 +370,16 @@ const styles = StyleSheet.create({
     width: 60,
     height: 60,
     borderRadius: 30,
-    borderWidth: 2,
+    borderWidth: 3,
     borderColor: '#111',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shutterLabel: {
+    color: colors.ink,
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: spacing.xs,
   },
   counter: {
     color: '#888',
@@ -363,40 +387,18 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   galleryArea: {
-    height: 120,
+    minHeight: 120,
+    flexShrink: 0,
     borderTopWidth: 1,
     borderTopColor: '#E3E6E8',
     justifyContent: 'center',
     backgroundColor: '#fff',
   },
   galleryScroll: {
+    minHeight: 135,
     paddingHorizontal: spacing.lg,
     alignItems: 'center',
     gap: spacing.md,
-  },
-  thumbnailWrap: {
-    position: 'relative',
-    width: 80,
-    height: 60,
-    borderRadius: radius.sm,
-  },
-  thumbnail: {
-    width: '100%',
-    height: '100%',
-    borderRadius: radius.sm,
-  },
-  removeBtn: {
-    position: 'absolute',
-    top: -5,
-    right: -5,
-    backgroundColor: colors.danger,
-    borderRadius: 12,
-    width: 24,
-    height: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#111',
   },
   viewModeToggle: {
     flexDirection: 'row',

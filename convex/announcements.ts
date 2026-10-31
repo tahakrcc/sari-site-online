@@ -1,5 +1,6 @@
+import { internalMutation, mutation } from './functions';
 import { v } from 'convex/values';
-import { internalMutation, mutation, query } from './_generated/server';
+import { query } from './_generated/server';
 import { internal } from './_generated/api';
 import { currentPlayer, requirePlayer } from './lib/players';
 import { checkRateLimit } from './lib/rateLimit';
@@ -165,7 +166,7 @@ export const notifyBatch = internalMutation({
       if (player.accountStatus === 'deletion_pending' || player.accountStatus === 'deleted') continue;
       await insertNotification(ctx, {
         playerId: player._id,
-        type: 'system',
+        type: 'announcement',
         title: args.title,
         message: args.message,
         read: false,

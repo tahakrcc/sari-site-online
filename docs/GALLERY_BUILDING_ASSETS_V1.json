@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "status": "staged-not-published",
+  "assets": [
+    {
+      "id": "ground",
+      "file": "ground-f412a749234d03c3.glb",
+      "sha256": "f412a749234d03c337fdb02f106967c72a274663d5e133630557df48ff1e7679",
+      "bytes": 25002104,
+      "sourceSha256": "1e4d854641ef102943e55239f213bab5f45268ecfda8fbe65dca8a4023c0169d",
+      "sourceBytes": 32427868,
+      "removedNodes": [
+        "Ana_Bina__carbon",
+        "Ana_Bina__grey",
+        "Ana_Bina__pipes",
+        "Ana_Bina__roof",
+        "Yan_Bina_Adayi__grey",
+        "Yan_Bina_Adayi__roof",
+        "Depo_Adayi__carbon",
+        "Depo_Adayi__grey",
+        "Depo_Adayi__roof",
+        "04_Luks_Ic_Tasarim"
+      ],
+      "nodeNames": [
+        "Ana_Bina__black",
+        "Ana_Bina__Cube",
+        "Ana_Bina__details",
+        "Ana_Bina__floor",
+        "Ana_Bina__leather",
+        "Ana_Bina__wall_back",
+        "Ana_Bina__wall_front",
+        "Ana_Bina__wall_side",
+        "Ana_Bina__windows",
+        "Ana_Bina__wood_dark",
+        "01_Ana_Bina",
+        "Yan_Bina_Adayi__black",
+        "Yan_Bina_Adayi__Cube",
+        "Yan_Bina_Adayi__floor",
+        "Yan_Bina_Adayi__garage",
+        "Yan_Bina_Adayi__leather",
+        "Yan_Bina_Adayi__windows",
+        "Yan_Bina_Adayi__wood_dark",
+        "02_Yan_Bina_Adayi",
+        "Depo_Adayi__black",
+        "Depo_Adayi__counter",
+        "Depo_Adayi__Cube",
+        "Depo_Adayi__floor",
+        "Depo_Adayi__garage",
+        "Depo_Adayi__leather",
+        "Depo_Adayi__windows",
+        "Depo_Adayi__wood_dark",
+        "Depo_On_Cubuk",
+        "03_Depo_Adayi",
+        "Tabela_Bos_Pano",
+        "Tabela_Sari_Alt_Cizgi",
+        "05_Tabela",
+        "ANNEX_ANCHOR",
+        "FLAG_LEFT",
+        "FLAG_RIGHT",
+        "ROOF_FLAG",
+        "SIGN_TEXT_ANCHOR",
+        "STORAGE_ANCHOR",
+        "06_Baglanti_Noktalari"
+      ],
+      "checks": {
+        "retainedGeometryUnchanged": true,
+        "sourceUnchanged": true,
+        "requiredNodesPresent": true
+      }
+    },
+    {
+      "id": "upper",
+      "file": "upper-0868e2e2dec43bfe.glb",
+      "sha256": "0868e2e2dec43bfe6ab251f6bb8843016482d5e65b5b4a0ba44e4d1acfb46947",
+      "bytes": 19478820,
+      "sourceSha256": "d99d16cf57cbeba1d69ab8d818a6fef4daf4c2dfae9b8bc145ff8b89725e1f70",
+      "sourceBytes": 26581368,
+      "removedNodes": [
+        "Ana_Bina__carbon",
+        "Ana_Bina__grey",
+        "Ana_Bina__pipes",
+        "Ana_Bina__roof"
+      ],
+      "nodeNames": [
+        "Ana_Bina__black",
+        "Ana_Bina__Cube",
+        "Ana_Bina__floor",
+        "Ana_Bina__leather",
+        "Ana_Bina__wall_back",
+        "Ana_Bina__wall_front",
+        "Ana_Bina__wall_side",
+        "Ana_Bina__windows",
+        "Ana_Bina__wood_dark",
+        "Ust_Kat_Kapi_Yerine_Cephe",
+        "Ust_Kat_Kirmizi_Serit"
+      ],
+      "checks": {
+        "retainedGeometryUnchanged": true,
+        "sourceUnchanged": true,
+        "requiredNodesPresent": true
+      }
+    },
+    {
+      "id": "roof",
+      "file": "roof-27789c58343447b5.glb",
+      "sha256": "27789c58343447b50f41475d44196cb0a952e856e400dc727f1194d71e89bc5c",
+      "bytes": 825164,
+      "sourceSha256": "17878ab77ddfb6c2843af3de839df8d9e0b4aa81adafa53409d8b766fa8cc174",
+      "sourceBytes": 1046500,
+      "removedNodes": [],
+      "nodeNames": [
+        "Ana_Bina__carbon",
+        "Ana_Bina__pipes"
+      ],
+      "checks": {
+        "retainedGeometryUnchanged": true,
+        "sourceUnchanged": true,
+        "requiredNodesPresent": true
+      }
+    }
+  ]
+}

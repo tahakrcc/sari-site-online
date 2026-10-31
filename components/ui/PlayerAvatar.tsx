@@ -14,9 +14,14 @@ const FRAMES: Record<Exclude<ProfileFrame, 'standard'>, FrameSpec> = {
   silver: { stops: ['#6E828E', '#D4E0E7', '#96A9B3', '#C4D2DA', '#5C6F7A'], rim: '#41525C', glow: 'rgba(120,140,155,0.35)', sparkle: false },
   gold: { stops: ['#8A5E08', '#FBDE84', '#D79A12', '#F2C64A', '#6B4600'], rim: '#4A3200', glow: 'rgba(214,155,18,0.4)', sparkle: false },
   platinum: { stops: ['#2A6E88', '#CDEBF6', '#7CC6E2', '#AFE0F1', '#24607A'], rim: '#173F4F', glow: 'rgba(80,199,232,0.4)', sparkle: true },
+  'gallery-signature': { stops: ['#070A0D', '#FFD21C', '#151A1F', '#F4C20D', '#030405'], rim: '#11171B', glow: 'rgba(255,210,28,0.34)', sparkle: false },
   legend: { stops: ['#4A1A86', '#E9C878', '#B457F5', '#E77FCF', '#3A1268'], rim: '#25104A', glow: 'rgba(170,90,240,0.5)', sparkle: true },
   master: { stops: ['#073B4C', '#5EE6D0', '#118A8C', '#B8FFF1', '#052B36'], rim: '#031F28', glow: 'rgba(45,210,190,0.55)', sparkle: true },
   elite: { stops: ['#17191D', '#F3F6F8', '#951D2A', '#FF4054', '#24272D'], rim: '#111318', glow: 'rgba(231,39,64,0.68)', sparkle: true },
+  'album-collector': { stops: ['#543C30', '#D9B99A', '#A97550', '#C49872', '#50382D'], rim: '#493226', glow: 'rgba(165,113,76,0.22)', sparkle: false },
+  'album-collector-v2': { stops: ['#112744', '#F4FAFF', '#5887BE', '#D8ECFF', '#122845'], rim: '#153451', glow: 'rgba(75,144,230,0.5)', sparkle: true },
+  'album-collector-v3': { stops: ['#251908', '#FFF4C6', '#D5A42C', '#FAE389', '#251908'], rim: '#30210A', glow: 'rgba(238,187,66,0.55)', sparkle: true },
+  'bp-season-one': { stops: ['#10382F', '#EBD49A', '#2F8B73', '#D1B26D', '#0D2A24'], rim: '#0F3C31', glow: 'rgba(204,174,99,0.55)', sparkle: true },
   admin: { stops: ['#160E02', '#FFF0A3', '#C88608', '#FFD75A', '#0B0802'], rim: '#221500', glow: 'rgba(255,196,45,0.7)', sparkle: true },
 };
 
@@ -216,18 +221,33 @@ function FrameSvg({ uid, frame, spec, size, radius, stroke }: { uid: string; fra
       {spec.sparkle
         ? corners.map(([cx, cy], i) => <Circle key={i} cx={cx} cy={cy} r={sparkleR} fill={`url(#sp${uid})`} />)
         : null}
-      <FrameOrnaments uid={uid} frame={frame} size={size} stroke={stroke} />
+      <FrameOrnaments frame={frame} size={size} stroke={stroke} />
     </Svg>
   );
 }
 
-function FrameOrnaments({ uid, frame, size, stroke }: { uid: string; frame: Exclude<ProfileFrame, 'standard' | 'admin'>; size: number; stroke: number }) {
+function FrameOrnaments({ frame, size, stroke }: { frame: Exclude<ProfileFrame, 'standard' | 'admin'>; size: number; stroke: number }) {
   const e = stroke * 0.52;
   const c = size * 0.17;
   const thin = Math.max(0.65, size * 0.009);
   const diamond = (cx: number, cy: number, r: number, fill: string, outline: string) => (
     <Path d={`M ${cx} ${cy - r} L ${cx + r} ${cy} L ${cx} ${cy + r} L ${cx - r} ${cy} Z`} fill={fill} stroke={outline} strokeWidth={thin} />
   );
+
+  if (frame === 'album-collector-v2' || frame === 'album-collector-v3') {
+    const isThird = frame === 'album-collector-v3';
+    const bright = isThird ? '#FFF4C6' : '#F1F8FF';
+    const accent = isThird ? '#D5A42C' : '#5EA8E9';
+    const dark = isThird ? '#30210A' : '#193E67';
+    return <>
+      {diamond(e, e, size * 0.034, bright, dark)}
+      {diamond(size - e, e, size * 0.034, bright, dark)}
+      {diamond(e, size - e, size * 0.034, accent, dark)}
+      {diamond(size - e, size - e, size * 0.034, accent, dark)}
+      <Path d={`M ${size * 0.37} ${e} Q ${size * 0.44} ${e - size * 0.025} ${size * 0.5} ${e + size * 0.015} Q ${size * 0.56} ${e - size * 0.025} ${size * 0.63} ${e} M ${size * 0.5} ${e + size * 0.015} V ${e + size * 0.064}`} fill="none" stroke={bright} strokeWidth={thin * 1.3} strokeLinecap="round" />
+      {isThird ? diamond(size / 2, size - e, size * 0.035, '#FFF0B1', dark) : <Circle cx={size / 2} cy={size - e} r={Math.max(1, size * 0.02)} fill={accent} stroke={bright} strokeWidth={thin} />}
+    </>;
+  }
 
   if (frame === 'silver') {
     return <>
@@ -253,6 +273,24 @@ function FrameOrnaments({ uid, frame, size, stroke }: { uid: string; frame: Excl
       {diamond(e, size - e, size * 0.038, '#8FD8EF', '#255B70')}
       {diamond(size - e, size - e, size * 0.038, '#8FD8EF', '#255B70')}
       <Path d={`M ${c} ${e} L ${size * 0.36} ${e} L ${size * 0.42} ${stroke * 1.25} M ${size - c} ${e} L ${size * 0.64} ${e} L ${size * 0.58} ${stroke * 1.25}`} fill="none" stroke="#F4FEFF" strokeWidth={thin} />
+    </>;
+  }
+
+  if (frame === 'gallery-signature') {
+    const roofY = e + size * 0.01;
+    return <>
+      <Path
+        d={`M ${size * 0.27} ${roofY + size * 0.055} L ${size * 0.5} ${roofY - size * 0.018} L ${size * 0.73} ${roofY + size * 0.055}`}
+        fill="none"
+        stroke="#FFF0A0"
+        strokeWidth={thin * 1.45}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+      <Path d={`M ${size * 0.34} ${roofY + size * 0.052} V ${roofY + size * 0.092} M ${size * 0.66} ${roofY + size * 0.052} V ${roofY + size * 0.092}`} stroke="#FFD21C" strokeWidth={thin * 1.2} />
+      <Path d={`M ${c} ${size - e} H ${size - c}`} stroke="#FFD21C" strokeWidth={thin * 1.45} strokeLinecap="round" />
+      {diamond(e, e, size * 0.026, '#FFD21C', '#4A3900')}
+      {diamond(size - e, e, size * 0.026, '#FFD21C', '#4A3900')}
     </>;
   }
 

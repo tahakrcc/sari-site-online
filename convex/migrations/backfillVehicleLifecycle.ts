@@ -1,6 +1,7 @@
+import { internalMutation } from '../functions';
 import { v } from 'convex/values';
 import { makeFunctionReference } from 'convex/server';
-import { internalMutation } from '../_generated/server';
+
 import type { Id } from '../_generated/dataModel';
 import { insertOwnershipEvent } from '../lib/vehicleOwnershipEvents';
 import { galleryDealCancellationFee } from '../lib/galleryDealCancellation';

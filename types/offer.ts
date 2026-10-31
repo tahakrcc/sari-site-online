@@ -4,7 +4,7 @@ export type OfferPaymentState = 'awaiting_buyer_funds' | 'buyer_ready';
 
 export type OfferEvent = {
   id: string;
-  type: 'offer' | 'counter' | 'accepted' | 'rejected' | 'funds_required' | 'buyer_ready' | 'cancelled' | 'expired';
+  type: 'offer' | 'counter' | 'buyer_counter' | 'counter_withdrawn' | 'accepted' | 'rejected' | 'funds_required' | 'buyer_ready' | 'cancelled' | 'expired';
   actorName: string;
   amount?: number;
   createdAt: string;
@@ -17,6 +17,7 @@ export type VehicleOffer = {
   buyerId: string;
   buyerName: string;
   sellerId: string;
+  sellerType?: 'system' | 'player';
   sellerName: string;
   askingPrice: number;
   amount: number;
@@ -36,4 +37,4 @@ export type VehicleOffer = {
   otherBadge?: string;
 };
 
-export type OfferResponseAction = 'accept' | 'reject' | 'counter' | 'accept_counter';
+export type OfferResponseAction = 'accept' | 'reject' | 'counter' | 'accept_counter' | 'buyer_counter' | 'withdraw_counter';

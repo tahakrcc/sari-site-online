@@ -1,3 +1,4 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -10,7 +11,7 @@ export default function GameSupportScreen() {
   const router = useSafeRouter();
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Oyuna Destek" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.hero}>
@@ -48,7 +49,7 @@ export default function GameSupportScreen() {
           <AppIcon name="right" size={15} color={colors.subtle} />
         </Pressable>
       </ScrollView>
-    </View>
+    </ScreenSafeArea>
   );
 }
 
@@ -62,8 +63,8 @@ const styles = StyleSheet.create({
   description: { color: '#C6CDD1', fontSize: 11, lineHeight: 17, marginTop: spacing.sm },
   notice: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderWidth: 1, borderColor: '#BFDCCE', backgroundColor: colors.successSoft },
   noticeText: { flex: 1, color: colors.muted, fontSize: 10, lineHeight: 15 },
-  button: { height: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg, backgroundColor: colors.brandBlue },
-  buttonText: { flex: 1, color: colors.surface, fontSize: 10, fontWeight: '900', textAlign: 'center', letterSpacing: 0.4 },
+  button: { paddingVertical: 8, minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg, backgroundColor: colors.brandBlue },
+  buttonText: { flexShrink: 1, flex: 1, color: colors.surface, fontSize: 10, fontWeight: '900', textAlign: 'center', letterSpacing: 0.4 },
   history: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   historyText: { color: colors.ink, fontSize: 10, fontWeight: '800' },
   pressed: { opacity: 0.72 },

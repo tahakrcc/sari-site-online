@@ -1,3 +1,4 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
@@ -21,7 +22,7 @@ export default function MyReportsScreen() {
   const { items, isLoading, canLoadMore, loadMore } = useMyModerationReports();
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Şikâyetlerim" compact onBack={() => router.back()} />
       {isLoading ? (
         <ScreenState kind="loading" title="Şikâyetler yükleniyor" />
@@ -97,7 +98,7 @@ export default function MyReportsScreen() {
           }
         />
       )}
-    </View>
+    </ScreenSafeArea>
   );
 }
 

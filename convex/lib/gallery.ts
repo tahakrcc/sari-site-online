@@ -1,26 +1,27 @@
-// Galeri tier'ı ve tier'a bağlı ayrıcalıklar (komisyon tavanı, slotlar).
-// Tier eşikleri istemci tarafındaki getGalleryTier ile aynı olmalı (Sv15 → 2, Sv25 → 3).
+import { v } from 'convex/values';
+import { galleryProgression, legacyGalleryTier, type GalleryBusinessOwner } from '../../shared/galleryProgression';
 
-export function galleryTier(level: number): 1 | 2 | 3 {
-  if (level >= 25) return 3;
-  if (level >= 15) return 2;
-  return 1;
+export const galleryProgressionValidator = v.object({
+  tier: v.number(), earnedSales: v.number(), nextTier: v.union(v.number(), v.null()),
+  nextTierSales: v.union(v.number(), v.null()), nextTierRating: v.union(v.number(), v.null()),
+  inventorySlots: v.number(), consignmentSlots: v.number(), maxCommissionRate: v.number(), weeklyUpkeep: v.number(),
+});
+
+// Numeric arguments remain available only to legacy callers/tests. Runtime
+// business rules pass an owner so player XP does not control gallery benefits.
+export function galleryTier(owner: number | GalleryBusinessOwner): 1 | 2 | 3 {
+  return typeof owner === 'number' ? legacyGalleryTier(owner) : galleryProgression(owner).tier;
 }
-
-// Konsinye komisyon tavanı (0-1). Tier yükseldikçe düşer → daha rekabetçi galeri.
-const COMMISSION_CAP: Record<1 | 2 | 3, number> = { 1: 0.10, 2: 0.08, 3: 0.06 };
-export function maxCommissionRate(level: number): number {
-  return COMMISSION_CAP[galleryTier(level)];
+export function maxCommissionRate(owner: number | GalleryBusinessOwner): number {
+  return { 1: 0.10, 2: 0.08, 3: 0.06 }[galleryTier(owner)];
 }
-
-// Galerinin aynı anda tutabileceği outright envanter (sistem-dışı sahip olduğu araç) sayısı.
-export function inventorySlots(level: number): number {
-  return level >= 75 ? 45 : { 1: 12, 2: 24, 3: 40 }[galleryTier(level)];
+export function inventorySlots(owner: number | GalleryBusinessOwner): number {
+  return typeof owner === 'number'
+    ? owner >= 75 ? 45 : { 1: 12, 2: 24, 3: 40 }[galleryTier(owner)]
+    : galleryProgression(owner).inventorySlots;
 }
-
-// Galerinin aynı anda taşıyabileceği aktif konsinye ilan sayısı.
-export function activeConsignmentLimit(level: number): number {
-  return { 1: 15, 2: 30, 3: 60 }[galleryTier(level)];
+export function activeConsignmentLimit(owner: number | GalleryBusinessOwner): number {
+  return { 1: 15, 2: 30, 3: 60 }[galleryTier(owner)];
 }
 
 // Profil ve galeri vitrini tüm seviyelerde en fazla üç araç gösterir.

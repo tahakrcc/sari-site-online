@@ -1,63 +1,137 @@
+import { RecentAcknowledgements } from '@/lib/recentAcknowledgements';
 import { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { AppState } from 'react-native';
 import * as Notifications from 'expo-notifications';
-import Constants from 'expo-constants';
+import { useMutation } from 'convex/react';
+import { api } from '@/convex/_generated/api';
 import { useSafeRouter } from '@/lib/navigation';
 
-import { useRegisterPushTokenMutation } from '@/hooks/api';
+import { useClearMyPushTokensMutation, useRegisterPushTokenMutation, useUnregisterPushTokenMutation } from '@/hooks/api';
 import { logBackgroundError } from '@/lib/errors';
 import { useSettings } from '@/store/settings';
+import { usePlayerStore } from '@/store/player';
+import { useNetworkStatus } from '@/providers/NetworkStatusProvider';
+import { noteNotificationResponseChecked, noteNotificationTap } from '@/lib/notificationTap';
+import {
+  ensureDevicePushRegistration,
+  invalidatePushRegistration,
+  markPushRegistrationPending,
+  pushAvailable,
+  pushPermissionAllowed,
+  unregisterDevicePushRegistration,
+  usePushRegistrationState,
+} from '@/lib/pushRegistrationDevice';
 
-// Bildirim geldiğinde uygulama ön plandayken de banner/ses göster.
+let reportedFirebaseConfigError = false;
+
+// Ön planda oyun içi bant gösterilir; aynı bildirim için sistem bandı açılmaz.
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
+    shouldShowBanner: false,
+    shouldShowList: false,
+    shouldPlaySound: false,
     shouldSetBadge: false,
   }),
 });
 
-// Girişli oyuncunun cihazını Expo push için kaydeder. AuthGate içinde mount edilir.
-// Not: Expo push token'ı bir EAS projectId gerektirir; depo bir EAS projesine
-// bağlanana kadar token alımı hata verir ve sessizce yutulur (uygulama etkilenmez).
+// Girişli oyuncunun cihaz kaydını izin, ağ ve hesap değişimlerinde uzlaştırır.
 export function PushRegistrar() {
   const router = useSafeRouter();
+  const markRead = useMutation(api.notifications.markRead);
   const register = useRegisterPushTokenMutation();
+  const unregister = useUnregisterPushTokenMutation();
+  const clearMyPushTokens = useClearMyPushTokensMutation();
+  const accountId = usePlayerStore((state) => state.player.id);
   const notificationsEnabled = useSettings((state) => state.notifications);
+  const settingsReady = useSettings((state) => state.ready);
+  const setNotifications = useSettings((state) => state.setNotifications);
+  const { isOffline } = useNetworkStatus();
 
   useEffect(() => {
-    if (Platform.OS === 'web' || !notificationsEnabled) return;
-    // Expo Go push token'ı (uzak bildirim) desteklemez; token kaydını atla.
-    if (Constants.executionEnvironment === 'storeClient') return;
+    if (!pushAvailable() || !settingsReady || !accountId) return;
     let cancelled = false;
-    const timer = setTimeout(() => { void (async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let running = false;
+    let rerun = false;
+    let failures = 0;
+    const schedule = (delay: number) => {
+      if (cancelled) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { void reconcile(); }, delay);
+    };
+    const reconcile = async () => {
+      if (cancelled) return;
+      if (running) { rerun = true; return; }
+      running = true;
       try {
-        const existing = await Notifications.getPermissionsAsync();
-        if (existing.status !== 'granted') return;
-        const projectId =
-          (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId ??
-          (Constants as { easConfig?: { projectId?: string } }).easConfig?.projectId;
-        const tokenResponse = await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined);
-        if (!cancelled && tokenResponse?.data) await register({ token: tokenResponse.data });
+        const permitted = await pushPermissionAllowed();
+        if (cancelled) return;
+        if (!permitted && notificationsEnabled) {
+          markPushRegistrationPending(accountId, true);
+          setNotifications(false);
+        }
+        if (isOffline) {
+          const current = usePushRegistrationState.getState();
+          if (permitted && notificationsEnabled && (current.accountId !== accountId || current.phase !== 'registered')) {
+            markPushRegistrationPending(accountId, false);
+          }
+          schedule(15_000);
+          return;
+        }
+        if (permitted && notificationsEnabled) await ensureDevicePushRegistration(accountId, register, unregister);
+        else await unregisterDevicePushRegistration(accountId, unregister, clearMyPushTokens);
+        failures = 0;
       } catch (error) {
-        logBackgroundError('push-register', error);
+        if (cancelled) return;
+        const message = error instanceof Error ? error.message : String(error);
+        const firebaseConfigError = message.includes('Default FirebaseApp is not initialized')
+          || message.includes('Unable to get Firebase Messaging instance');
+        if (!firebaseConfigError || !reportedFirebaseConfigError) {
+          logBackgroundError('push-reconcile', error);
+        }
+        if (firebaseConfigError) {
+          reportedFirebaseConfigError = true;
+          markPushRegistrationPending(accountId, false);
+          return;
+        }
+        failures += 1;
+        schedule(Math.min(60_000, 5_000 * 2 ** Math.min(failures - 1, 4)));
+      } finally {
+        running = false;
+        if (rerun && !cancelled) { rerun = false; schedule(0); }
       }
-    })(); }, 1_000);
+    };
+    schedule(1_000);
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') schedule(0);
+    });
+    const tokenSubscription = Notifications.addPushTokenListener(() => {
+      invalidatePushRegistration();
+      schedule(0);
+    });
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
+      appStateSubscription.remove();
+      tokenSubscription.remove();
     };
-  }, [notificationsEnabled, register]);
+  }, [accountId, clearMyPushTokens, isOffline, notificationsEnabled, register, settingsReady, setNotifications, unregister]);
 
   useEffect(() => {
-    const handledResponseIds = new Set<string>();
+    const handledResponseIds = new RecentAcknowledgements();
     const routeFromResponse = (response: Notifications.NotificationResponse) => {
       const responseId = `${response.notification.request.identifier}:${response.actionIdentifier}`;
       if (handledResponseIds.has(responseId)) return;
       handledResponseIds.add(responseId);
+      noteNotificationTap();
+      void Notifications.dismissAllNotificationsAsync().catch((error) => logBackgroundError('push-dismiss', error));
+      const notificationId = response.notification.request.content.data?.notificationId;
+      if (typeof notificationId === 'string') {
+        void markRead({ notificationId: notificationId as never }).catch((error) => logBackgroundError('push-mark-read', error));
+      }
       const url = response.notification.request.content.data?.url;
-      if (typeof url === 'string' && url.startsWith('/')) router.push(url as never);
+      if (typeof url === 'string' && url.startsWith('/') && !url.startsWith('//')) router.push(url as never);
+      else router.push('/notifications');
     };
 
     // Listener önce kurulur; ardından native tarafta soğuk başlangıç için
@@ -69,8 +143,9 @@ export function PushRegistrar() {
       routeFromResponse(initialResponse);
       Notifications.clearLastNotificationResponse();
     }
+    noteNotificationResponseChecked();
     return () => subscription.remove();
-  }, [router]);
+  }, [markRead, router]);
 
   return null;
 }

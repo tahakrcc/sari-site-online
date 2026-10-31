@@ -1,8 +1,11 @@
+import { ModalScrollArea } from '@/components/ui/ModalScrollArea';
+import { AppModal as Modal } from '@/components/ui/AppModal';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { runtimeLocaleTag } from "@/lib/runtimeLocale";
 
 import { useSafeRouter } from "@/lib/navigation";
 import { useEffect, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 import { LocalizedTextInput as TextInput } from "@/components/ui/LocalizedTextInput";
 
@@ -18,15 +21,17 @@ import { useVehiclesByIds } from "@/hooks/useMarketData";
 import { PlayerGallery } from "@/types/gallery";
 import { formatPrice } from "@/data/mock";
 import { useGalleryProfileMutations } from "@/hooks/api";
-import { GalleryTiersPreview } from "@/components/gallery/GalleryTiersPreview";
-import { getGalleryTier } from "@/components/3d/galleryTier";
+import { GalleryBuildingUpgrades } from "@/components/gallery/GalleryBuildingUpgrades";
+import { GalleryStoreCard } from "@/components/gallery/GalleryStoreCard";
+import { galleryBuildingProducts, type GalleryBuildingProduct } from '@/shared/galleryBuildingUpgrades';
+import { useLocalSearchParams } from "expo-router";
 import { WebViewGalleryViewer } from "@/components/3d/WebViewGalleryViewer";
 import {
   galleryCustomizations,
   GalleryCustomizationId,
 } from "@/data/galleryCustomizations";
 import { errorMessage, logBackgroundError } from "@/lib/errors";
-import { GALLERY_CREATION_COST } from "@/shared/economyConfig";
+import { GALLERY_CREATION_COST, GALLERY_CREATION_MIN_LEVEL, GALLERY_CREATION_MIN_SALES } from "@/shared/economyConfig";
 import { KeyboardSafeForm } from "@/components/ui/keyboard-safe-layout";
 
 const themes: { value: PlayerGallery["theme"]; label: string }[] = [
@@ -38,6 +43,7 @@ const GALLERY_COST = GALLERY_CREATION_COST;
 
 export default function ManageGalleryScreen() {
   const router = useSafeRouter();
+  const params = useLocalSearchParams<{ tab?: string }>();
   const player = usePlayerStore((state) => state.player);
   const {
     createGallery,
@@ -65,10 +71,11 @@ export default function ManageGalleryScreen() {
   );
   const [previewCustomizationId, setPreviewCustomizationId] =
     useState<GalleryCustomizationId | null>(null);
+  const [previewBuildingKind, setPreviewBuildingKind] = useState<GalleryBuildingProduct | null>(null);
   const [purchaseConfirmationId, setPurchaseConfirmationId] =
     useState<GalleryCustomizationId | null>(null);
   // Galeri düzenleme sekmeleri: her ekranda tek iş (buton kalabalığını önler).
-  const [tab, setTab] = useState<"edit" | "store" | "showcase">("edit");
+  const [tab, setTab] = useState<"edit" | "store" | "showcase">(params.tab === 'store' ? 'store' : 'edit');
   const [rulesOpen, setRulesOpen] = useState(false);
   const [rulesAccepted, setRulesAccepted] = useState(false);
   const vehicles = useVehiclesByIds(player.showcaseVehicleIds);
@@ -77,23 +84,28 @@ export default function ManageGalleryScreen() {
     .map((id) => vehicles.find((vehicle) => vehicle.id === id))
     .filter((vehicle) => vehicle !== undefined);
 
+  // The public profile normalizes missing legacy inventory to []; an empty
+  // inventory still needs the idempotent server check. Depend on this boolean,
+  // not on the gallery object, so editing its name/theme does not repeat it.
+  const needsLegacyFlag = Boolean(player.gallery && !player.gallery.ownedCustomizationIds?.length);
   useEffect(() => {
-    if (player.gallery)
+    if (needsLegacyFlag)
       migrateLegacyGalleryFlag({}).catch((error) =>
         logBackgroundError("gallery-migration", error),
       );
-  }, [migrateLegacyGalleryFlag, player.gallery]);
+  }, [migrateLegacyGalleryFlag, needsLegacyFlag, player.id]);
 
-  if (player.level < 10)
+  if (!player.gallery && (player.level < GALLERY_CREATION_MIN_LEVEL || player.stats.successfulSaleCount < GALLERY_CREATION_MIN_SALES))
     return (
       <View style={styles.screen}>
         <MarketHeader title="Galeri Kur" compact onBack={() => router.back()} />
         <View style={styles.locked}>
           <AppIcon name="lock" size={32} color={colors.subtle} />
-          <Text style={styles.lockedTitle}>Galeri Seviye 10’da açılır</Text>
+          <Text style={styles.lockedTitle}>Galeri kuruluş şartları</Text>
           <Text style={styles.lockedText}>
-            Oyun içi işlemlerle XP kazanarak galeri kurma hakkını açabilirsin.
+            Seviye {player.level}/{GALLERY_CREATION_MIN_LEVEL} · Satış {player.stats.successfulSaleCount}/{GALLERY_CREATION_MIN_SALES}
           </Text>
+          <Text style={styles.lockedText}>Kuruluş: {GALLERY_COST.toLocaleString('tr-TR')} ₺</Text>
         </View>
       </View>
     );
@@ -288,18 +300,20 @@ export default function ManageGalleryScreen() {
           </>
         )}
 
-        {(showStore || !hasGallery) && (
-          <GalleryTiersPreview currentTier={getGalleryTier(player.level)} />
-        )}
         {showStore ? (
-          <>
-            <Text style={styles.storeTitle}>GALERİ ÖZELLEŞTİRME MAĞAZASI</Text>
-            <Text style={styles.storeDescription}>
-              Satın aldığın kozmetikleri istediğin zaman açıp kapatabilirsin.
-              Oyun avantajı sağlamaz.
-            </Text>
+          <View style={styles.exteriorSection}>
+            <Text style={styles.exteriorTitle}>DIŞ GÖRÜNÜM TASARIMI</Text>
+            <Text style={styles.storeDescription}>Binanı büyüt veya dış cepheye yeni parçalar ekle.</Text>
+            <GalleryBuildingUpgrades
+              onOpenAnnex={() => setPurchaseConfirmationId('annex')}
+              onToggleAnnex={() => void handleCustomization('annex', true)}
+              onPreviewBuilding={(kind) => kind === 'annex' ? setPreviewCustomizationId('annex') : setPreviewBuildingKind(kind)}
+              onSelectVehicle={() => router.push({ pathname: '/profile/showcase', params: { destination: 'garage' } })}
+            />
+            <Text style={styles.exteriorSubtitle}>Görünüm parçaları</Text>
+            <Text style={styles.storeDescription}>Satın aldığın parçaları galeri görünümünde açıp kapatabilirsin.</Text>
             <View style={styles.storeGrid}>
-              {galleryCustomizations.map((item) => {
+              {galleryCustomizations.filter((item) => item.id !== 'annex').map((item, index) => {
                 const owned =
                   player.gallery?.ownedCustomizationIds?.includes(item.id) ??
                   false;
@@ -307,90 +321,24 @@ export default function ManageGalleryScreen() {
                   player.gallery?.equippedCustomizationIds?.includes(item.id) ??
                   false;
                 const tierLocked =
-                  getGalleryTier(player.level) < item.minimumTier;
+                  (player.gallery?.benefits?.tier ?? 1) < item.minimumTier;
                 return (
-                  <View
+                  <GalleryStoreCard
                     key={item.id}
-                    style={[
-                      styles.storeCard,
-                      equipped && styles.storeCardActive,
-                    ]}
-                  >
-                    <View style={styles.storeTop}>
-                      <View style={styles.storeIcon}>
-                        <AppIcon
-                          name={
-                            item.category === "İç Tasarım"
-                              ? "settings"
-                              : item.category === "Bina"
-                                ? "document"
-                                : "rare"
-                          }
-                          size={20}
-                          color={
-                            equipped ? colors.primaryDark : colors.brandBlue
-                          }
-                        />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.storeItemTitle}>{item.title}</Text>
-                        <Text style={styles.storeCategory}>
-                          {item.category} · Tier {item.minimumTier}+
-                        </Text>
-                      </View>
-                      {equipped ? (
-                        <Text style={styles.equippedBadge}>KULLANILIYOR</Text>
-                      ) : null}
-                    </View>
-                    <Text style={styles.storeItemDescription}>
-                      {item.description}
-                    </Text>
-                    <View style={styles.storeBottom}>
-                      <Text style={styles.storePrice}>
-                        {owned ? "SATIN ALINDI" : formatPrice(item.price)}
-                      </Text>
-                      <View style={styles.storeActions}>
-                        <Pressable
-                          accessibilityLabel={`${item.title} ön izlemesi`}
-                          onPress={() => setPreviewCustomizationId(item.id)}
-                          style={styles.previewButton}
-                        >
-                          <AppIcon
-                            name="search"
-                            size={14}
-                            color={colors.brandBlue}
-                          />
-                          <Text style={styles.previewButtonText}>ÖN İZLE</Text>
-                        </Pressable>
-                        <Pressable
-                          disabled={tierLocked || customizationBusy === item.id}
-                          onPress={() => {
-                            if (owned) void handleCustomization(item.id, true);
-                            else setPurchaseConfirmationId(item.id);
-                          }}
-                          style={[
-                            styles.storeButton,
-                            (tierLocked || customizationBusy === item.id) &&
-                              styles.buttonDisabled,
-                          ]}
-                        >
-                          <Text style={styles.storeButtonText}>
-                            {tierLocked
-                              ? `TIER ${item.minimumTier} GEREKLİ`
-                              : owned
-                                ? equipped
-                                  ? "KALDIR"
-                                  : "KULLAN"
-                                : "SATIN AL"}
-                          </Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  </View>
+                    title={`${index + 1} · ${item.title}`}
+                    category={`${item.category} · Galeri kademesi ${item.minimumTier}+`}
+                    description={item.description}
+                    price={owned ? 'SATIN ALINDI' : formatPrice(item.price)}
+                    active={equipped}
+                    actionLabel={tierLocked ? `KADEME ${item.minimumTier} GEREKLİ` : owned ? equipped ? 'KALDIR' : 'KULLAN' : 'SATIN AL'}
+                    actionDisabled={tierLocked || customizationBusy === item.id}
+                    onPreview={() => setPreviewCustomizationId(item.id)}
+                    onAction={() => { if (owned) void handleCustomization(item.id, true); else setPurchaseConfirmationId(item.id); }}
+                  />
                 );
               })}
             </View>
-          </>
+          </View>
         ) : null}
 
         {showShowcase && (
@@ -505,41 +453,42 @@ export default function ManageGalleryScreen() {
         )}
       </KeyboardSafeForm>
       <Modal visible={rulesOpen} transparent animationType="fade" onRequestClose={() => setRulesOpen(false)}>
-        <View style={styles.rulesOverlay}>
+        <ModalScrollArea style={styles.rulesOverlay}>
           <View style={styles.rulesDialog}>
             <Text style={styles.rulesTitle}>Galeri kurmadan önce kuralları kabul et</Text>
-            <ScrollView style={styles.rulesScroll}>
+            <View style={styles.rulesScroll}>
               <GalleryRule number="1" text="Galeri kurulumu tek seferlik oyun içi sanal bakiyeyle ödenir; gerçek para, satın alma veya reklam gerekmez." />
               <GalleryRule number="2" text="Galeri; kapasite, güven puanı, analiz ve yönetim kolaylığı sağlar. Doğrudan para, sıralama veya kazanç satın almaz." />
               <GalleryRule number="3" text="Galeri adı, açıklaması, logosu ve vitrini; hakaret, yanıltıcı içerik, telif ihlali veya uygunsuz materyal içeremez." />
               <GalleryRule number="4" text="Galeriyi işletmek haftalık sanal işletme gideri (bakiyeden düşülür) gerektirir; bu, oyun ekonomisinin bir parçasıdır." />
               <GalleryRule number="5" text="Konsinye ve alım işlemlerinde ilan edilen komisyon ve koşullara uyulur; kötüye kullanım moderasyonla sınırlanabilir." />
               <GalleryRule number="6" text="Kurallara aykırı içerik veya davranış tespitinde galeri içeriği kaldırılabilir veya galeri kapatılabilir." />
-            </ScrollView>
+              <GalleryRule number="7" text="Kurulu galerinin ilanları galeri adıyla yayınlanır. Aktif ilanların galeri kimliğine geçer; bireysel yayın seçeneği bulunmaz." />
+            </View>
             <ActionButton accessibilityLabel="Kuralları kabul et ve galeriyi kur" label="Kuralları kabul et ve kur" icon="gallery" busy={saveBusy} onPress={acceptRulesAndCreate} style={styles.button} />
             <Pressable accessibilityLabel="Vazgeç" onPress={() => setRulesOpen(false)} style={styles.rulesCancel}><Text style={styles.rulesCancelText}>Vazgeç</Text></Pressable>
           </View>
-        </View>
+        </ModalScrollArea>
       </Modal>
       <Modal
-        visible={previewCustomizationId !== null}
+        visible={previewCustomizationId !== null || previewBuildingKind !== null}
         animationType="slide"
         presentationStyle="pageSheet"
-        onRequestClose={() => setPreviewCustomizationId(null)}
+        onRequestClose={() => { setPreviewCustomizationId(null); setPreviewBuildingKind(null); }}
       >
-        <View style={styles.previewModal}>
+        <SafeAreaView style={styles.previewModal} edges={['top', 'bottom', 'left', 'right']}>
           <View style={styles.previewModalHeader}>
             <View style={styles.previewModalTitles}>
               <Text style={styles.previewModalEyebrow}>SATIN ALMADAN ÖNCE</Text>
               <Text style={styles.previewModalTitle}>
                 {galleryCustomizations.find(
                   (item) => item.id === previewCustomizationId,
-                )?.title ?? "Galeri Ön İzlemesi"}
+                )?.title ?? (previewBuildingKind ? galleryBuildingProducts[previewBuildingKind].title : "Galeri Ön İzlemesi")}
               </Text>
             </View>
             <Pressable
               accessibilityLabel="Ön izlemeyi kapat"
-              onPress={() => setPreviewCustomizationId(null)}
+              onPress={() => { setPreviewCustomizationId(null); setPreviewBuildingKind(null); }}
               style={styles.previewClose}
             >
               <AppIcon name="close" size={20} color={colors.ink} />
@@ -547,10 +496,11 @@ export default function ManageGalleryScreen() {
           </View>
           <View style={styles.previewCanvas}>
             <WebViewGalleryViewer
+              buildingState={{ ...player.gallery, floorCount: previewBuildingKind === 'floor-3' ? 3 : previewBuildingKind === 'floor-2' ? (player.gallery?.floorCount === 3 ? 3 : 2) : player.gallery?.floorCount, garageOwned: previewBuildingKind === 'garage' || player.gallery?.garageOwned, ownedCustomizationIds: [...(player.gallery?.ownedCustomizationIds ?? []), ...(previewCustomizationId ? [previewCustomizationId] : []), ...(previewBuildingKind === 'garage' ? ['annex' as const] : [])], equippedCustomizationIds: [...(player.gallery?.equippedCustomizationIds ?? []), ...(previewCustomizationId ? [previewCustomizationId] : []), ...(previewBuildingKind === 'garage' ? ['annex' as const] : [])] }}
               carUrls={[]}
               galleryName={name || player.gallery?.name || "Galeri"}
               monogram={logoText || player.gallery?.logoText}
-              tier={getGalleryTier(player.level)}
+              tier={(player.gallery?.benefits?.tier ?? 1)}
               customizationIds={Array.from(
                 new Set([
                   ...(player.gallery?.equippedCustomizationIds ?? []),
@@ -570,12 +520,12 @@ export default function ManageGalleryScreen() {
             </Text>
           </View>
           <Pressable
-            onPress={() => setPreviewCustomizationId(null)}
+            onPress={() => { setPreviewCustomizationId(null); setPreviewBuildingKind(null); }}
             style={styles.previewDone}
           >
             <Text style={styles.previewDoneText}>MAĞAZAYA DÖN</Text>
           </Pressable>
-        </View>
+        </SafeAreaView>
       </Modal>
       <Modal
         visible={purchaseConfirmationId !== null}
@@ -583,7 +533,7 @@ export default function ManageGalleryScreen() {
         animationType="fade"
         onRequestClose={() => setPurchaseConfirmationId(null)}
       >
-        <View style={styles.confirmBackdrop}>
+        <ModalScrollArea style={styles.confirmBackdrop}>
           <View style={styles.confirmCard}>
             <View style={styles.confirmIcon}>
               <AppIcon name="shield" size={24} color={colors.brandBlue} />
@@ -658,7 +608,7 @@ export default function ManageGalleryScreen() {
               </Pressable>
             </View>
           </View>
-        </View>
+        </ModalScrollArea>
       </Modal>
     </View>
   );
@@ -675,9 +625,9 @@ function GalleryRule({ number, text }: { number: string; text: string }) {
 
 const styles = StyleSheet.create({
   rulesOverlay: { flex: 1, backgroundColor: 'rgba(6,12,18,0.55)', alignItems: 'center', justifyContent: 'center', padding: spacing.lg },
-  rulesDialog: { width: '100%', maxWidth: 460, maxHeight: '82%', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: spacing.lg },
+  rulesDialog: { width: '100%', maxWidth: 460, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: spacing.lg },
   rulesTitle: { color: colors.ink, fontSize: 14, fontWeight: '900', marginBottom: spacing.sm },
-  rulesScroll: { maxHeight: 320, marginBottom: spacing.sm },
+  rulesScroll: { marginBottom: spacing.sm },
   ruleRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.sm },
   ruleBadge: { width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue },
   ruleBadgeText: { color: colors.surface, fontSize: 9, fontWeight: '900' },
@@ -886,6 +836,17 @@ const styles = StyleSheet.create({
     fontWeight: "900",
     marginTop: spacing.xxl,
   },
+  exteriorSection: {
+    marginTop: spacing.xxl,
+    padding: spacing.md,
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    backgroundColor: '#F7F9FA',
+  },
+  exteriorTitle: { color: colors.ink, fontSize: 15, fontWeight: '900' },
+  exteriorSubtitle: { color: colors.ink, fontSize: 14, fontWeight: '900', marginTop: spacing.md },
   storeDescription: {
     color: colors.muted,
     fontSize: 11,
@@ -893,68 +854,6 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   storeGrid: { gap: spacing.sm, marginTop: spacing.md },
-  storeCard: {
-    padding: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  storeCardActive: { borderColor: "#D4AD00", backgroundColor: "#FFFBE8" },
-  storeTop: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  storeIcon: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#EEF5F8",
-  },
-  storeItemTitle: { color: colors.ink, fontSize: 13, fontWeight: "900" },
-  storeCategory: { color: colors.muted, fontSize: 10, marginTop: 3 },
-  equippedBadge: { color: "#765D00", fontSize: 9, fontWeight: "900" },
-  storeItemDescription: {
-    color: colors.muted,
-    fontSize: 11,
-    lineHeight: 17,
-    marginTop: spacing.sm,
-  },
-  storeBottom: {
-    minHeight: 44,
-    marginTop: spacing.sm,
-    paddingTop: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  storePrice: { color: colors.brandBlue, fontSize: 12, fontWeight: "900" },
-  storeActions: {
-    flexDirection: "row",
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  previewButton: {
-    flex: 1,
-    minHeight: 40,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    borderWidth: 1,
-    borderColor: colors.brandBlue,
-    backgroundColor: colors.surface,
-  },
-  previewButtonText: {
-    color: colors.brandBlue,
-    fontSize: 9,
-    fontWeight: "900",
-  },
-  storeButton: {
-    flex: 1,
-    minHeight: 40,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: spacing.sm,
-    backgroundColor: colors.brandBlue,
-  },
-  storeButtonText: { color: colors.surface, fontSize: 9, fontWeight: "900" },
   previewModal: { flex: 1, backgroundColor: colors.background },
   previewModalHeader: {
     minHeight: 76,

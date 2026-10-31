@@ -1,11 +1,13 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, TextInput as NativeTextInput, View } from 'react-native';
 import { useAction, useConvexConnectionState, useQuery } from 'convex/react';
 import * as Clipboard from 'expo-clipboard';
 
 import { api } from '@/convex/_generated/api';
 import { colors, radius, spacing } from '@/constants/theme';
 import { AppIcon } from '@/components/ui/AppIcon';
+import { LocalizedText as Text } from '@/components/ui/LocalizedText';
+import { LocalizedTextInput as TextInput } from '@/components/ui/LocalizedTextInput';
 import { passwordPolicyError } from '@/shared/passwordPolicy';
 import { PasswordRequirements } from '@/components/ui/PasswordRequirements';
 import { normalizeUsername, usernamePolicyError } from '@/shared/usernamePolicy';
@@ -26,10 +28,19 @@ import {
 
 export function RecoveryCodeCard({ code }: { code: string }) {
   const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const copyGeneration = useRef(0);
+  useEffect(() => () => {
+    copyGeneration.current++;
+    clearTimeout(copyTimer.current);
+  }, []);
   const copy = async () => {
+    const generation = ++copyGeneration.current;
     await Clipboard.setStringAsync(code);
+    if (generation !== copyGeneration.current) return;
+    clearTimeout(copyTimer.current);
     setCopied(true);
-    setTimeout(() => setCopied(false), 2_000);
+    copyTimer.current = setTimeout(() => setCopied(false), 2_000);
   };
   return (
     <View style={styles.codeCard}>
@@ -126,8 +137,8 @@ export function ForgotPasswordScreen({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [nextCode, setNextCode] = useState<string | null>(null);
   const formRef = useRef<KeyboardSafeFormRef>(null);
-  const recoveryCodeRef = useRef<TextInput>(null);
-  const newPasswordRef = useRef<TextInput>(null);
+  const recoveryCodeRef = useRef<NativeTextInput>(null);
+  const newPasswordRef = useRef<NativeTextInput>(null);
   const { compact } = useKeyboardSafeLayoutMetrics();
 
   useEffect(() => {

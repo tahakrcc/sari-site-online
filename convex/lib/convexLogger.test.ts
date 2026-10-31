@@ -3,6 +3,14 @@ import { describe, expect, test, vi } from 'vitest';
 import { createAppConvexLogger, serverErrorNotice } from '../../lib/convexLogger';
 
 describe('Convex client error presentation', () => {
+  test('leaves auth failures to the form without suppressing other failures', () => {
+    const notify = vi.fn();
+    const logger = createAppConvexLogger(notify);
+    logger.error('[CONVEX A(auth:signIn)] Server Error: InvalidSecret');
+    expect(notify).not.toHaveBeenCalled();
+    logger.error('[CONVEX Q(players:me)] Server Error');
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
   test('converts an existing-account stack into a user-facing warning', () => {
     expect(
       serverErrorNotice(

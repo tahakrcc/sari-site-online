@@ -1,11 +1,14 @@
+import { internalMutation, mutation } from './functions';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 import { v } from 'convex/values';
 
 import { internal } from './_generated/api';
-import { internalMutation, mutation, query } from './_generated/server';
+import { query } from './_generated/server';
 import schema from './schema';
 import { requireAdmin } from './lib/admin';
 import { requirePlayer } from './lib/players';
+import { operationalFingerprint, redactOperationalText } from '../shared/operationalEvents';
+export { operationalFingerprint, redactOperationalText } from '../shared/operationalEvents';
 
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const DEDUPE_MS = 10 * 60 * 1000;
@@ -17,38 +20,6 @@ const sourceValidator = v.union(v.literal('render'), v.literal('unhandled'), v.l
 const severityValidator = v.union(v.literal('error'), v.literal('fatal'));
 const platformValidator = v.union(v.literal('ios'), v.literal('android'), v.literal('web'), v.literal('unknown'));
 const statusValidator = v.union(v.literal('open'), v.literal('acknowledged'), v.literal('resolved'));
-
-const SECRET_KEY = /(authorization|auth|token|secret|password|private.?key|cookie|session|email)/i;
-const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/gi;
-const BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi;
-const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
-const EMAIL = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
-const PUSH_TOKEN = /(?:ExponentPushToken|ExpoPushToken)\[[^\]]+\]/g;
-const URL_QUERY = /(https?:\/\/[^\s?#]+)(?:\?[^\s#]*)?(?:#[^\s]*)?/gi;
-
-export function redactOperationalText(value: unknown, key = '', max = 500): string {
-  if (SECRET_KEY.test(key)) return '[REDACTED]';
-  const text = typeof value === 'string' ? value : value instanceof Error ? value.message : String(value ?? '');
-  return text
-    .replace(PRIVATE_KEY, '[REDACTED_PRIVATE_KEY]')
-    .replace(BEARER, 'Bearer [REDACTED]')
-    .replace(JWT, '[REDACTED_TOKEN]')
-    .replace(PUSH_TOKEN, '[REDACTED_PUSH_TOKEN]')
-    .replace(EMAIL, '[REDACTED_EMAIL]')
-    .replace(URL_QUERY, '$1')
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
-    .slice(0, max);
-}
-
-export function operationalFingerprint(context: string, message: string, stack?: string): string {
-  const input = `${context}|${message.split('\n')[0]}|${(stack ?? '').split('\n').slice(0, 3).join('\n')}`;
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < input.length; index += 1) {
-    hash ^= input.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return `op-${(hash >>> 0).toString(16).padStart(8, '0')}`;
-}
 
 export const report = mutation({
   args: {

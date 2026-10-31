@@ -29,6 +29,41 @@ const listingDoc = (gameId: string, sellerId: string, status: 'active' | 'closed
 });
 
 describe('favorites listing state', () => {
+  it.each(['outgoing', 'incoming'])('marks %s blocked sellers unavailable and joins alarms beyond the first page', async (direction) => {
+    const t = convexTest(schema, modules);
+    const data = await t.run(async ctx => {
+      const userId = await ctx.db.insert('users', { email: 'joined@example.com' });
+      const sellerUser = await ctx.db.insert('users', { email: 'joined-seller@example.com' });
+      const base = {
+        role: 'player' as const, city: 'İstanbul', balance: 1_000_000, xp: 0, level: 1, levelTitle: 'Yeni',
+        reputationRating: 0, reputationReviewCount: 0, purchaseCount: 0, saleCount: 0, successfulSaleCount: 0,
+        totalTradeVolume: 0, totalProfit: 0, followerCount: 0, followingPlayerIds: [], achievements: [],
+        profileFrame: 'standard', unlockedProfileFrames: ['standard'], showcaseVehicleIds: [], createdAt: 1,
+      };
+      const playerId = await ctx.db.insert('players', { ...base, userId, username: 'joined', displayName: 'Alıcı', avatarInitials: 'AL' });
+      const sellerId = await ctx.db.insert('players', { ...base, userId: sellerUser, username: 'joinedSeller', displayName: 'Satıcı', avatarInitials: 'SA' });
+      await ctx.db.insert('listings', listingDoc('joined', sellerId, 'active'));
+      await ctx.db.insert('favorites', { playerId, listingGameId: 'joined', vehicleGameId: 'vehicle-joined', title: 'Test', priceAtSave: 1_500_000, savedAt: 1 });
+      for (let i = 0; i < 105; i++) {
+        await ctx.db.insert('priceAlerts', { playerId, listingGameId: i === 0 ? 'joined' : `other-${i}`, vehicleGameId: 'v', title: 'Test', targetPrice: 900_000, active: true, createdAt: i });
+      }
+      const blockId = await ctx.db.insert('playerBlocks', {
+        blockerId: direction === 'outgoing' ? playerId : sellerId,
+        blockedId: direction === 'outgoing' ? sellerId : playerId, createdAt: 1,
+      });
+      return { userId, blockId };
+    });
+    const viewer = t.withIdentity({ subject: data.userId });
+    const args = { paginationOpts: { numItems: 30, cursor: null } };
+    const result = await viewer.query(api.watchlist.myFavoritesPaged, args);
+    expect(result.page[0]).toMatchObject({ status: 'blocked', canOpen: false, photoUrls: [], priceAlert: { active: true, targetPrice: 900_000 } });
+    expect(result.page[0].currentPrice).toBeUndefined();
+    const alerts = await viewer.query(api.watchlist.myAlertsPaged, args);
+    expect(alerts.page.some(a => a.listingId === 'joined')).toBe(false);
+    expect(await viewer.query(api.watchlist.myPriceAlertForListing, { listingGameId: 'joined' })).toMatchObject({ targetPrice: 900_000 });
+    await t.run(ctx => ctx.db.delete(data.blockId));
+    expect((await viewer.query(api.watchlist.myFavoritesPaged, args)).page[0]).toMatchObject({ status: 'active', canOpen: true });
+  });
   it('returns active, sold and removed labels from the real listing lifecycle', async () => {
     const t = convexTest(schema, modules);
     const data = await t.run(async (ctx) => {

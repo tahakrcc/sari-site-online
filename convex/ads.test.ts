@@ -6,6 +6,7 @@ import { api, internal } from './_generated/api';
 import schema from './schema';
 import { MAX_REWARDED_ADS_PER_DAY, PROMOTION_DURATION_MS } from '../shared/promotionConfig';
 import { validateSsvFields } from './admobSsv';
+import { UNLIMITED_PROMOTION_RIGHTS } from '../shared/economyPrivileges';
 
 const modules = import.meta.glob('./**/*.*s');
 
@@ -27,7 +28,7 @@ async function fixture(t: ReturnType<typeof convexTest>) {
     });
     // Üretim mutation'ları aktif ilanla aynı transaction içinde bu özeti de
     // günceller; doğrudan test fixture yazımı aynı invarianta uymalı.
-    await ctx.db.insert('marketAggregations', { brand: 'Test', model: 'Car', category: 'automobile', count: 1 });
+    await ctx.db.insert('marketAggregations', { brand: 'Test', model: 'Car', category: 'automobile', count: 1, categoryCounts: { automobile: 1 }, categoryCountsReady: true });
     const nonce = crypto.randomUUID();
     const dayKey = new Date().toISOString().slice(0, 10);
     await ctx.db.insert('adRewardIntents', { playerId, listingGameId, nonce, dayKey, expiresAt: Date.now() + 60_000 });
@@ -36,6 +37,114 @@ async function fixture(t: ReturnType<typeof convexTest>) {
 }
 
 describe('rewarded ad promotions', () => {
+  it('resumes the same pending promotion without creating another ad request', async () => {
+    const t = convexTest(schema, modules);
+    const data = await fixture(t);
+    const client = t.withIdentity({ subject: data.userId });
+    expect(await client.query(api.ads.pendingIntent, { listingGameId: data.listingGameId })).toMatchObject({ nonce: data.nonce });
+    expect(await client.mutation(api.ads.createRewardIntent, { listingGameId: data.listingGameId })).toMatchObject({ nonce: data.nonce, resumed: true });
+    await client.mutation(api.ads.cancelRewardIntent, { nonce: data.nonce });
+    expect(await client.query(api.ads.pendingIntent, { listingGameId: data.listingGameId })).toBeNull();
+    expect(await client.mutation(api.ads.createRewardIntent, { listingGameId: data.listingGameId })).toMatchObject({ resumed: false });
+  });
+
+  it('counts live reservations after many expired records and releases a cancelled reservation', async () => {
+    const t = convexTest(schema, modules);
+    const data = await fixture(t);
+    const client = t.withIdentity({ subject: data.userId });
+    await client.mutation(api.ads.cancelRewardIntent, { nonce: data.nonce });
+    await t.run(async ctx => {
+      for (let i = 0; i < 10; i++) await ctx.db.insert('adRewardIntents', { playerId: data.playerId, listingGameId: 'old', nonce: `old-${i}`, dayKey: data.dayKey, expiresAt: Date.now() - 1 });
+      for (let i = 0; i < MAX_REWARDED_ADS_PER_DAY; i++) await ctx.db.insert('adRewardIntents', { playerId: data.playerId, listingGameId: `other-${i}`, nonce: `live-${i}`, dayKey: data.dayKey, expiresAt: Date.now() + 60_000 });
+    });
+    await expect(client.mutation(api.ads.createRewardIntent, { listingGameId: data.listingGameId })).rejects.toThrow('reklam hakkını');
+    await client.mutation(api.ads.cancelRewardIntent, { nonce: 'live-0' });
+    expect(await client.mutation(api.ads.createRewardIntent, { listingGameId: data.listingGameId })).toMatchObject({ resumed: false });
+  });
+
+  it('does not resume a completed promotion', async () => {
+    const t = convexTest(schema, modules);
+    const data = await fixture(t);
+    const client = t.withIdentity({ subject: data.userId });
+    await t.mutation(internal.ads.grantSsvReward, { nonce: data.nonce, accountToken: data.accountToken, providerTransactionId: 'resume-test', callbackTimestamp: Date.now() });
+    expect(await client.query(api.ads.pendingIntent, { listingGameId: data.listingGameId })).toBeNull();
+    expect(await client.mutation(api.ads.createRewardIntent, { listingGameId: data.listingGameId })).toMatchObject({ resumed: false });
+  });
+
+  it('repairs multiple pages without double counting a repeated page', async () => {
+    const t = convexTest(schema, modules);
+    const data = await fixture(t);
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 105; i++) await ctx.db.insert('promotionEntitlements', {
+        playerId: data.playerId, source: 'iap', durationHours: 3, status: 'available', createdAt: i,
+      });
+    });
+    const repair = internal.migrations.backfillCommonCounters.repairPromotionBalances;
+    const first = await t.mutation(repair, { cursor: null });
+    expect(first.done).toBe(false);
+    expect(first.repaired).toBe(100);
+    expect((await t.mutation(repair, { cursor: null })).repaired).toBe(0);
+    const client = t.withIdentity({ subject: data.userId });
+    await client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId });
+    const last = await t.mutation(repair, { cursor: first.continueCursor });
+    expect(last.done).toBe(true);
+    expect((await client.query(api.ads.status, {})).availablePackageRights).toBe(104);
+  });
+
+  it('allows only one concurrent consumption when one token remains', async () => {
+    const t = convexTest(schema, modules);
+    const data = await fixture(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert('promotionEntitlements', { playerId: data.playerId, source: 'iap', durationHours: 3, status: 'available', balanceCounted: true, createdAt: Date.now() });
+      await ctx.db.insert('promotionEntitlementBalances', { playerId: data.playerId, availableCount: 1, updatedAt: Date.now() });
+    });
+    const client = t.withIdentity({ subject: data.userId });
+    const results = await Promise.allSettled([1, 2].map(() => client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId })));
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect((await client.query(api.ads.status, {})).availablePackageRights).toBe(0);
+  });
+
+  it('gives the admin portal owner unlimited promotion rights without creating or consuming tokens', async () => {
+    const t = convexTest(schema, modules);
+    const data = await fixture(t);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(data.playerId, { role: 'owner', username: 'tahakaraca' });
+    });
+    const client = t.withIdentity({ subject: data.userId });
+    expect((await client.query(api.ads.status, {})).availablePackageRights).toBe(UNLIMITED_PROMOTION_RIGHTS);
+    await client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId });
+    await client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId });
+    expect((await client.query(api.ads.status, {})).availablePackageRights).toBe(UNLIMITED_PROMOTION_RIGHTS);
+    await t.run(async (ctx) => {
+      expect(await ctx.db.query('promotionEntitlements').collect()).toHaveLength(0);
+      const listing = await ctx.db.query('listings').withIndex('by_gameId', q => q.eq('gameId', data.listingGameId)).unique();
+      expect(listing?.featuredUntil).toBeGreaterThan(Date.now() + PROMOTION_DURATION_MS);
+    });
+  });
+  it('repairs legacy balances once and consumes each real right exactly once', async () => {
+    const t = convexTest(schema, modules);
+    const data = await fixture(t);
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 3; i++) {
+        await ctx.db.insert('promotionEntitlements', { playerId: data.playerId, source: 'iap', durationHours: 3, status: 'available', createdAt: i, ...(i === 2 ? { balanceCounted: true } : {}) });
+      }
+      await ctx.db.insert('promotionEntitlementBalances', { playerId: data.playerId, availableCount: 1, updatedAt: Date.now() });
+    });
+    const client = t.withIdentity({ subject: data.userId });
+    // Reproduce the old counter remaining at one while a legacy right is used.
+    await client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId });
+    expect((await client.query(api.ads.status, {})).availablePackageRights).toBe(1);
+    const repair = internal.migrations.backfillCommonCounters.repairPromotionBalances;
+    await t.mutation(repair, { cursor: null });
+    await t.mutation(repair, { cursor: null });
+    expect((await client.query(api.ads.status, {})).availablePackageRights).toBe(2);
+    await client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId });
+    expect((await client.query(api.ads.status, {})).availablePackageRights).toBe(1);
+    await client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId });
+    expect((await client.query(api.ads.status, {})).availablePackageRights).toBe(0);
+    await expect(client.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId })).rejects.toThrow('jetonunuz yok');
+    await expect(t.mutation(api.ads.usePackageRight, { listingGameId: data.listingGameId })).rejects.toThrow();
+  });
   it('keeps the daily ad limit at two even when a legacy allowance exists', async () => {
     const t = convexTest(schema, modules);
     const data = await fixture(t);
@@ -153,4 +262,17 @@ describe('rewarded ad promotions', () => {
     });
     expect(adResult.expiresAt).toBe(packageResult.expiresAt + PROMOTION_DURATION_MS);
   });
+});
+it('only the local backend can finish a sample ad and repeated completion adds no extra hours', async () => {
+  const t = convexTest(schema, modules); const data = await fixture(t);
+  const client = t.withIdentity({ subject: data.userId }); const old = process.env.CONVEX_CLOUD_URL;
+  try {
+    process.env.CONVEX_CLOUD_URL = 'https://prod.convex.cloud';
+    await expect(client.mutation(api.ads.completeLocalTestReward, { nonce: data.nonce })).rejects.toThrow('yalnızca yerel');
+    process.env.CONVEX_CLOUD_URL = 'http://127.0.0.1:3210';
+    const first = await client.mutation(api.ads.completeLocalTestReward, { nonce: data.nonce });
+    const repeated = await client.mutation(api.ads.completeLocalTestReward, { nonce: data.nonce });
+    expect(first.duplicate).toBe(false); expect(repeated).toEqual({ ...first, duplicate: true });
+    expect((await client.query(api.ads.status, {})).usedToday).toBe(1);
+  } finally { if (old === undefined) delete process.env.CONVEX_CLOUD_URL; else process.env.CONVEX_CLOUD_URL = old; }
 });

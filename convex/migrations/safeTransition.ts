@@ -1,7 +1,9 @@
+import { readSystemMetrics } from '../lib/shardedMetrics';
+import { internalMutation, mutation } from '../functions';
 import { makeFunctionReference } from 'convex/server';
 import { v } from 'convex/values';
 
-import { internalMutation, mutation, query } from '../_generated/server';
+import { query } from '../_generated/server';
 import type { MutationCtx } from '../_generated/server';
 import type { Doc, Id } from '../_generated/dataModel';
 import { requireAdmin } from '../lib/admin';
@@ -115,20 +117,6 @@ export const status = query({
     };
   },
 });
-
-function nextVerificationPhase(phase: Doc<'safeMigrationState'>['phase']) {
-  const phases: Doc<'safeMigrationState'>['phase'][] = [
-    'verifyPlayers',
-    'verifyListings',
-    'verifyVehicles',
-    'verifyTransactions',
-    'verifyReports',
-    'verifyContest',
-    'verifyCollectibles',
-    'done',
-  ];
-  return phases[Math.min(phases.indexOf(phase) + 1, phases.length - 1)];
-}
 
 export const run = internalMutation({
   args: {},
@@ -308,7 +296,7 @@ export const run = internalMutation({
         return null;
       }
 
-      const metrics = await ctx.db.query('systemMetrics').withIndex('by_key', (q) => q.eq('key', 'global')).unique();
+      const metrics = await readSystemMetrics(ctx);
       const missingUnlocks = (state.collectibleUnlocksMissing ?? 0) + missing;
       const mismatches: string[] = [];
       const compare = (label: string, actual: number | undefined, expected: number | undefined) => {

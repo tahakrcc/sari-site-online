@@ -1,3 +1,7 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
+import { useQuery } from 'convex/react';
+import { api } from '@/convex/_generated/api';
+import { BP_ACTIVITY_XP } from '@/shared/battlePass';
 import { useSafeRouter } from '@/lib/navigation';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -16,15 +20,16 @@ import { errorMessage } from '@/lib/errors';
 export default function MissionsScreen() {
   const router = useSafeRouter();
   const data = useWeeklyMissions();
+  const bpStatus = useQuery(api.battlePass.status, {});
   const claim = useClaimWeeklyMission();
   const [busy, setBusy] = useState<string | null>(null);
   const now = useMinuteNow();
 
   if (data === undefined) {
-    return <View style={styles.screen}><MarketHeader title="Haftalık Görevler" compact onBack={() => router.back()} /><View style={styles.loading}><ScreenState kind="loading" title="Görevler yükleniyor" description="Bu haftanın görevleri ve ilerlemen getiriliyor." /></View></View>;
+    return <ScreenSafeArea style={styles.screen}><MarketHeader title="Haftalık Görevler" compact onBack={() => router.back()} /><View style={styles.loading}><ScreenState kind="loading" title="Görevler yükleniyor" description="Bu haftanın görevleri ve ilerlemen getiriliyor." /></View></ScreenSafeArea>;
   }
   if (data === null) {
-    return <View style={styles.screen}><MarketHeader title="Haftalık Görevler" compact onBack={() => router.back()} /><View style={styles.loading}><ScreenState kind="empty" icon="lock" title="Önce profilini oluştur" description="Görevler için oyuncu profilin gerekli." /></View></View>;
+    return <ScreenSafeArea style={styles.screen}><MarketHeader title="Haftalık Görevler" compact onBack={() => router.back()} /><View style={styles.loading}><ScreenState kind="empty" icon="lock" title="Önce profilini oluştur" description="Görevler için oyuncu profilin gerekli." /></View></ScreenSafeArea>;
   }
 
   const onClaim = async (missionId: string) => {
@@ -32,7 +37,7 @@ export default function MissionsScreen() {
     setBusy(missionId);
     try {
       const result = await claim({ missionId });
-      Alert.alert('Görev ödülü alındı', `+${formatPrice(result.cash)} ve +${result.xp} XP hesabına eklendi.${result.promotionHours ? ` Ayrıca ${result.promotionHours} saatlik öne çıkarma jetonu kazandın.` : ''}`);
+      Alert.alert('Görev ödülü alındı', `+${formatPrice(result.cash)} ve +${result.xp} XP hesabına eklendi.${bpStatus?.active ? ` Ayrıca +${BP_ACTIVITY_XP.weeklyMission} BP XP kazandın.` : ''}${result.promotionHours ? ` Ayrıca ${result.promotionHours} saatlik öne çıkarma jetonu kazandın.` : ''}`);
     } catch (error) {
       Alert.alert('Ödül alınamadı', errorMessage(error, 'Ödül şu anda alınamadı. Lütfen tekrar dene.'));
     } finally {
@@ -43,7 +48,7 @@ export default function MissionsScreen() {
   const done = data.missions.filter((m) => m.claimed).length;
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Haftalık Görevler" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.hero}>
@@ -59,6 +64,7 @@ export default function MissionsScreen() {
           const progressLabel = isVolume ? `${formatPrice(mission.progress)} / ${formatPrice(mission.target)}` : `${mission.progress} / ${mission.target}`;
           const waiting = Boolean(mission.availableFrom && now < mission.availableFrom);
           const expired = Boolean(mission.expiresAt && now >= mission.expiresAt);
+          const ready = mission.completed && !mission.claimed && !expired;
           const timeLabel = mission.special && mission.availableFrom && mission.expiresAt
             ? waiting
               ? `Başlamasına ${remainingTime(mission.availableFrom - now)}`
@@ -67,14 +73,14 @@ export default function MissionsScreen() {
                 : `${remainingTime(mission.expiresAt - now)} kaldı`
             : null;
           return (
-            <View key={mission.id} style={[styles.card, mission.special && styles.specialCard]}>
+            <View key={mission.id} style={[styles.card, mission.special && styles.specialCard, ready && styles.cardReady]}>
               {mission.special ? <View style={styles.specialHead}><AppIcon name="rare" size={13} color={colors.primaryDark} /><Text style={styles.specialLabel}>SÜRPRİZ · SÜRELİ GÖREV</Text><Text style={styles.specialTime}>{timeLabel}</Text></View> : null}
               <View style={styles.cardTop}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.cardTitle}>{mission.title}</Text>
+                  <Text style={styles.cardTitle}>{mission.title}{ready ? ' · ÖDÜL HAZIR' : ''}</Text>
                   <Text style={styles.cardDesc}>{mission.description}</Text>
                 </View>
-                <View style={styles.reward}><Text style={styles.rewardCash}>{formatPrice(mission.cash)}</Text><Text style={styles.rewardXp}>+{mission.xp} XP</Text>{mission.promotionHours ? <Text style={styles.tokenReward}>+{mission.promotionHours} SAAT JETON</Text> : null}</View>
+                <View style={styles.reward}><Text style={styles.rewardCash}>{formatPrice(mission.cash)}</Text><Text style={styles.rewardXp}>+{mission.xp} XP</Text>{bpStatus?.active ? <Text style={styles.rewardXp}>+{BP_ACTIVITY_XP.weeklyMission} BP XP</Text> : null}{mission.promotionHours ? <Text style={styles.tokenReward}>+{mission.promotionHours} SAAT JETON</Text> : null}</View>
               </View>
               <View style={styles.track}><View style={[styles.fill, { width: `${pct}%` as `${number}%` }, mission.completed && styles.fillDone]} /></View>
               <View style={styles.cardBottom}>
@@ -82,8 +88,8 @@ export default function MissionsScreen() {
                 {mission.claimed ? (
                   <View style={styles.claimedTag}><AppIcon name="verified" size={13} color={colors.success} /><Text style={styles.claimedText}>Alındı</Text></View>
                 ) : (
-                  <Pressable accessibilityLabel={`${mission.title} ödülünü al`} disabled={!mission.completed || busy === mission.id} onPress={() => onClaim(mission.id)} style={[styles.claimBtn, mission.special && mission.completed && styles.specialClaimBtn, (!mission.completed || busy === mission.id) && styles.claimBtnDisabled]}>
-                    <Text style={[styles.claimBtnText, !mission.completed && styles.claimBtnTextDisabled]}>{mission.completed ? 'Ödülü Al' : waiting ? 'Henüz başlamadı' : expired ? 'Süre doldu' : 'Devam ediyor'}</Text>
+                  <Pressable accessibilityLabel={`${mission.title} ödülünü al`} disabled={!ready || busy === mission.id} onPress={() => onClaim(mission.id)} style={[styles.claimBtn, ready && styles.claimBtnReady, (!ready || busy === mission.id) && styles.claimBtnDisabled]}>
+                    <Text style={[styles.claimBtnText, !ready && styles.claimBtnTextDisabled]}>{ready ? 'ÖDÜLÜ TOPLA' : waiting ? 'Henüz başlamadı' : expired ? 'Süre doldu' : 'Devam ediyor'}</Text>
                   </Pressable>
                 )}
               </View>
@@ -91,7 +97,7 @@ export default function MissionsScreen() {
           );
         })}
       </ScrollView>
-    </View>
+    </ScreenSafeArea>
   );
 }
 
@@ -116,6 +122,7 @@ const styles = StyleSheet.create({
   heroCount: { color: colors.primary, fontSize: 10, fontWeight: '900', marginTop: spacing.md },
   card: { padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   specialCard: { borderWidth: 2, borderColor: colors.primaryDark, backgroundColor: '#FFF9E2' },
+  cardReady: { borderWidth: 2, borderColor: '#C88D08', backgroundColor: '#FFF4D2' },
   specialHead: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingBottom: spacing.sm, marginBottom: spacing.sm, borderBottomWidth: 1, borderBottomColor: '#E7D58F' },
   specialLabel: { flex: 1, color: colors.primaryDark, fontSize: 8, fontWeight: '900', letterSpacing: 0.6 },
   specialTime: { color: colors.danger, fontSize: 8, fontWeight: '900', fontVariant: ['tabular-nums'] },
@@ -133,6 +140,7 @@ const styles = StyleSheet.create({
   progressText: { color: colors.ink, fontSize: 9, fontWeight: '800' },
   claimBtn: { paddingHorizontal: spacing.md, height: 34, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandBlue },
   specialClaimBtn: { backgroundColor: colors.primaryDark },
+  claimBtnReady: { backgroundColor: '#0C6A53' },
   claimBtnDisabled: { backgroundColor: colors.border },
   claimBtnText: { color: colors.surface, fontSize: 9, fontWeight: '900' },
   claimBtnTextDisabled: { color: colors.muted },

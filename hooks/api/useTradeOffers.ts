@@ -1,6 +1,8 @@
 import { useEffect, useMemo } from 'react';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { usePaginatedQuery, useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
+import type { Id } from '@/convex/_generated/dataModel';
 import { useOnlineMutation } from '@/hooks/useOnlineMutation';
 import type { TradeOffer, TradeVehicleCandidate } from '@/types/trade';
 
@@ -21,6 +23,11 @@ function mapOffer(offer: any): TradeOffer {
 export function useTradeOffersForListing(listingGameId?: string) {
   const result = useQuery(api.tradeOffers.forListing, listingGameId ? { listingGameId } : 'skip');
   return { items: (result ?? []).map(mapOffer), isLoading: result === undefined };
+}
+
+export function useTradeOfferById(tradeOfferId?: string) {
+  const result = useQuery(api.tradeOffers.byId, tradeOfferId ? { tradeOfferId: tradeOfferId as Id<'tradeOffers'> } : 'skip');
+  return { offer: result ? mapOffer(result) : result, isLoading: Boolean(tradeOfferId && result === undefined) };
 }
 
 export function useMyTradeOffersState() {
@@ -53,29 +60,23 @@ export function useTradeVehicleCandidates(
   listingGameId?: string,
   query = '',
   sort: 'newest' | 'valueHigh' | 'valueLow' = 'newest',
+  enabled = true,
 ) {
+  const search = useDebouncedValue(query.trim(), 300);
   const result = usePaginatedQuery(
     api.tradeOffers.myEligibleVehiclesPaged,
-    listingGameId ? { listingGameId, query: query.trim() || undefined } : 'skip',
+    enabled && listingGameId ? { listingGameId, query: search || undefined, sort: search ? 'newest' : sort } : 'skip',
     { initialNumItems: 24 },
   );
-  const shouldScanRemainingPages = Boolean(query.trim()) || sort !== 'newest';
-  useEffect(() => {
-    if (result.status !== 'CanLoadMore') return;
-    if (result.results.length === 0 || shouldScanRemainingPages) result.loadMore(24);
-  }, [result.status, result.results.length, result.loadMore, shouldScanRemainingPages]);
-  const items = useMemo(() => {
-    const candidates = [...result.results] as TradeVehicleCandidate[];
-    if (sort === 'valueHigh') candidates.sort((a, b) => b.tradeValue - a.tradeValue);
-    if (sort === 'valueLow') candidates.sort((a, b) => a.tradeValue - b.tradeValue);
-    return candidates;
-  }, [result.results, sort]);
+  const items = result.results as TradeVehicleCandidate[];
   return {
     items,
     isLoading: result.status === 'LoadingFirstPage',
     isLoadingMore: result.status === 'LoadingMore',
     canLoadMore: result.status === 'CanLoadMore',
-    loadMore: () => result.loadMore(24),
+    loadMore: () => {
+      if (enabled && query.trim() === search && result.status === 'CanLoadMore') result.loadMore(24);
+    },
   };
 }
 
@@ -83,5 +84,6 @@ export function useTradeOfferMutations() {
   return {
     submitTradeOffer: useOnlineMutation(api.tradeOffers.submit),
     respondToTradeOffer: useOnlineMutation(api.tradeOffers.respond),
+    hideResolvedTrade: useOnlineMutation(api.tradeOffers.hideResolved),
   };
 }

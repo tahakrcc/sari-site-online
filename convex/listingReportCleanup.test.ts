@@ -1,3 +1,4 @@
+import { readSystemMetrics } from './lib/shardedMetrics';
 /// <reference types="vite/client" />
 import { convexTest } from 'convex-test';
 import { makeFunctionReference } from 'convex/server';
@@ -101,7 +102,7 @@ async function cleanupState(
       .withIndex('by_listing', (q) => q.eq('listingGameId', listingGameId))
       .filter((q) => q.eq(q.field('status'), 'open'))
       .collect();
-    const metrics = await ctx.db.query('systemMetrics').withIndex('by_key', (q) => q.eq('key', 'global')).unique();
+    const metrics = await readSystemMetrics(ctx);
     return { job, openCount: open.length, openReports: metrics?.openReports };
   });
 }

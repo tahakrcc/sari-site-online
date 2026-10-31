@@ -1,3 +1,6 @@
+import { useScreenNow } from '@/hooks/useScreenNow';
+import { permanentHistoryText } from '@/shared/vehicleHistory';
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
@@ -12,7 +15,7 @@ import { BodyConditionSelector } from '@/components/vehicle/BodyConditionSelecto
 import { InspectionComparison } from '@/components/vehicle/InspectionComparison';
 import { colors, spacing } from '@/constants/theme';
 import { formatMileage, formatPrice } from '@/data/mock';
-import { useAnyListing, useInspectionMutations, useMyReports } from '@/hooks/api';
+import { useAnyListing, useInspectionMutations, useInspectionPermission, useMessagingMutations, useMyInspectionForListing, useMyPendingInspectionForListing } from '@/hooks/api';
 import { useInspectionTimers, inspectionRemainingMs, INSPECTION_DURATION_MS } from '@/store/inspection';
 import { useListingById, useVehicleById } from '@/hooks/useMarketData';
 import { usePlayerStore } from '@/store/player';
@@ -44,16 +47,21 @@ export default function InspectionScreen() {
   const listingIsActive = Boolean(activeListing)
     || (anyListing as { status?: string } | null | undefined)?.status === 'active';
   const player = usePlayerStore((state) => state.player);
-  const reports = useMyReports();
-  const report = reports.find((item) => item.listingId === id && !item.isExpired);
+  const currentReport = useMyInspectionForListing(id);
+  const pending = useMyPendingInspectionForListing(id);
+  const permission = useInspectionPermission(id);
+  const report = currentReport && !currentReport.isExpired ? currentReport : undefined;
   const vehicle = useVehicleById(report?.vehicleId ?? listing?.vehicleId);
   const { beginInspection } = useInspectionMutations();
+  const { ensureThread, sendPreset } = useMessagingMutations();
   const [error, setError] = useState('');
   const [isStarting, setIsStarting] = useState(false);
-  const [now, setNow] = useState(Date.now());
+  const [isRequestingPermission, setIsRequestingPermission] = useState(false);
   const timers = useInspectionTimers((s) => s.active);
   const startTimer = useInspectionTimers((s) => s.start);
+  const clearTimer = useInspectionTimers((s) => s.clear);
   const active = timers[id];
+  const now = useScreenNow(200, Boolean(active));
   const inspectionStarted = Boolean(active);
   const fee = calculateInspectionFee(listing?.price ?? 0);
   const conditionCategory = listing?.conditionCategory ?? listing?.category ?? 'automobile';
@@ -78,14 +86,15 @@ export default function InspectionScreen() {
     return map;
   }, [listing?.category, listing?.conditionCategory, report]);
 
-  // Ekspertiz sürerken saniye akışını göster. Süre store'da tutulur; ekrandan çıkıp
-  // geri dönülse bile kalan süre store'dan okunur. Tamamlanma + rapor üretimi (ücret düşme)
-  // InspectionWatcher tarafından arka planda yapılır, bu ekran açık olmasa bile.
+  // Sunucudaki istek uygulama kapatılıp açıldığında da süreci kaldığı yerden kurar.
+  // Raporun tamamlanması cihaz zamanlayıcısına bağlı değildir.
   useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => setNow(Date.now()), 200);
-    return () => clearInterval(timer);
-  }, [active]);
+    if (pending && pending.expiresAt > Date.now() && !report) {
+      startTimer(id, pending.requestId, pending.startedAt);
+    } else if (pending === null && currentReport !== undefined && active) {
+      clearTimer(id);
+    }
+  }, [active, clearTimer, currentReport, id, pending, report, startTimer]);
 
   const startInspection = async () => {
     if (!listing || isStarting) return;
@@ -97,7 +106,6 @@ export default function InspectionScreen() {
         const remaining = Math.max(0, request.readyAt - Date.now());
         const elapsed = Math.max(0, INSPECTION_DURATION_MS - remaining);
         startTimer(listing.id, request.requestId, Date.now() - elapsed);
-        setNow(Date.now());
       }
     } catch (cause) {
       setError(errorMessage(cause, 'Ekspertiz başlatılamadı. Lütfen tekrar dene.'));
@@ -106,8 +114,22 @@ export default function InspectionScreen() {
     }
   };
 
+  const requestPermission = async () => {
+    if (!listing || listing.sellerType !== 'player' || isRequestingPermission) return;
+    setError('');
+    setIsRequestingPermission(true);
+    try {
+      const threadId = await ensureThread({ otherPlayerId: listing.sellerId, listingGameId: listing.id });
+      await sendPreset({ threadId, presetId: 'inspection_request', listingGameId: listing.id });
+    } catch (cause) {
+      setError(errorMessage(cause, 'Ekspertiz isteği gönderilemedi. Lütfen tekrar dene.'));
+    } finally {
+      setIsRequestingPermission(false);
+    }
+  };
+
   if (!listing || !vehicle) {
-    return <View style={styles.screen}><MarketHeader title="Ekspertiz" compact onBack={() => router.back()} /><View style={styles.missing}><Text style={styles.missingTitle}>İlan veya araç kaydı bulunamadı.</Text></View></View>;
+    return <ScreenSafeArea style={styles.screen}><MarketHeader title="Ekspertiz" compact onBack={() => router.back()} /><View style={styles.missing}><Text style={styles.missingTitle}>İlan veya araç kaydı bulunamadı.</Text></View></ScreenSafeArea>;
   }
 
   const elapsedMs = active ? Math.min(INSPECTION_DURATION_MS, now - active.startAt) : report ? INSPECTION_DURATION_MS : 0;
@@ -123,7 +145,7 @@ export default function InspectionScreen() {
   };
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader
         title={report ? 'Ekspertiz Raporu' : 'Ekspertiz'}
         compact
@@ -201,8 +223,14 @@ export default function InspectionScreen() {
               <View style={styles.paymentLine}><Text style={styles.paymentMeta}>İşlem sonrası</Text><Text style={styles.paymentMetaValue}>{formatPrice(Math.max(0, player.balance - fee))}</Text></View>
             </View>
             {error ? <View style={styles.errorBox}><AppIcon name="warning" size={18} color={colors.danger} /><Text style={styles.errorText}>{error}</Text></View> : null}
-            <Pressable accessibilityLabel="Ekspertizi başlat" disabled={isStarting || player.balance < fee || vehicle.currentOwner.id === player.id} onPress={startInspection} style={[styles.startButton, (isStarting || player.balance < fee || vehicle.currentOwner.id === player.id) && styles.disabled]}><Text style={styles.startButtonText}>{vehicle.currentOwner.id === player.id ? 'Kendi Aracın İçin Kullanılamaz' : isStarting ? 'Başlatılıyor…' : 'Ekspertizi Başlat'}</Text></Pressable>
-            <Text style={styles.finePrint}>Rapor tamamlandığında ücret bakiyenden bir kez düşer ve 25 XP kazanırsın.</Text>
+            {permission === 'pending' || permission === 'denied' || permission === 'not_requested' ? <>
+              <Text style={styles.finePrint}>{permission === 'pending' ? 'İstek satıcıya gönderildi. Kabul ederse ücretli ekspertizi başlatabilirsin.' : permission === 'denied' ? 'Satıcı ekspertize izin vermedi. İzin olmadan ekspertiz yapılamaz.' : 'Ekspertiz için ilan sahibinin onayı gerekiyor. İstek göndermek ücretsizdir.'}</Text>
+              {permission !== 'pending' ? <Pressable accessibilityRole="button" accessibilityLabel={permission === 'denied' ? 'Ekspertiz iznini yeniden iste' : 'Satıcıdan ekspertiz izni iste'} disabled={isRequestingPermission} onPress={requestPermission} style={[styles.startButton, isRequestingPermission && styles.disabled]}><Text style={styles.startButtonText}>{isRequestingPermission ? 'İstek gönderiliyor…' : permission === 'denied' ? 'YENİDEN İZİN İSTE' : 'SATICIDAN İZİN İSTE'}</Text></Pressable> : null}
+              <Pressable accessibilityRole="button" accessibilityLabel="Satıcıyla konuş" onPress={() => router.push({ pathname: '/conversation/[id]', params: { id: listing.sellerId, listingId: listing.id } })} style={styles.permissionConversation}><Text style={styles.permissionConversationText}>SATICIYLA KONUŞ</Text></Pressable>
+            </> : <>
+              <Pressable accessibilityLabel="Ekspertizi başlat" disabled={isStarting || player.balance < fee || permission === undefined} onPress={startInspection} style={[styles.startButton, (isStarting || player.balance < fee || permission === undefined) && styles.disabled]}><Text style={styles.startButtonText}>{isStarting ? 'Başlatılıyor…' : 'Ekspertizi Başlat'}</Text></Pressable>
+              <Text style={styles.finePrint}>Rapor tamamlandığında ücret bakiyenden bir kez düşer ve 25 XP kazanırsın.</Text>
+            </>}
           </>
         ) : (
           <>
@@ -216,7 +244,8 @@ export default function InspectionScreen() {
               <Metric label={roadVehicle ? 'Kaporta' : 'Gövde'} value={report.condition.bodyPercent} />
             </View>
             <View style={styles.reportTable}>
-              <InfoRow label="Hasar kaydı" value={report.condition.damageRecord ? formatPrice(report.condition.damageRecord) : 'Kayıt yok'} alert={report.condition.damageRecord > 0} />
+              {report.condition.permanentHistory && <InfoRow label="Kalıcı geçmiş" value={permanentHistoryText(report.condition.permanentHistory)} alert={report.condition.permanentHistory.hasTotalLossHistory} />}
+              <InfoRow label="Hasar kaydı" value={report.condition.damageRecordKnown === false ? 'Bilinmiyor' : report.condition.damageRecord ? formatPrice(report.condition.damageRecord) : 'Kayıt yok'} alert={report.condition.damageRecordKnown !== false && report.condition.damageRecord > 0} />
               <InfoRow label="Airbag durumu" value={airbagLabel(report.condition.airbagStatus as 'original' | 'deployed' | 'repaired')} alert={report.condition.airbagStatus !== 'original'} />
               <InfoRow label="Kilometre" value={report.condition.mileageVerified ? 'Doğrulandı' : 'Doğrulanamadı'} alert={!report.condition.mileageVerified} />
             </View>
@@ -233,7 +262,7 @@ export default function InspectionScreen() {
           </>
         )}
       </ScrollView>
-    </View>
+    </ScreenSafeArea>
   );
 }
 
@@ -277,6 +306,8 @@ const styles = StyleSheet.create({
   startButton: { height: 50, marginTop: spacing.lg, backgroundColor: colors.brandBlue, alignItems: 'center', justifyContent: 'center' },
   disabled: { opacity: 0.4 },
   startButtonText: { color: colors.surface, fontSize: 12, fontWeight: '700' },
+  permissionConversation: { minHeight: 44, marginTop: spacing.sm, borderWidth: 1, borderColor: colors.brandBlue, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
+  permissionConversationText: { color: colors.brandBlue, fontSize: 11, fontWeight: '800' },
   finePrint: { color: colors.muted, fontSize: 8, textAlign: 'center', marginTop: spacing.sm },
   reportHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: spacing.sm, padding: spacing.lg, borderTopWidth: 3, borderTopColor: colors.success, backgroundColor: colors.surface },
   reportEyebrow: { color: colors.muted, fontSize: 8, fontWeight: '700', letterSpacing: 0.8 },

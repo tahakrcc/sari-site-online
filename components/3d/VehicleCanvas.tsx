@@ -1,3 +1,4 @@
+import type { GalleryBuildingState } from '@/shared/galleryBuilding';
 import { Component, ReactNode, Suspense, forwardRef, useEffect, useRef } from 'react';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 import { Platform, View, StyleSheet } from 'react-native';
@@ -24,6 +25,7 @@ type Props = {
   style?: any;
   plateText?: string; // artık kullanılmıyor
   galleryName?: string;
+  galleryBuildingState?: GalleryBuildingState;
   galleryMonogram?: string;
   galleryTier?: 1 | 2 | 3;
   galleryCustomizationIds?: string[];
@@ -120,20 +122,22 @@ function FirstModelFrame({ onReady }: { onReady?: () => void }) {
   return null;
 }
 
-export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, model3dSlug, autoRotate = true, style, galleryName, galleryMonogram, galleryTier = 1, galleryCustomizationIds = [], backgroundColor, transparent = false, cameraPosition, controls = true, environmentPreset = 'city', preserveDrawingBuffer = false, onInteractionStart, onInteractionEnd, onReady, onError, quality = 'medium', condition = 100, studioScene = 'neutral' }, ref) => {
+export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, model3dSlug, autoRotate = true, style, galleryName, galleryBuildingState, galleryMonogram, galleryTier = 1, galleryCustomizationIds = [], backgroundColor, cameraPosition, controls = true, preserveDrawingBuffer = false, onInteractionStart, onInteractionEnd, onReady, onError, quality = 'medium', condition = 100, studioScene = 'neutral' }, ref) => {
   const isFocused = useIsFocused();
   // Galeri binası gösterildiğinde araç+kamera rig'ini öne (açık cepheye, +Z) kaydır ki
   // araç showroom'un içinde kalmasın; kullanıcı arkasını da çekebilsin (kamera içeri girmesin).
-  const galleryForward = galleryName ? 5 : 0;
+  const showsGalleryBuilding = Boolean(galleryName && studioScene !== 'gallery-studio');
+  const galleryForward = showsGalleryBuilding ? 5 : 0;
   const baseCam = cameraPosition ?? [-5, 3, 6];
   const camPos: [number, number, number] = [baseCam[0], baseCam[1], baseCam[2] + galleryForward];
   const orbitTarget: [number, number, number] = [0, 0, galleryForward];
   const animates = isFocused && controls && autoRotate;
-  const hasStudioOrbitLimits = studioScene === 'white' || studioScene === 'showroom' || studioScene === 'repair';
+  const hasStudioOrbitLimits = studioScene === 'white' || studioScene === 'showroom' || studioScene === 'gallery-studio' || studioScene === 'repair';
 
   // 3D model kaynağı — Convex storage'dan (Canvas dışında çözülür).
   const slug = model3dSlug ?? vehicleModelSlug(brand, model);
-  const source = useVehicleModelSource(slug);
+  // Native only displays a placeholder; do not download or retain an unused model.
+  const source = useVehicleModelSource(Platform.OS === 'web' ? slug : undefined);
 
   const qualityProfile = quality === 'high'
     ? { dpr: [1, 1.75] as [number, number], shadowResolution: 512, shadowBlur: 2 }
@@ -141,7 +145,7 @@ export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, 
       ? { dpr: 1, shadowResolution: 128, shadowBlur: 1.5 }
       : { dpr: [1, 1.35] as [number, number], shadowResolution: 256, shadowBlur: 1.8 };
 
-  const effectiveBg = backgroundColor || (studioScene === 'white' ? '#FFFFFF' : studioScene === 'road' ? '#9DAAB5' : studioScene === 'showroom' ? '#161A1F' : studioScene === 'repair' ? '#11161B' : '#E9EBEE');
+  const effectiveBg = backgroundColor || (studioScene === 'white' ? '#FFFFFF' : studioScene === 'gallery-studio' ? '#08090B' : studioScene === 'road' ? '#9DAAB5' : studioScene === 'showroom' ? '#161A1F' : studioScene === 'repair' ? '#11161B' : '#E9EBEE');
 
   // 3D (expo-gl/three) native release build'inde JS-fatal çökmeye yol açıyor
   // (bkz. memory: 3d-expo-gl-release-crash). Native'de 3D render EDİLMEZ; statik
@@ -165,19 +169,19 @@ export const VehicleCanvas = forwardRef<View, Props>(({ category, brand, model, 
         <directionalLight position={[-10, 8, -6]} intensity={0.6} />
 
         <Suspense fallback={null}>
-          {galleryName && <GalleryBuilding name={galleryName} monogram={galleryMonogram} tier={galleryTier} customizationIds={galleryCustomizationIds} />}
+          {showsGalleryBuilding && galleryName && <GalleryBuilding buildingState={galleryBuildingState} name={galleryName} monogram={galleryMonogram} tier={galleryTier} customizationIds={galleryCustomizationIds} />}
 
           {/* Galeri binası arka planı gösteriliyorsa aracı da galerideki gibi cepheye döndür
               (yan durmasın, düz/öne dönük dursun) ve öne kaydır. */}
           {source ? (
-            <group position={[0, 0, galleryForward]}>
-              <VehicleModel source={source} category={category} headingOffset={vehicleModelYaw(slug) + (galleryName ? GALLERY_CAR_HEADING : 0)} condition={condition} />
+            <group position={[0, studioScene === 'gallery-studio' ? 0.12 : 0, galleryForward]}>
+              <VehicleModel source={source} category={category} headingOffset={vehicleModelYaw(slug) + (showsGalleryBuilding ? GALLERY_CAR_HEADING : 0)} condition={condition} />
               <FirstModelFrame key={source} onReady={onReady} />
             </group>
           ) : null}
           {/* Prosedürel stüdyo ortamı — HDR indirmez (environmentPreset yön uyumu için
               kabul edilir ama artık ağ isteği yapmaz). */}
-          <StudioEnvironment resolution={quality === 'low' ? 128 : 256} scene={studioScene} />
+          {!showsGalleryBuilding && <StudioEnvironment resolution={quality === 'low' ? 128 : 256} scene={studioScene} galleryName={galleryName} />}
           {/* ContactShadows (render-to-texture) expo-gl release'de çökmeye katkı
               veriyordu; kaldırıldı. Zemin gölgesi yerine sade fill ışık yeterli. */}
         </Suspense>

@@ -2,7 +2,7 @@ export type TradeOfferStatus = 'pending' | 'countered' | 'accepted' | 'rejected'
 
 export type TradeOfferEvent = {
   id: string;
-  type: 'offer' | 'counter' | 'accepted' | 'rejected' | 'cancelled' | 'expired';
+  type: 'offer' | 'counter' | 'counter_withdrawn' | 'accepted' | 'rejected' | 'cancelled' | 'expired';
   actorName: string;
   cashAmount?: number;
   createdAt: string;
@@ -24,6 +24,9 @@ export type TradeOffer = {
   offeredVehicleScrapHistory: boolean;
   offeredVehiclePhotoUrl?: string;
   targetVehiclePhotoUrl?: string;
+  otherAvatar?: string;
+  otherFrame?: string;
+  otherBadge?: string;
   cashAmount: number;
   counterCashAmount?: number;
   feeEstimate: number;

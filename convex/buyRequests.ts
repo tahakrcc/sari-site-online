@@ -1,6 +1,7 @@
+import { mutation, internalMutation } from './functions';
 import { v } from 'convex/values';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
-import { mutation, query, internalMutation } from './_generated/server';
+import { query } from './_generated/server';
 import { internal } from './_generated/api';
 import { Doc } from './_generated/dataModel';
 import { requirePlayer, currentPlayer } from './lib/players';
@@ -64,11 +65,12 @@ function toClient(r: Doc<'buyRequests'>) {
 
 // Bir aracın bir alım talebinin kriterlerine uyup uymadığını kontrol eder.
 export function vehicleMatchesRequest(vehicle: Doc<'vehicles'>, r: Doc<'buyRequests'>): boolean {
-  if (r.brand && vehicle.brand.toLocaleLowerCase('tr-TR') !== r.brand.toLocaleLowerCase('tr-TR')) return false;
-  if (r.model && vehicle.model.toLocaleLowerCase('tr-TR') !== r.model.toLocaleLowerCase('tr-TR')) return false;
+  const normalizeName = (name: string) => name.trim().normalize('NFC').toLocaleLowerCase('tr-TR');
+  if (r.brand && normalizeName(vehicle.brand) !== normalizeName(r.brand)) return false;
+  if (r.model && normalizeName(vehicle.model) !== normalizeName(r.model)) return false;
   if (r.minYear && vehicle.year < r.minYear) return false;
   if (r.maxYear && vehicle.year > r.maxYear) return false;
-  if (r.maxMileage && vehicle.mileage > r.maxMileage) return false;
+  if (r.maxMileage !== undefined && vehicle.mileage > r.maxMileage) return false;
   return true;
 }
 
@@ -91,7 +93,7 @@ export const create = mutation({
     assertAmount(args.maxPrice, 'Bütçe');
     assertBuyRequestCriteria(args);
     const now = Date.now();
-    return ctx.db.insert('buyRequests', {
+    const requestId = await ctx.db.insert('buyRequests', {
       galleryOwnerId: player._id,
       galleryName: player.gallery.name,
       brand: args.brand?.trim() || undefined,
@@ -105,6 +107,8 @@ export const create = mutation({
       expiresAt: now + REQUEST_TTL,
       createdAt: now,
     });
+    await ctx.scheduler.runAt(now + REQUEST_TTL, internal.buyRequests.expireOne, { requestId });
+    return requestId;
   },
 });
 
@@ -218,5 +222,22 @@ export const expireDue = internalMutation({
       });
     }
     return { processed: page.page.length, closed, isDone: page.isDone };
+  },
+});
+
+// Close at the actual deadline; the paged cron remains a fallback for older rows.
+export const expireOne = internalMutation({
+  args: { requestId: v.id('buyRequests') },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const request = await ctx.db.get(args.requestId);
+    if (!request || request.status !== 'active') return null;
+    const expiresAt = buyRequestExpiry(request);
+    if (expiresAt > Date.now()) {
+      await ctx.scheduler.runAt(expiresAt, internal.buyRequests.expireOne, args);
+    } else {
+      await ctx.db.patch(request._id, { status: 'closed' });
+    }
+    return null;
   },
 });

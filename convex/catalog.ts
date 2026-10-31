@@ -1,8 +1,11 @@
+import { mutation } from './functions';
 import { v } from 'convex/values';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
-import { mutation, query, MutationCtx, QueryCtx } from './_generated/server';
+import { query, MutationCtx, QueryCtx } from './_generated/server';
 import { requireAdmin, recordAdminAction } from './lib/admin';
 import { CATALOG_SEED } from './lib/catalogSeed';
+import { catalogSearchText } from './lib/catalogSearch';
+import { retainVersion } from './lib/vehicleModelRetention';
 import { consumeAdminImages } from './uploadSecurity';
 
 async function assertAdmin(ctx: MutationCtx | QueryCtx) {
@@ -14,7 +17,7 @@ const BODY_TYPES = new Set([
   'Sedan', 'Hatchback', 'SUV', 'Pickup', 'Coupe', 'Station', 'Station Wagon',
   'Elektrikli Sedan', 'Elektrikli SUV', 'Naked', 'Sport', 'Touring', 'Day Cruiser',
   'Motoryat', 'RIB', 'Arazi ATV', 'Sport UTV', 'İş UTV', 'Motokaravan', 'Çekme Karavan',
-  'Motosiklet', 'Tekne', 'ATV', 'UTV', 'Karavan', 'Klasik', 'Ticari',
+  'Motosiklet', 'Tekne', 'ATV', 'UTV', 'Karavan', 'Klasik', 'Ticari', 'Golf Arabası',
 ]);
 const FUELS = new Set(['Benzin', 'Dizel', 'Hibrit', 'Elektrik']);
 const TRANSMISSIONS = new Set(['Otomatik', 'Manuel']);
@@ -44,6 +47,19 @@ const catalogPhotoItemValidator = v.object({
   model: v.string(),
   model3d: v.string(),
   photoCount: v.number(),
+});
+
+// Yönetim filtreleri için yalnızca gerekli alanlar; fotoğraf ve 3D dosya okumaz.
+export const listSelectionPaged = query({
+  args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(v.object({
+    id: v.id('vehicleCatalog'), brand: v.string(), model: v.string(), category: v.string(),
+  })),
+  handler: async (ctx, args) => {
+    await assertAdmin(ctx);
+    const result = await ctx.db.query('vehicleCatalog').withIndex('by_brand_and_model').paginate(args.paginationOpts);
+    return { ...result, page: result.page.map(row => ({ id: row._id, brand: row.brand, model: row.model, category: row.category })) };
+  },
 });
 
 // Admin katalog listesi (marka+model+3D+temel özellikler). Katalog büyüdükçe
@@ -271,6 +287,13 @@ export const addModel = mutation({
     const duplicate = indexedDuplicate ?? legacyDuplicate ?? null;
     if (duplicate && duplicate._id !== args.id) throw new Error('Bu marka/model katalogda zaten kayıtlı.');
     const existing = args.id ? await ctx.db.get(args.id) : duplicate;
+    if (existing && existing.model3d !== model3d) {
+      const albumEntries = await Promise.all(['road-expansion', 'road-v2'].map(volumeId =>
+        ctx.db.query('vehicleAlbumEntries')
+          .withIndex('by_volumeId_and_modelKey', q => q.eq('volumeId', volumeId as 'road-expansion' | 'road-v2').eq('modelKey', existing.model3d))
+          .first()));
+      if (albumEntries.some(Boolean)) throw new Error('Albümde kazanılmış modelin 3D anahtarı değiştirilemez.');
+    }
     const fields = {
       brand,
       model,
@@ -281,6 +304,7 @@ export const addModel = mutation({
       defaultTransmission: args.defaultTransmission,
       baseMarketValue: args.baseMarketValue,
       normalizedKey: key,
+      searchText: catalogSearchText(brand, model),
       updatedAt: Date.now(),
     };
     if (existing) {
@@ -288,7 +312,7 @@ export const addModel = mutation({
       await recordAdminAction(ctx, admin, { action: 'catalog_model_update', detail: `${brand} ${model} · ${model3d}` });
       return existing._id;
     }
-    const id = await ctx.db.insert('vehicleCatalog', { ...fields, createdAt: Date.now() });
+    const id = await ctx.db.insert('vehicleCatalog', { ...fields, albumVolume: 'road-v2', createdAt: Date.now() });
     await recordAdminAction(ctx, admin, { action: 'catalog_model_create', detail: `${brand} ${model} · ${model3d}` });
     return id;
   },
@@ -301,26 +325,31 @@ export const removeModel = mutation({
     const admin = await assertAdmin(ctx);
     const row = await ctx.db.get(id);
     if (!row) return { removed: false, modelFileRemoved: false };
+    const albumEntries = await Promise.all(['road-expansion', 'road-v2'].map(volumeId =>
+      ctx.db.query('vehicleAlbumEntries')
+        .withIndex('by_volumeId_and_modelKey', q => q.eq('volumeId', volumeId as 'road-expansion' | 'road-v2').eq('modelKey', row.model3d))
+        .first()));
+    if (albumEntries.some(Boolean)) throw new Error('Albümde kazanılmış model katalogdan silinemez.');
     for (const photo of row.photos ?? []) await ctx.storage.delete(photo).catch(() => undefined);
     await ctx.db.delete(id);
     const otherCatalogUse = await ctx.db.query('vehicleCatalog').withIndex('by_model3d', (q) => q.eq('model3d', row.model3d)).first();
     const vehicleUse = await ctx.db.query('vehicles').withIndex('by_model3d', (q) => q.eq('model3d', row.model3d)).first();
     const listingUse = await ctx.db.query('listings').withIndex('by_model3d', (q) => q.eq('model3d', row.model3d)).first();
-    let modelFileRemoved = false;
     if (!otherCatalogUse && !vehicleUse && !listingUse) {
       const modelFile = await ctx.db.query('vehicleModels').withIndex('by_slug', (q) => q.eq('slug', row.model3d)).unique();
       if (modelFile) {
-        await ctx.storage.delete(modelFile.storageId).catch(() => undefined);
+        // Quiz sessions/packs can still reference this immutable storage ID.
+        await retainVersion(ctx, modelFile);
         await ctx.db.delete(modelFile._id);
-        modelFileRemoved = true;
+        // Binding removed; physical file retained for old sessions.
       }
     }
-    await recordAdminAction(ctx, admin, { action: 'catalog_model_remove', detail: `${row.brand} ${row.model} · 3D ${modelFileRemoved ? 'silindi' : 'kullanımda tutuldu'}` });
-    return { removed: true, modelFileRemoved };
+    await recordAdminAction(ctx, admin, { action: 'catalog_model_remove', detail: `${row.brand} ${row.model} · 3D dosyası korundu` });
+    return { removed: true, modelFileRemoved: false };
   },
 });
 
-// Mevcut statik katalogu (data/catalog'un 48 modeli) vehicleCatalog tablosuna aktarır.
+// Mevcut statik katalogu vehicleCatalog tablosuna aktarır.
 // Idempotent: aynı marka+model varsa atlanır. 3D'leri zaten vehicleModels'te kayıtlı.
 export const importDefaults = mutation({
   args: {},
@@ -338,6 +367,7 @@ export const importDefaults = mutation({
         brand: s.brand,
         model: s.model,
         normalizedKey: normalizedKey(s.brand, s.model),
+        searchText: catalogSearchText(s.brand, s.model),
         model3d: s.model3d,
         category: s.category,
         bodyType: s.bodyType,

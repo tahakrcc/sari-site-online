@@ -1,6 +1,7 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from "@/lib/navigation";
 import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, SectionList, StyleSheet, View } from "react-native";
 import { LocalizedAlert as Alert } from "@/lib/localizedAlert";
 import { LocalizedText as Text } from "@/components/ui/LocalizedText";
 
@@ -16,6 +17,7 @@ import {
   useMyGalleryDeals,
 } from "@/hooks/api";
 import { notifyActionError } from "@/lib/errors";
+import { assertGalleryDealNotExpired } from '@/lib/galleryDealOutcome';
 
 const statusLabel: Record<string, string> = {
   pending: "Bekliyor",
@@ -34,7 +36,7 @@ export default function GalleryDealsScreen() {
   const incoming = incomingState.items;
   const mine = mineState.items;
   const myRequests = requestState.items;
-  const { respondToGalleryDeal: respond } = useGalleryDealMutations();
+  const { respondToGalleryDeal: respond, resendExpiredConsignment } = useGalleryDealMutations();
   const { closeBuyRequest: closeRequest } = useBuyRequestMutations();
 
   const [counterFor, setCounterFor] = useState<string | null>(null);
@@ -47,7 +49,8 @@ export default function GalleryDealsScreen() {
     if (busyKey) return;
     setBusyKey(`deal-${dealId}`);
     try {
-      await respond({ dealId: dealId as any, action });
+      const outcome = await respond({ dealId: dealId as any, action });
+      if (outcome === 'expired') Alert.alert('Teklifin süresi doldu', 'Araç serbest bırakıldı ve ücret kesilmedi. İstersen teklifi yeniden gönderebilirsin.');
     } catch (error) {
       notifyActionError("Anlaşma işlemi başarısız", error);
     } finally {
@@ -58,7 +61,7 @@ export default function GalleryDealsScreen() {
   const confirmPlayerCancellation = (deal: any) => {
     const fee = deal.cancellationFee ?? 0;
     const message = fee > 0
-      ? `${formatPrice(fee)} tutarına kadar iptal komisyonu bakiyenden galeriye aktarılacak. Bakiye yetersiz olsa da anlaşma güvenle kapatılacak.`
+      ? `${formatPrice(fee)} iptal komisyonu bakiyenden galeriye aktarılacak. Kullanılabilir bakiyen yetersizse iptal gerçekleşmez.`
       : "Bu anlaşma ücret kesilmeden iptal edilecek.";
     Alert.alert("Anlaşmayı iptal et", message, [
       { text: "Vazgeç", style: "cancel" },
@@ -82,23 +85,92 @@ export default function GalleryDealsScreen() {
     }
   };
 
+  const resend = async (dealId: (typeof mine)[number]['id']) => {
+    if (busyKey) return;
+    setBusyKey(`deal-${dealId}`);
+    try {
+      const newId = await resendExpiredConsignment({ dealId });
+      router.push(`/gallery/deal/${newId}`);
+    } catch (error) {
+      notifyActionError('Teklif yeniden gönderilemedi', error);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const pendingIncoming = incoming.filter(
     (d: any) => d.status === "pending" || d.status === "countered",
   );
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader
         title="Galeri Paneli"
         compact
         onBack={() => router.back()}
       />
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.h}>Gelen Teklifler · {pendingIncoming.length}</Text>
-        {pendingIncoming.length === 0 ? (
-          <Empty text="Bekleyen teklif yok." />
-        ) : (
-          pendingIncoming.map((d: any) => (
+      <SectionList<(typeof pendingIncoming)[number] | (typeof myRequests)[number] | (typeof mine)[number], { key: string }>
+        sections={[
+          { key: 'incoming', data: pendingIncoming },
+          { key: 'requests', data: myRequests },
+          { key: 'mine', data: mine },
+        ]}
+        keyExtractor={item => item.id}
+        initialNumToRender={8} maxToRenderPerBatch={8} windowSize={5}
+        stickySectionHeadersEnabled={false}
+        contentContainerStyle={styles.content}
+        renderSectionHeader={({ section }) => section.key === 'incoming' ? <Text style={styles.h}>Gelen Teklifler · {pendingIncoming.length}</Text> : section.key === 'requests' ? (
+        <View style={styles.hRow}>
+          <Text style={styles.h}>Alım Taleplerim</Text>
+          <Pressable
+            accessibilityLabel="Yeni alım talebi oluştur"
+            onPress={() => router.push("/buy-request/new")}
+          >
+            <Text style={styles.action}>+ Yeni</Text>
+          </Pressable>
+        </View>
+) : <Text style={styles.h}>Gönderdiğim Teklifler</Text>}
+        renderSectionFooter={({ section }) => section.data.length ? null : <Empty text={section.key === 'incoming' ? 'Bekleyen teklif yok.' : section.key === 'requests' ? 'Aktif alım talebiniz yok. + Yeni ile araç ara.' : 'Gönderdiğiniz teklif yok.'} />}
+        renderItem={({ item, section }) => {
+          if (section.key === 'requests') { const r = item as (typeof myRequests)[number]; return (
+
+            <View key={r.id} style={styles.card}>
+              <View style={styles.cardTop}>
+                <Text style={styles.cardTitle}>
+                  {[r.brand, r.model].filter(Boolean).join(" ") || "Her araç"}
+                </Text>
+                <Text
+                  style={[
+                    styles.badge,
+                    r.status !== "active" && styles.badgeMuted,
+                  ]}
+                >
+                  {r.status === "active" ? "Aktif" : "Kapalı"}
+                </Text>
+              </View>
+              <Text style={styles.price}>Bütçe: {formatPrice(r.maxPrice)}</Text>
+              {r.note ? <Text style={styles.note}>{r.note}</Text> : null}
+              {r.status === "active" ? (
+                <Pressable
+                  disabled={Boolean(busyKey)}
+                  accessibilityLabel="Talebi kapat"
+                  onPress={() => close(r.id)}
+                  style={[
+                    styles.btn,
+                    styles.reject,
+                    { alignSelf: "flex-start", marginTop: spacing.sm },
+                    busyKey && styles.actionsBusy,
+                  ]}
+                >
+                  <Text style={styles.rejectText}>
+                    {busyKey === `request-${r.id}` ? "Kapatılıyor…" : "Kapat"}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>); }
+          const d = item as (typeof mine)[number];
+          if (section.key === 'incoming') return (
+
             <View key={d.id} style={styles.card}>
               <View style={styles.cardTop}>
                 <Text style={styles.cardTitle}>
@@ -114,7 +186,7 @@ export default function GalleryDealsScreen() {
               </Pressable>
               <Text style={styles.price}>
                 {formatPrice(
-                  d.status === "countered" ? d.counterPrice : d.price,
+                  d.status === "countered" ? (d.counterPrice ?? d.price) : d.price,
                 )}
                 {d.mode === "consignment" && d.commissionRate
                   ? ` · %${Math.round((d.counterCommissionRate ?? d.commissionRate) * 100)} komisyon`
@@ -152,65 +224,9 @@ export default function GalleryDealsScreen() {
                   Karşı teklif gönderildi · satıcı yanıtı bekleniyor
                 </Text>
               )}
-            </View>
-          ))
-        )}
+            </View>);
+          return (
 
-        <View style={styles.hRow}>
-          <Text style={styles.h}>Alım Taleplerim</Text>
-          <Pressable
-            accessibilityLabel="Yeni alım talebi oluştur"
-            onPress={() => router.push("/buy-request/new")}
-          >
-            <Text style={styles.action}>+ Yeni</Text>
-          </Pressable>
-        </View>
-        {myRequests.length === 0 ? (
-          <Empty text="Aktif alım talebiniz yok. + Yeni ile araç ara." />
-        ) : (
-          myRequests.map((r: any) => (
-            <View key={r.id} style={styles.card}>
-              <View style={styles.cardTop}>
-                <Text style={styles.cardTitle}>
-                  {[r.brand, r.model].filter(Boolean).join(" ") || "Her araç"}
-                </Text>
-                <Text
-                  style={[
-                    styles.badge,
-                    r.status !== "active" && styles.badgeMuted,
-                  ]}
-                >
-                  {r.status === "active" ? "Aktif" : "Kapalı"}
-                </Text>
-              </View>
-              <Text style={styles.price}>Bütçe: {formatPrice(r.maxPrice)}</Text>
-              {r.note ? <Text style={styles.note}>{r.note}</Text> : null}
-              {r.status === "active" ? (
-                <Pressable
-                  disabled={Boolean(busyKey)}
-                  accessibilityLabel="Talebi kapat"
-                  onPress={() => close(r.id)}
-                  style={[
-                    styles.btn,
-                    styles.reject,
-                    { alignSelf: "flex-start", marginTop: spacing.sm },
-                    busyKey && styles.actionsBusy,
-                  ]}
-                >
-                  <Text style={styles.rejectText}>
-                    {busyKey === `request-${r.id}` ? "Kapatılıyor…" : "Kapat"}
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-          ))
-        )}
-
-        <Text style={styles.h}>Gönderdiğim Teklifler</Text>
-        {mine.length === 0 ? (
-          <Empty text="Gönderdiğiniz teklif yok." />
-        ) : (
-          mine.map((d: any) => (
             <View key={d.id} style={styles.card}>
               <View style={styles.cardTop}>
                 <Text style={styles.cardTitle}>
@@ -229,7 +245,7 @@ export default function GalleryDealsScreen() {
               </View>
               <Text style={styles.price}>
                 {formatPrice(
-                  d.status === "countered" ? d.counterPrice : d.price,
+                  d.status === "countered" ? (d.counterPrice ?? d.price) : d.price,
                 )}
               </Text>
               {(d.status === "pending" || d.status === "countered") &&
@@ -278,11 +294,20 @@ export default function GalleryDealsScreen() {
                 >
                   <Text style={styles.rejectText}>İptal</Text>
                 </Pressable>
+              ) : d.status === 'expired' && d.mode === 'consignment' && d.initiatedBy === 'seller' ? (
+                <Pressable
+                  disabled={Boolean(busyKey)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Ben hazırım, tekrar gönder"
+                  onPress={() => void resend(d.id)}
+                  style={[styles.btn, styles.resend, busyKey && styles.actionsBusy]}
+                >
+                  <Text style={styles.acceptText}>{busyKey === `deal-${d.id}` ? 'Gönderiliyor…' : 'Ben hazırım, tekrar gönder'}</Text>
+                </Pressable>
               ) : null}
-            </View>
-          ))
-        )}
-        {incomingState.canLoadMore || mineState.canLoadMore || requestState.canLoadMore ? (
+            </View>);
+        }}
+        ListFooterComponent={incomingState.canLoadMore || mineState.canLoadMore || requestState.canLoadMore ? (
           <Pressable
             accessibilityLabel="Daha fazla galeri işlemi yükle"
             onPress={() => {
@@ -295,7 +320,7 @@ export default function GalleryDealsScreen() {
             <Text style={styles.counterText}>Daha Fazla Yükle</Text>
           </Pressable>
         ) : null}
-      </ScrollView>
+      />
 
       <AmountDialog
         visible={counterFor !== null}
@@ -304,15 +329,17 @@ export default function GalleryDealsScreen() {
         cta="Karşı Teklif Ver"
         onClose={() => setCounterFor(null)}
         onSubmit={async (amount) => {
-          if (counterFor)
-            await respond({
+          if (counterFor) {
+            const outcome = await respond({
               dealId: counterFor as any,
               action: "counter",
               counterPrice: amount,
             });
+            assertGalleryDealNotExpired(outcome);
+          }
         }}
       />
-    </View>
+    </ScreenSafeArea>
   );
 }
 
@@ -380,6 +407,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   accept: { flex: 1, backgroundColor: colors.success },
+  resend: { alignSelf: 'flex-start', marginTop: spacing.sm, backgroundColor: colors.brandBlue },
   acceptText: { color: colors.surface, fontSize: 10, fontWeight: "900" },
   counter: { flex: 1, borderWidth: 1, borderColor: colors.brandBlue },
   counterText: { color: colors.brandBlue, fontSize: 10, fontWeight: "900" },

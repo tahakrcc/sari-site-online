@@ -1,14 +1,23 @@
+import { readGalleryHistory } from './lib/galleryHistory';
+import { mutation } from './functions';
+import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
+import { normalizeSearchText } from '../shared/search';
+import { availabilityEligibility } from './lib/vehicleAvailability';
+import { blockedPlayerIds } from './lib/blocks';
+import { boundedMarketPagination } from './lib/marketPagination';
+import { activeListingCountsFor } from './listings';
+import { galleryCapacities } from '../shared/galleryUpgrades';
+import { galleryProgression } from '../shared/galleryProgression';
 import { v } from 'convex/values';
 
-import { mutation, query } from './_generated/server';
-import { vehicleMatchesRequest } from './buyRequests';
+import { query } from './_generated/server';
+import { buyRequestExpiry, vehicleMatchesRequest } from './buyRequests';
 import { checkRateLimit } from './lib/rateLimit';
 import { currentPlayer, requirePlayer } from './lib/players';
 import {
-  activeConsignmentLimit,
   galleryTier,
+  galleryProgressionValidator,
   galleryTrustScore,
-  inventorySlots,
   maxCommissionRate,
   showcaseSlots,
 } from './lib/gallery';
@@ -17,27 +26,29 @@ import { enqueuePriceDropFanout } from './lib/notificationFanout';
 import { adjustGalleryInspectionSharedStats } from './lib/metrics';
 import { insertNotification } from './lib/commonCounters';
 import { galleryInventoryCapacity } from './lib/trade';
+import { requireShareableInspection } from './lib/inspection';
 
 const DAY = 24 * 60 * 60 * 1000;
 const DASHBOARD_LIMITS = {
   activeListings: 120,
-  deals: 250,
   requests: 100,
-  offers: 250,
-  transactions: 200,
-  saleDetails: 40,
+  transactions: 5,
+  saleDetails: 5,
   favoritesPerListing: 500,
   marketVehicles: 250,
 } as const;
 
 const galleryOverviewValidator = v.union(v.null(), v.object({
+  historyMetricsReady: v.boolean(),
   gallery: v.object({
     name: v.string(), announcement: v.optional(v.string()), tier: v.number(), verified: v.boolean(), trustScore: v.number(),
+    progression: v.optional(galleryProgressionValidator),
     specialties: v.array(v.object({ brand: v.string(), sales: v.number(), unlocked: v.boolean() })),
     milestones: v.array(v.object({ target: v.number(), unlocked: v.boolean() })),
   }),
   capacity: v.object({
     inventory: v.object({ used: v.number(), limit: v.number() }),
+    listings: v.object({ used: v.number(), limit: v.number() }),
     consignment: v.object({ used: v.number(), limit: v.number() }),
     showcase: v.object({ used: v.number(), limit: v.number() }),
     maxCommissionRate: v.number(),
@@ -60,28 +71,34 @@ const galleryOverviewValidator = v.union(v.null(), v.object({
 
 export const overview = query({
   // refreshKey: istemci UTC gün-tazeleme anahtarı (7/30 gün pencereleri gün sınırında
-  // kayar; dakika-churn gereksiz). Opaque token; handler yok sayar.
-  args: { refreshKey: v.optional(v.string()) },
+  // kayar; dakika-churn gereksiz). YYYY-MM-DD günü hesaplama sınırıdır.
+  args: { refreshKey: v.optional(v.string()), includeCandidates: v.optional(v.boolean()) },
   returns: galleryOverviewValidator,
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
     const gallery = await currentPlayer(ctx);
     if (!gallery?.gallery) return null;
     const now = Date.now();
-    const [activeListings, inventory, deals, requests, offers, sellerTransactions, consignmentTransactions] = await Promise.all([
+    const [activeListings, inventory, requests, sellerTransactions, consignmentTransactions, historyState] = await Promise.all([
       ctx.db.query('listings').withIndex('by_seller_status', (q) => q.eq('sellerId', gallery._id).eq('status', 'active')).take(DASHBOARD_LIMITS.activeListings),
       galleryInventoryCapacity(ctx, gallery),
-      ctx.db.query('galleryDeals').withIndex('by_gallery_updatedAt', (q) => q.eq('galleryOwnerId', gallery._id)).order('desc').take(DASHBOARD_LIMITS.deals),
-      ctx.db.query('buyRequests').withIndex('by_gallery_createdAt', (q) => q.eq('galleryOwnerId', gallery._id)).order('desc').take(DASHBOARD_LIMITS.requests),
-      ctx.db.query('offers').withIndex('by_seller_updatedAt', (q) => q.eq('sellerId', gallery._id)).order('desc').take(DASHBOARD_LIMITS.offers),
+      ctx.db.query('buyRequests').withIndex('by_gallery_status_createdAt', (q) => q.eq('galleryOwnerId', gallery._id).eq('status', 'active')).order('desc').take(DASHBOARD_LIMITS.requests),
       ctx.db.query('transactions').withIndex('by_seller_completedAt', (q) => q.eq('sellerId', gallery._id)).order('desc').take(DASHBOARD_LIMITS.transactions),
       ctx.db.query('transactions').withIndex('by_gallery_completedAt', (q) => q.eq('galleryId', gallery._id)).order('desc').take(DASHBOARD_LIMITS.transactions),
+      ctx.db.query('galleryHistoryReady').withIndex('by_key', q => q.eq('key', 'v1')).unique(),
     ]);
     const transactions = [...new Map(
       [...sellerTransactions, ...consignmentTransactions].map((transaction) => [transaction._id, transaction]),
     ).values()].sort((a, b) => b.completedAt - a.completedAt);
     const activeConsignments = activeListings.filter((listing) => listing.consignedById);
-    const acceptedDeals = deals.filter((deal) => deal.status === 'accepted').length;
-    const cancelledDeals = deals.filter((deal) => deal.status === 'rejected' || deal.status === 'cancelled').length;
+    const historyMetricsReady = historyState !== null;
+    // The client refreshes the UTC date once per day. Include today and the
+    // preceding 6/29 calendar days; never label a truncated sample as a total.
+    const parsedDay = args.refreshKey && /^\d{4}-\d{2}-\d{2}$/.test(args.refreshKey)
+      ? Date.parse(`${args.refreshKey}T00:00:00Z`) : NaN;
+    const dayStart = Number.isFinite(parsedDay) ? parsedDay : Math.floor(now / DAY) * DAY;
+    const history = historyMetricsReady ? await readGalleryHistory(ctx, gallery._id, dayStart) : null;
+    const acceptedDeals = history?.acceptedDeals ?? 0;
+    const cancelledDeals = history?.cancelledDeals ?? 0;
     const inspectionShareRate = activeListings.length
       ? activeListings.filter((listing) => listing.inspectionShared).length / activeListings.length
       : 0;
@@ -97,35 +114,10 @@ export const overview = query({
     // Satış başlığı/markası ve ilan yayın zamanı işlem belgesinde denormalize
     // tutulur; artık satış başına araç+ilan belgesi tekrar okunmaz.
     const saleDetails = transactions.slice(0, DASHBOARD_LIMITS.saleDetails);
-    const saleDurations = saleDetails
-      .filter((transaction) => transaction.listingPublishedAt !== undefined)
-      .map((transaction) => Math.max(0, transaction.completedAt - transaction.listingPublishedAt!));
-    const averageSaleDays = saleDurations.length
-      ? saleDurations.reduce((sum, duration) => sum + duration, 0) / saleDurations.length / DAY
-      : 0;
-    const brandCounts = new Map<string, number>();
-    for (const transaction of saleDetails) {
-      if (transaction.vehicleBrand) brandCounts.set(transaction.vehicleBrand, (brandCounts.get(transaction.vehicleBrand) ?? 0) + 1);
-    }
-    const specialties = [...brandCounts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
-      .map(([brand, sales]) => ({ brand, sales, unlocked: sales >= 3 }));
-    const responseDurations = deals.flatMap((deal) => {
-      const response = deal.events.find((event) => event.type !== 'offer');
-      return response ? [Math.max(0, response.createdAt - deal.createdAt)] : [];
-    });
-    const averageResponseHours = responseDurations.length
-      ? responseDurations.reduce((sum, duration) => sum + duration, 0) / responseDurations.length / (60 * 60 * 1000)
-      : 0;
-    const sevenDays = transactions.filter((transaction) => transaction.completedAt >= now - 7 * DAY);
-    const thirtyDays = transactions.filter((transaction) => transaction.completedAt >= now - 30 * DAY);
-    const revenue = (items: typeof transactions) => items.reduce((sum, transaction) =>
-      sum + (transaction.galleryId === gallery._id ? transaction.commission ?? 0 : transaction.price), 0);
-    const decidedOffers = offers.filter((offer) => offer.status === 'accepted' || offer.status === 'rejected');
-    const conversionRate = decidedOffers.length
-      ? offers.filter((offer) => offer.status === 'accepted').length / decidedOffers.length
-      : 0;
+    const specialties = history?.specialties ?? [];
+    const averageSaleDays = history?.averageSaleDays ?? 0;
+    const averageResponseHours = history?.averageResponseHours ?? 0;
+    const conversionRate = history?.conversionRate ?? 0;
     // Favoriler artık listingStats.favoriteCount sayacından okunur; ilan başına
     // yüzlerce favori belgesi taranmaz.
     const engagement = await Promise.all(activeListings.map(async (listing) => {
@@ -134,18 +126,23 @@ export const overview = query({
     }));
     const engagementByListing = new Map(engagement);
 
-    const activeRequests = requests.filter((request) => request.status === 'active' && request.expiresAt > now);
-    const marketVehicles = await ctx.db.query('vehicles').take(DASHBOARD_LIMITS.marketVehicles);
+    const activeRequests = requests.filter((request) => request.status === 'active' && buyRequestExpiry(request) > now);
+    // Legacy clients retain the old preview; new clients load a selected request
+    // through candidatesPaged and never scan this shared pool.
+    const marketVehicles = args.includeCandidates !== false && activeRequests.length
+      ? await ctx.db.query('vehicles').take(DASHBOARD_LIMITS.marketVehicles)
+      : [];
     const matches = activeRequests.map((request) => {
-      const candidates = marketVehicles
-        .filter((vehicle) => vehicle.ownerId !== gallery._id && vehicleMatchesRequest(vehicle, request))
+      const matchingVehicles = marketVehicles
+        .filter((vehicle) => vehicle.ownerId !== gallery._id && vehicleMatchesRequest(vehicle, request));
+      const candidates = matchingVehicles
         .sort((a, b) => Math.abs(a.marketValue - request.maxPrice) - Math.abs(b.marketValue - request.maxPrice))
         .slice(0, 3);
       return {
         requestId: request._id,
         label: [request.brand, request.model].filter(Boolean).join(' ') || 'Tüm araçlar',
         maxPrice: request.maxPrice,
-        candidateCount: marketVehicles.filter((vehicle) => vehicle.ownerId !== gallery._id && vehicleMatchesRequest(vehicle, request)).length,
+        candidateCount: matchingVehicles.length,
         candidates: candidates.map((vehicle) => ({
           vehicleGameId: vehicle.gameId,
           title: `${vehicle.brand} ${vehicle.model} ${vehicle.trim}`,
@@ -155,45 +152,49 @@ export const overview = query({
       };
     });
 
+    const listingCounts = await activeListingCountsFor(ctx, gallery);
     return {
+      historyMetricsReady,
       gallery: {
         name: gallery.gallery.name,
         announcement: gallery.gallery.announcement,
-        tier: galleryTier(gallery.level),
-        verified: trustScore >= 80 && gallery.successfulSaleCount >= 5,
+        tier: galleryTier(gallery),
+        progression: galleryProgression(gallery),
+        verified: historyMetricsReady && trustScore >= 80 && gallery.successfulSaleCount >= 5,
         trustScore,
         specialties,
         milestones: [10, 50, 100].map((target) => ({ target, unlocked: gallery.successfulSaleCount >= target })),
       },
       capacity: {
-        // Kapasite yalnızca seviye/tier ile artar; parayla slot satın alma kaldırıldı.
+        // Kapasite galeri ticari gelişimiyle artar; eski kazanılmış haklar korunur.
         // Mevcut (eskiden satın alınmış) ek slotlar korunur.
         inventory: {
           used: inventory?.used ?? 0,
-          limit: inventory?.limit ?? inventorySlots(gallery.level) + (gallery.gallery.extraInventorySlots ?? 0),
+          limit: inventory?.limit ?? galleryCapacities(gallery).inventory,
         },
+        listings: { used: listingCounts.activeGalleryCount + listingCounts.activePersonalCount, limit: galleryCapacities(gallery).listings },
         consignment: {
           used: activeConsignments.length,
-          limit: activeConsignmentLimit(gallery.level) + (gallery.gallery.extraConsignmentSlots ?? 0),
+          limit: galleryCapacities(gallery).consignment,
         },
         showcase: {
           used: Math.min(gallery.showcaseVehicleIds.length, showcaseSlots(gallery.level)),
           limit: showcaseSlots(gallery.level),
         },
-        maxCommissionRate: maxCommissionRate(gallery.level),
+        maxCommissionRate: maxCommissionRate(gallery),
       },
       metrics: {
         activeListings: activeListings.length,
-        pendingDeals: deals.filter((deal) => deal.status === 'pending' || deal.status === 'countered').length,
+        pendingDeals: history?.pendingDeals ?? 0,
         activeBuyRequests: activeRequests.length,
         followerCount: gallery.followerCount,
         averageSaleDays,
         averageResponseHours,
         conversionRate,
         inspectionShareRate,
-        sevenDayRevenue: revenue(sevenDays),
-        thirtyDayRevenue: revenue(thirtyDays),
-        recentCommission: consignmentTransactions.reduce((sum, transaction) => sum + (transaction.commission ?? 0), 0),
+        sevenDayRevenue: history?.sevenDayRevenue ?? 0,
+        thirtyDayRevenue: history?.thirtyDayRevenue ?? 0,
+        recentCommission: history?.recentCommission ?? 0,
         totalViews: engagement.reduce((sum, [, value]) => sum + value.views, 0),
         totalFavorites: engagement.reduce((sum, [, value]) => sum + value.favorites, 0),
       },
@@ -218,6 +219,39 @@ export const overview = query({
         completedAt: transaction.completedAt,
       })),
     };
+  },
+});
+
+const matchCandidateValidator = v.object({
+  vehicleGameId: v.string(), title: v.string(), marketValue: v.number(), ownerName: v.string(),
+});
+
+export const candidatesPaged = query({
+  args: { requestId: v.id('buyRequests'), paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(matchCandidateValidator),
+  handler: async (ctx, args) => {
+    const gallery = await currentPlayer(ctx);
+    const empty = { page: [], isDone: true, continueCursor: '' };
+    if (!gallery?.gallery) return empty;
+    const request = await ctx.db.get(args.requestId);
+    const now = Date.now();
+    if (!request || request.galleryOwnerId !== gallery._id || request.status !== 'active' || buyRequestExpiry(request) <= now) return empty;
+    const search = normalizeSearchText([request.brand, request.model].filter(Boolean).join(' '));
+    const pagination = boundedMarketPagination(args.paginationOpts);
+    const result = search
+      ? await ctx.db.query('vehicles').withSearchIndex('search_market', q => q.search('searchText', search)
+          .eq('ownerType', 'player').eq('deletionArchiveState', undefined)).paginate(pagination)
+      : await ctx.db.query('vehicles').withIndex('by_ownerType_and_deletionArchiveState_and_marketValue', q => q
+          .eq('ownerType', 'player').eq('deletionArchiveState', undefined).lte('marketValue', request.maxPrice))
+          .order('desc').paginate(pagination);
+    const eligible = result.page.filter(vehicle => vehicle.ownerId !== gallery._id
+      && vehicle.marketValue <= request.maxPrice && vehicleMatchesRequest(vehicle, request)
+      && availabilityEligibility(vehicle, now) === 'eligible' && !vehicle.availability?.partsOnly && !vehicle.availability?.hasUnrepairedDamage);
+    const blocked = await blockedPlayerIds(ctx, gallery._id, eligible.map(v => v.ownerId));
+    return { ...result, page: eligible.filter(vehicle => !blocked.has(vehicle.ownerId)).map(vehicle => ({
+      vehicleGameId: vehicle.gameId, title: `${vehicle.brand} ${vehicle.model} ${vehicle.trim}`,
+      marketValue: vehicle.marketValue, ownerName: vehicle.ownerName,
+    })) };
   },
 });
 
@@ -262,7 +296,11 @@ export const bulkManageListings = mutation({
       const listing = await ctx.db.query('listings').withIndex('by_gameId', (q) => q.eq('gameId', gameId)).unique();
       if (!listing || listing.status !== 'active' || listing.sellerId !== gallery._id) continue;
       const nextPrice = percent === undefined ? listing.price : Math.max(1, Math.round(listing.price * (1 + percent / 100)));
+      if (listing.consignedById && nextPrice !== listing.price) {
+        throw new Error('Konsinye ilanların fiyatı toplu işlemle değiştirilemez; araç sahibinin açık onayı gerekir.');
+      }
       const nextInspectionShared = args.inspectionShared ?? Boolean(listing.inspectionShared);
+      if (args.inspectionShared === true) await requireShareableInspection(ctx, listing);
       if (nextInspectionShared !== Boolean(listing.inspectionShared)) {
         await adjustGalleryInspectionSharedStats(ctx, listing, nextInspectionShared);
       }

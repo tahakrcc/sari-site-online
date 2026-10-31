@@ -1,3 +1,4 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
@@ -30,7 +31,7 @@ export default function BlockedPlayersScreen() {
   };
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Engellenenler" compact onBack={() => router.back()} />
       {isLoading ? (
         <ScreenState kind="loading" title="Engellenenler yükleniyor" />
@@ -86,7 +87,7 @@ export default function BlockedPlayersScreen() {
           }
         />
       )}
-    </View>
+    </ScreenSafeArea>
   );
 }
 

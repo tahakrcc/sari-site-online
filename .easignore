@@ -35,6 +35,7 @@ graphify-out/
 site/
 docs/
 archive/
+/artifacts/
 .maestro/
 .vscode/
 .agents/
@@ -76,6 +77,9 @@ logo-sarı-araba-yeni.png
 *.pem
 *.mobileprovision
 .env*.local
+.env
+.env.*
+!.env.example
 backup-artifacts/
 *.convex-backup.zip
 *.convex-backup.manifest.json
@@ -86,3 +90,8 @@ backup-artifacts/
 web-build/
 *.tsbuildinfo
 .DS_Store
+
+# Yerel imzalama metadata ve tek seferlik yönetim/gönderim araçları
+/credentials.json
+/.admin-portal-password-hash.tmp
+/submit.exp

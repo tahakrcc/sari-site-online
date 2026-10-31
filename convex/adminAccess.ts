@@ -1,13 +1,15 @@
+import { internalMutation } from './functions';
 import { getAuthSessionId, getAuthUserId, invalidateSessions } from '@convex-dev/auth/server';
 import { v } from 'convex/values';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 
 import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { action, env, internalAction, internalMutation, internalQuery, query } from './_generated/server';
+import { action, env, internalAction, internalQuery, query } from './_generated/server';
 import { currentPlayer } from './lib/players';
 import { requireAdmin, requireOwner } from './lib/admin';
 import { isAdminRole } from '../shared/roles';
+import { syncDirectoryMembership } from './lib/metrics';
 
 const CODE_TTL_MS = 2 * 60 * 1000;
 export const ADMIN_WEB_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -405,6 +407,7 @@ export const commitFirstOwner = internalMutation({
       throw new Error('İlk owner daha önce provision edilmiş.');
     }
     await ctx.db.patch(target._id, { role: 'owner' });
+    await syncDirectoryMembership(ctx, target._id);
     await ctx.db.insert('adminActions', { adminId: target._id, adminName: target.displayName, action: 'provision_owner', targetPlayerId: target._id, targetName: target.displayName, detail: `playerId=${target._id}`, note: reason, createdAt: Date.now() });
     return { userId: target.userId, changed: true };
   },
@@ -433,6 +436,7 @@ export const commitRoleChange = internalMutation({
     if (target._id === actor._id) throw new Error('Owner kendi rolünü değiştiremez.');
     if (target.role === args.role) return { targetUserId: target.userId, changed: false };
     await ctx.db.patch(target._id, { role: args.role, ...(args.role === 'player' && target.equippedBadgeId === 'system-admin' ? { equippedBadgeId: undefined } : {}) });
+    await syncDirectoryMembership(ctx, target._id);
     await ctx.db.insert('adminActions', { adminId: actor._id, adminName: actor.displayName, action: 'set_role', targetPlayerId: target._id, targetName: target.displayName, detail: `${target.role}->${args.role}`, note: reason, createdAt: Date.now() });
     return { targetUserId: target.userId, changed: true };
   },

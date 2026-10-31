@@ -8,6 +8,13 @@ import { runtimeLocaleTag } from '@/lib/runtimeLocale';
 
 export function SystemStatusBar() {
   const insets = useSafeAreaInsets();
+  // Android displays its real clock, battery and notifications above this spacer.
+  if (Platform.OS === 'android') return <View style={{ height: insets.top, backgroundColor: '#000000' }} />;
+  return <CustomStatusBar />;
+}
+
+function CustomStatusBar() {
+  const insets = useSafeAreaInsets();
   const [batteryLevel, setBatteryLevel] = useState<number | null>(null);
   const [time, setTime] = useState<string>('');
 
@@ -21,9 +28,11 @@ export function SystemStatusBar() {
         if (Platform.OS === 'web') return; // expo-battery might crash on web
         
         const isAvailable = await Battery.isAvailableAsync();
+        if (!isMounted) return;
         if (isAvailable) {
           const level = await Battery.getBatteryLevelAsync();
-          if (isMounted && level !== -1) setBatteryLevel(level);
+          if (!isMounted) return;
+          if (level !== -1) setBatteryLevel(level);
 
           if (Battery.addBatteryLevelListener) {
             subscription = Battery.addBatteryLevelListener(({ batteryLevel }) => {

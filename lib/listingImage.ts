@@ -10,13 +10,21 @@ export const LISTING_IMAGE_QUALITY = 0.78;
 // storage/bandwidth tüketimini düşürür.
 export async function prepareListingImage(uri: string) {
   const context = ImageManipulator.manipulate(uri);
-  const { width, height } = await Image.getSize(uri);
-  const target = listingImageSize(width, height, LISTING_IMAGE_MAX_WIDTH);
-  if (target.width !== width || target.height !== height) context.resize(target);
-  const rendered = await context.renderAsync();
-  const saved = await rendered.saveAsync({
-    compress: LISTING_IMAGE_QUALITY,
-    format: SaveFormat.JPEG,
-  });
-  return { uri: saved.uri, contentType: 'image/jpeg' as const };
+  try {
+    const { width, height } = await Image.getSize(uri);
+    const target = listingImageSize(width, height, LISTING_IMAGE_MAX_WIDTH);
+    if (target.width !== width || target.height !== height) context.resize(target);
+    const rendered = await context.renderAsync();
+    try {
+      const saved = await rendered.saveAsync({
+        compress: LISTING_IMAGE_QUALITY,
+        format: SaveFormat.JPEG,
+      });
+      return { uri: saved.uri, contentType: 'image/jpeg' as const };
+    } finally {
+      rendered.release();
+    }
+  } finally {
+    context.release();
+  }
 }

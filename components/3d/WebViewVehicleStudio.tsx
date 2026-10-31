@@ -1,3 +1,4 @@
+import { CachedModelWebView } from './CachedModelWebView';
 import { forwardRef, useImperativeHandle, useMemo, useRef } from 'react';
 import { WebView } from 'react-native-webview';
 import { escapeHtmlAttribute, isAllowedInlineNavigation, safeCameraOrbit, safeCssColor, safeInlineJson } from './webViewSecurity';
@@ -71,7 +72,7 @@ export const WebViewVehicleStudio = forwardRef<StudioHandle, Props>(
     }));
 
     return (
-      <WebView
+      <CachedModelWebView modelUrls={[glbUrl]}
         ref={webRef}
         originWhitelist={['about:blank']}
         source={source}

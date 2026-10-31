@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { api, internal } from './_generated/api';
 import { detectImageMagic, imageDimensionsValidationError, imageMetadataValidationError } from './lib/imagePolicy';
+import { readPhotoWithinLimit } from './listingUploadHttp';
 import schema from './schema';
 
 const modules = import.meta.glob('./**/*.*s');
@@ -40,6 +41,26 @@ async function createPlayer(t: ReturnType<typeof convexTest>, suffix: string) {
 }
 
 describe('listing media uploads', () => {
+  it('exposes recovery state only to the upload owner', async () => {
+    const t = convexTest(schema, modules);
+    const owner = await createPlayer(t, 'StateOwner');
+    const outsider = await createPlayer(t, 'StateOutsider');
+    const { token } = await owner.client.mutation(api.listings.generateUploadUrl, {});
+    expect(await owner.client.query(api.listings.uploadState, { token })).toEqual({ verified: false, busy: false });
+    expect(await outsider.client.query(api.listings.uploadState, { token })).toBeNull();
+    await expect(t.query(api.listings.uploadState, { token })).rejects.toThrow();
+    expect(await owner.client.query(api.listings.uploadState, { token: 'missing' })).toBeNull();
+    await t.mutation(internal.uploadSecurity.startPhotoUpload, { token, admin: false });
+    expect(await owner.client.query(api.listings.uploadState, { token })).toMatchObject({ busy: true });
+    const storageId = await t.run(async ctx => {
+      const id = await ctx.storage.store(new Blob(['image'], { type: 'image/png' }));
+      const intent = await ctx.db.query('listingUploadIntents').withIndex('by_token', q => q.eq('token', token)).unique();
+      await ctx.db.patch(intent!._id, { storageId: id, uploadingAt: undefined, usedAt: Date.now() });
+      return id;
+    });
+    expect(await owner.client.query(api.listings.uploadState, { token })).toEqual({ storageId, verified: true, busy: false });
+    expect(await outsider.client.query(api.listings.uploadState, { token })).toBeNull();
+  });
   it('recovers a committed publish response without another listing or fee; rejects cross-account replay', async () => {
     const t = convexTest(schema, modules);
     const owner = await createPlayer(t, 'RetryOwner');
@@ -58,7 +79,11 @@ describe('listing media uploads', () => {
       return id;
     });
     const args = { requestId: 'test-publish-request-0001', vehicleGameId: 'retry-car', title: 'Test Car', price: 100_000, location: 'İstanbul', mediaStorageIds: [storageId] };
-    const first = await owner.client.mutation(api.listings.create, args);
+    const [first, repeated] = await Promise.all([
+      owner.client.mutation(api.listings.create, args),
+      owner.client.mutation(api.listings.create, args),
+    ]);
+    expect(repeated).toBe(first);
     const balanceAfter = await t.run(async (ctx) => (await ctx.db.get(owner.playerId))!.balance);
     expect(balanceAfter).toBeLessThan(1_000_000);
     expect(await owner.client.mutation(api.listings.create, args)).toBe(first);
@@ -105,7 +130,18 @@ describe('listing media uploads', () => {
     const { token } = await owner.client.mutation(api.listings.generateUploadUrl, {});
     const storageId = await t.run((ctx) => ctx.storage.store(new Blob(['not an image'], { type: 'image/png' })));
 
-    await expect(owner.client.action(api.imageProcessing.verifyListingImage, { token, storageId })).rejects.toThrow('JPEG');
+    expect(await t.mutation(internal.uploadSecurity.startPhotoUpload, { token, admin: false })).toBe(true);
+    await expect(t.mutation(internal.uploadSecurity.bindListingUpload, { token, storageId, contentType: 'application/pdf' })).rejects.toThrow('JPEG');
+  });
+
+  it('does not allow concurrent photo uploads with the same intent', async () => {
+    const t = convexTest(schema, modules);
+    const owner = await createPlayer(t, 'SingleUpload');
+    const { token } = await owner.client.mutation(api.listings.generateUploadUrl, {});
+    expect(await t.mutation(internal.uploadSecurity.startPhotoUpload, { token, admin: false })).toBe(true);
+    expect(await t.mutation(internal.uploadSecurity.startPhotoUpload, { token, admin: false })).toBe(false);
+    await t.mutation(internal.uploadSecurity.releasePhotoUpload, { token, admin: false });
+    expect(await t.mutation(internal.uploadSecurity.startPhotoUpload, { token, admin: false })).toBe(true);
   });
 
   it('enforces concurrent intent rate limit atomically', async () => {
@@ -120,23 +156,99 @@ describe('listing media uploads', () => {
     await expect(owner.client.mutation(api.listings.generateUploadUrl, {})).rejects.toThrow('eşzamanlı');
   });
 
-  it('allows unlimited completed uploads without a rolling daily quota', async () => {
+  it('does not block listing or showcase uploads after the old daily quota', async () => {
     const t = convexTest(schema, modules);
-    const owner = await createPlayer(t, 'NoDailyLimit');
-    const now = Date.now();
-    await t.run(async (ctx) => {
-      for (let index = 0; index < 120; index += 1) {
-        await ctx.db.insert('listingUploadIntents', {
-          playerId: owner.playerId,
-          token: `completed-${index}`,
-          expiresAt: now + 60_000,
-          usedAt: now,
-        });
-      }
+    const owner = await createPlayer(t, 'DailyLimit');
+    await t.run(ctx => ctx.db.insert('listingUploadUsage', { playerId: owner.playerId, hourBucket: Math.floor(Date.now() / 3600000), count: 400 }));
+    for (let i = 0; i < 60; i++) {
+      const { token } = await owner.client.mutation(api.listings.generateUploadUrl, {});
+      await t.run(async ctx => {
+        const intent = await ctx.db.query('listingUploadIntents').withIndex('by_token', q => q.eq('token', token)).unique();
+        await ctx.db.patch(intent!._id, { usedAt: Date.now() });
+      });
+    }
+    expect(await t.run(ctx => ctx.db.query('listingUploadUsage').first())).toMatchObject({ count: 400 });
+  });
+
+  it('binds HTTP-uploaded media to an intent and removes an abandoned file after expiry', async () => {
+    const t = convexTest(schema, modules);
+    const owner = await createPlayer(t, 'BoundUpload');
+    const { uploadUrl, token } = await owner.client.mutation(api.listings.generateUploadUrl, {});
+    const fakePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
+    const response = await t.fetch(new URL(uploadUrl).pathname + new URL(uploadUrl).search, {
+      method: 'POST', headers: { 'content-type': 'image/png' }, body: fakePng,
     });
-    await expect(owner.client.mutation(api.listings.generateUploadUrl, {})).resolves.toMatchObject({
-      token: expect.any(String),
-      uploadUrl: expect.any(String),
+    expect(response.status, await response.clone().text()).toBe(200);
+    const { storageId } = await response.json() as { storageId: string };
+    await t.run(async (ctx) => {
+      const intent = await ctx.db.query('listingUploadIntents').withIndex('by_token', (q) => q.eq('token', token)).unique();
+      expect(intent?.storageId).toBe(storageId);
+      await ctx.db.patch(intent!._id, { expiresAt: Date.now() - 1 });
+    });
+    await t.mutation(internal.uploadSecurity.cleanupExpired, {});
+    await t.run(async (ctx) => {
+      expect(await ctx.db.system.get('_storage', storageId as never)).toBeNull();
+    });
+  });
+
+  it('rejects an oversized streamed photo before storing it', async () => {
+    const t = convexTest(schema, modules);
+    const owner = await createPlayer(t, 'OversizedStream');
+    const { uploadUrl, token } = await owner.client.mutation(api.listings.generateUploadUrl, {});
+    const path = new URL(uploadUrl);
+    const oversized = new Uint8Array(5 * 1024 * 1024 + 1);
+    oversized.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const response = await t.fetch(path.pathname + path.search, {
+      method: 'POST', headers: { 'content-type': 'image/png' }, body: oversized,
+    });
+    expect(response.status).toBe(413);
+    await t.run(async (ctx) => {
+      const intent = await ctx.db.query('listingUploadIntents').withIndex('by_token', (q) => q.eq('token', token)).unique();
+      expect(intent?.storageId).toBeUndefined();
+      expect(intent?.uploadingAt).toBeUndefined();
+    });
+  });
+
+  it('caps a streamed body even when content-length cannot be trusted', async () => {
+    const oversized = new Uint8Array(5 * 1024 * 1024 + 1);
+    const request = new Request('https://example.invalid/upload', {
+      method: 'POST', headers: { 'content-length': '1', 'content-type': 'image/png' }, body: oversized,
+    });
+    expect(await readPhotoWithinLimit(request, 'image/png')).toBeNull();
+  });
+
+  it('rejects a guessed upload token without writing storage', async () => {
+    const t = convexTest(schema, modules);
+    const response = await t.fetch('/listing/photo-upload?token=00000000-0000-4000-8000-000000000000', {
+      method: 'POST', headers: { 'content-type': 'image/png' },
+      body: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    });
+    expect(response.status).toBe(400);
+    await t.run(async (ctx) => {
+      expect(await ctx.db.system.query('_storage').take(1)).toEqual([]);
+    });
+  });
+
+  it('rejects a MIME spoof and releases the intent for a valid retry', async () => {
+    const t = convexTest(schema, modules);
+    const owner = await createPlayer(t, 'SpoofedUpload');
+    const { uploadUrl, token } = await owner.client.mutation(api.listings.generateUploadUrl, {});
+    const path = new URL(uploadUrl);
+    const uploadPath = path.pathname + path.search;
+    const rejected = await t.fetch(uploadPath, {
+      method: 'POST', headers: { 'content-type': 'image/png' },
+      body: new TextEncoder().encode('not an image'),
+    });
+    expect(rejected.status).toBe(415);
+    const retried = await t.fetch(uploadPath, {
+      method: 'POST', headers: { 'content-type': 'image/png' },
+      body: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]),
+    });
+    expect(retried.status, await retried.clone().text()).toBe(200);
+    const { storageId } = await retried.json() as { storageId: string };
+    await t.run(async (ctx) => {
+      const intent = await ctx.db.query('listingUploadIntents').withIndex('by_token', (q) => q.eq('token', token)).unique();
+      expect(intent?.storageId).toBe(storageId);
     });
   });
 

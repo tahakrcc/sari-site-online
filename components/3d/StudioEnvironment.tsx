@@ -1,6 +1,9 @@
+import { useEffect, useMemo } from 'react';
+import * as THREE from 'three';
 import { BackSide, DoubleSide } from 'three';
+import { createGalleryPhotoStudio } from './galleryPhotoStudioScene';
 
-export type StudioScene = 'neutral' | 'white' | 'road' | 'showroom' | 'repair';
+export type StudioScene = 'neutral' | 'white' | 'road' | 'showroom' | 'gallery-studio' | 'repair';
 
 const roadDashes = Array.from({ length: 12 }, (_, index) => -16.5 + index * 3);
 const ceilingLights = [
@@ -87,6 +90,19 @@ function ShowroomScene() {
   );
 }
 
+function GalleryPhotoStudio({ name }: { name?: string }) {
+  const group = useMemo(() => createGalleryPhotoStudio(THREE, name), [name]);
+  useEffect(() => () => {
+    group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      object.geometry.dispose();
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      materials.forEach((material) => material.dispose());
+    });
+  }, [group]);
+  return <primitive object={group} />;
+}
+
 function RepairScene() {
   return (
     <group>
@@ -142,7 +158,7 @@ function RepairScene() {
 // Eskiden drei'nin `Environment preset="city"` kullanımı her açılışta GitHub'dan
 // bir HDR çekiyordu; CDN 429 verince 3D sahne çöküyordu. Bu sürüm tamamen çevrimdışı
 // çalışır (mağaza için harici bağımlılık yok). frames={1} ile bir kez pişirilir.
-export function StudioEnvironment({ resolution = 256, scene = 'neutral' }: { resolution?: number; scene?: StudioScene }) {
+export function StudioEnvironment({ resolution = 256, scene = 'neutral', galleryName }: { resolution?: number; scene?: StudioScene; galleryName?: string }) {
   // NOT: drei <Environment> (PMREM render-to-texture) expo-gl'de release build'de
   // JS-fatal çökmeye yol açıyordu (RCTExceptionsManager reportFatal → abort).
   // Yerine hemisphere + yönlü dolgu ışıkları kullanılıyor: IBL yansıması olmaz ama
@@ -156,6 +172,7 @@ export function StudioEnvironment({ resolution = 256, scene = 'neutral' }: { res
       <directionalLight position={[-5, 2, 4]} intensity={0.5} color="#dfe8ef" />
       {scene === 'road' ? <RoadScene /> : null}
       {scene === 'showroom' ? <ShowroomScene /> : null}
+      {scene === 'gallery-studio' ? <GalleryPhotoStudio name={galleryName} /> : null}
       {scene === 'repair' ? <RepairScene /> : null}
     </>
   );

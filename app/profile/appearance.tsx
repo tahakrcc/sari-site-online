@@ -1,3 +1,4 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useSafeRouter } from '@/lib/navigation';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -7,6 +8,7 @@ import { MarketHeader } from '@/components/ui/MarketHeader';
 import { PlayerAvatar } from '@/components/ui/PlayerAvatar';
 import { AppIcon } from '@/components/ui/AppIcon';
 import { BadgeGlyph } from '@/components/ui/BadgeChip';
+import { BADGE_ART, BADGE_RARITIES } from '@/data/badgeVisuals';
 import { colors, spacing } from '@/constants/theme';
 import { avatarOptions } from '@/data/avatars';
 import { profileFrameUnlocks } from '@/data/levels';
@@ -87,7 +89,7 @@ export default function AppearanceScreen() {
   };
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Avatar ve Çerçeve" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.preview}>
@@ -172,7 +174,23 @@ export default function AppearanceScreen() {
               <Pressable
                 key={unlock.frame}
                 accessibilityRole="button"
-                accessibilityLabel={`${unlock.label}${unlocked ? (selected ? ' seçili' : ' seç') : ` Seviye ${unlock.level} kilitli`}`}
+                accessibilityLabel={`${unlock.label}${
+                  unlocked
+                    ? selected
+                      ? ' seçili'
+                      : ' seç'
+                    : unlock.requiresGallery
+                      ? ` kilitli: galeri sahibi ol ve Seviye ${unlock.level}'e ulaş`
+                      : unlock.frame === 'album-collector'
+                        ? ' kilitli: Cilt 1 albümünü tamamla'
+                      : unlock.frame === 'album-collector-v2'
+                        ? ' kilitli: Cilt 2 albümünü tamamla'
+                      : unlock.frame === 'album-collector-v3'
+                        ? ' kilitli: Cilt 3 albümünü tamamla'
+                      : unlock.frame === 'bp-season-one'
+                        ? ' kilitli: BP 30. seviye ödülü'
+                      : ` Seviye ${unlock.level} kilitli`
+                }`}
                 disabled={!unlocked}
                 onPress={() => chooseFrame(unlock.frame)}
                 style={[styles.frameRow, selected && styles.selectedFrame, !unlocked && styles.lockedFrame]}
@@ -180,7 +198,7 @@ export default function AppearanceScreen() {
                 <PlayerAvatar style={avatarStyle} frame={unlock.frame} size={58} />
                 <View style={styles.frameCopy}>
                   <Text style={styles.frameTitle}>{unlock.label}</Text>
-                  <Text style={styles.frameMeta}>Seviye {unlock.level} itibarıyla açılır</Text>
+                  <Text style={styles.frameMeta}>{unlock.frame === 'album-collector' ? 'Cilt 1 tamamlanınca açılır' : unlock.frame === 'album-collector-v2' ? 'Cilt 2 tamamlanınca açılır' : unlock.frame === 'album-collector-v3' ? 'Cilt 3 tamamlanınca açılır' : unlock.frame === 'bp-season-one' ? 'Battle Pass 30. seviye ödülü' : unlock.requiresGallery ? `Galeri sahibi ol · Seviye ${unlock.level}` : `Seviye ${unlock.level} itibarıyla açılır`}</Text>
                 </View>
                 {selected ? <Text style={styles.selectedText}>KULLANILIYOR</Text> : <AppIcon name={unlocked ? 'right' : 'lock'} size={14} color={unlocked ? colors.brandBlue : colors.subtle} />}
               </Pressable>
@@ -214,12 +232,12 @@ export default function AppearanceScreen() {
                 accessibilityLabel={`${b.label}${unlocked ? (selected ? ' rozetini kaldır' : ' rozetini tak') : ' kilitli'}`}
                 disabled={!unlocked}
                 onPress={() => chooseBadge(b.id)}
-                style={[styles.frameRow, selected && styles.selectedFrame, !unlocked && styles.lockedFrame]}
+                style={[styles.frameRow, styles.badgeRow, selected && styles.selectedFrame, !unlocked && styles.lockedFrame]}
               >
-                <View style={styles.badgeIcon}><BadgeGlyph badge={b} size={20} /></View>
+                <View style={styles.badgeIcon}><BadgeGlyph badge={b} size={64} /></View>
                 <View style={styles.frameCopy}>
                   <Text style={styles.frameTitle}>{b.label}</Text>
-                  <Text style={styles.frameMeta}>{unlocked ? 'Açık — takmak için dokun' : b.description}</Text>
+                  <Text style={styles.frameMeta}>{BADGE_RARITIES[BADGE_ART[b.id]?.rarity ?? 'common'].label} · {unlocked ? 'Açık — takmak için dokun' : b.description}</Text>
                 </View>
                 {selected ? <Text style={styles.selectedText}>KULLANILIYOR</Text> : <AppIcon name={unlocked ? 'right' : 'lock'} size={14} color={unlocked ? colors.brandBlue : colors.subtle} />}
               </Pressable>
@@ -228,7 +246,7 @@ export default function AppearanceScreen() {
           </View>
         </> : null}
       </ScrollView>
-    </View>
+    </ScreenSafeArea>
   );
 }
 
@@ -262,12 +280,12 @@ const styles = StyleSheet.create({
   collapseNote: { marginTop: spacing.sm },
   frames: { gap: spacing.sm, marginTop: spacing.sm },
   frameRow: { minHeight: 66, flexDirection: 'row', alignItems: 'center', padding: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  badgeRow: { minHeight: 84, paddingVertical: spacing.sm },
   selectedFrame: { borderColor: colors.brandBlue, backgroundColor: '#F4F8FA' },
   lockedFrame: { opacity: 0.55 },
   frameCopy: { flex: 1, marginLeft: spacing.md },
   frameTitle: { color: colors.ink, fontSize: 10, fontWeight: '700' },
   frameMeta: { color: colors.muted, fontSize: 8, marginTop: 3 },
   selectedText: { color: colors.brandBlue, fontSize: 7, fontWeight: '900' },
-  badgeIcon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFF4D6', borderWidth: 1, borderColor: '#E4C766' },
-  badgeIconText: { fontSize: 20 },
+  badgeIcon: { width: 68, height: 68, alignItems: 'center', justifyContent: 'center' },
 });

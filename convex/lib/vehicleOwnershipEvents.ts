@@ -1,5 +1,6 @@
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx } from '../_generated/server';
+import { grantAlbumPending } from './vehicleAlbum';
 
 export const LEGACY_OWNERSHIP_WINDOW = 24;
 
@@ -96,6 +97,9 @@ export async function recordOwnershipTransition(
     },
     source: args.source,
   });
+  if (args.ownerType === 'player' && (args.source === 'sale' || args.source === 'trade')) {
+    await grantAlbumPending(ctx, args.vehicle, args.ownerId, args.acquiredAt);
+  }
   return legacyHistoryAfterTransition(args.vehicle, {
     id: args.eventKey,
     ownerType: args.ownerType,

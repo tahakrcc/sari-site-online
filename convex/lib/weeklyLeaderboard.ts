@@ -57,6 +57,9 @@ export async function recordWeeklyActivity(
   now = Date.now(),
 ) {
   if (player.role !== 'player' || isSystemUsername(player.username)) return;
+  // Callers may carry a partial or pre-update player snapshot. Check current ownership.
+  const currentPlayer = await ctx.db.get(player._id);
+  if (!currentPlayer || currentPlayer.gallery) return;
   const profit = activity.profit ?? 0;
   const volume = Math.max(0, activity.volume ?? 0);
   const sales = Math.max(0, Math.trunc(activity.sales ?? 0));

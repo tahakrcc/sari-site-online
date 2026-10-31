@@ -81,6 +81,12 @@ describe('giriş akışı', () => {
     expect(result.ok).toBe(true);
   });
 
+  it('kayıtlı kullanıcı adına yeniden kayıt denenince açık hata kodu döndürür', async () => {
+    const t = convexTest(schema, modules);
+    await register(t, 'kayitli_oyuncu');
+    await expect(register(t, 'kayitli_oyuncu', 'BaskaSifre456!')).rejects.toThrow('SIGNUP_USERNAME_TAKEN');
+  });
+
   it('önceki Password sağlayıcısının Scrypt özetiyle kayıtlı hesaba giriş yapar', async () => {
     const t = convexTest(schema, modules);
     const legacySecret = await new Scrypt().hash(PASSWORD);

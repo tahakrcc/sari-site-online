@@ -1,6 +1,7 @@
+import { internalMutation } from '../functions';
 import { v } from 'convex/values';
 import { makeFunctionReference } from 'convex/server';
-import { internalMutation } from '../_generated/server';
+
 import { publicBuyerName } from '../lib/trade';
 
 // Eski sürüm, yönetici bir araç aldığında son sahiplik kaydını yanlışlıkla

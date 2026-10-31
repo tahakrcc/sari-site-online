@@ -1,0 +1,24 @@
+appId: com.sariaraba.app
+---
+- launchApp
+- openLink: "sariaraba://gallery/manage"
+- runFlow:
+    when:
+      visible: "^Bugünkü ödülün hazır$"
+    commands:
+      - tapOn:
+          text: "^Çarkı kapat$"
+          index: 1
+- extendedWaitUntil:
+    visible: "Mağaza sekmesi"
+    timeout: 30000
+- tapOn: "Mağaza sekmesi"
+- assertVisible: "DIŞ GÖRÜNÜM TASARIMI"
+- assertVisible: "Binanı büyüt veya dış cepheye yeni parçalar ekle."
+- tapOn: ".*Ek Sergi Binası ön izlemesi"
+- extendedWaitUntil:
+    visible: "SATIN ALMADAN ÖNCE"
+    timeout: 30000
+- assertVisible: "MAĞAZAYA DÖN"
+- tapOn: "MAĞAZAYA DÖN"
+- assertVisible: "DIŞ GÖRÜNÜM TASARIMI"

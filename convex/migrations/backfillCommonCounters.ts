@@ -1,6 +1,7 @@
+import { internalMutation } from '../functions';
 import { v } from 'convex/values';
 import { internal } from '../_generated/api';
-import { internalMutation } from '../_generated/server';
+
 import {
   adjustAdminSupportSummary,
   adjustPlayerSummary,
@@ -13,6 +14,25 @@ const phases = ['notifications', 'messages', 'offers', 'trades', 'support', 'ent
 type Phase = typeof phases[number];
 
 const resultValidator = v.object({ phase: v.string(), processed: v.number(), done: v.boolean() });
+
+// Dedicated repair for deployments whose common-counter backfill never reached
+// entitlements. Repeat each page safely; never reset balances or paid rights.
+// The operator follows continueCursor until done, after explicit deployment approval.
+export const repairPromotionBalances = internalMutation({
+  args: { cursor: v.union(v.string(), v.null()) },
+  returns: v.object({ continueCursor: v.string(), done: v.boolean(), repaired: v.number() }),
+  handler: async (ctx, args) => {
+    const page = await ctx.db.query('promotionEntitlements').paginate({ cursor: args.cursor, numItems: PAGE_SIZE });
+    let repaired = 0;
+    for (const right of page.page) {
+      if (right.balanceCounted) continue;
+      if (right.status === 'available') await adjustPromotionBalance(ctx, right.playerId, 1);
+      await ctx.db.patch(right._id, { balanceCounted: true });
+      repaired += 1;
+    }
+    return { continueCursor: page.continueCursor, done: page.isDone, repaired };
+  },
+});
 
 export const start = internalMutation({
   args: {},

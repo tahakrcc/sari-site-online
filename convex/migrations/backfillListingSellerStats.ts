@@ -1,7 +1,8 @@
+import { internalMutation } from '../functions';
 import { v } from 'convex/values';
 import { makeFunctionReference } from 'convex/server';
 
-import { internalMutation } from '../_generated/server';
+
 import { adjustActiveListingCount } from '../lib/listingSellerStats';
 
 // Eski oyuncu ilanlarını yeni sınırsız aktif-ilan sayacına taşır. Her ilan aynı

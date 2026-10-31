@@ -6,14 +6,17 @@ describe('mobile performance wiring', () => {
   it('removes home counts only, retaining listing filter counts', () => {
     expect(read('app/(tabs)/index.tsx')).not.toContain('useMarketCategorySummary');
     expect(read('app/(tabs)/index.tsx')).not.toContain('{item.count}');
-    expect(read('app/(tabs)/listings.tsx')).toContain('count: marketAggregations.filter');
+    const listings = read('app/(tabs)/listings.tsx');
+    expect(listings).toContain('count: isSearchActive || !facetCountsReady ? undefined : summaryCount(marketAggregations');
+    expect(listings).toContain('if (filterOpen && marketAggregationFeed.canLoadMore)');
+    expect(listings).not.toContain('marketAggregations.length < 200');
   });
   it('does not replace the full listings screen while fetching first page', () => {
     const source = read('app/(tabs)/listings.tsx');
     expect(source).not.toContain('if (isLoadingFirst) return');
     expect(source).toContain('<ListingSkeleton />');
     expect(source).toContain('isFocused && !isSearchActive');
-    expect(source).toContain('secondaryFeedEnabled && isDefaultFeed');
+    expect(source).toContain("usePromotedListingsState(secondaryFeedEnabled && !isSearchActive && sort === 'recommended')");
   });
   it('uses actual scene ready signals and disables shutter until ready', () => {
     const source = read('components/vehicle/PhotoStudioModal.tsx');

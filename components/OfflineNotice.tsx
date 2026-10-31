@@ -1,4 +1,6 @@
-import { StyleSheet, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
+import NetInfo from '@react-native-community/netinfo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
@@ -7,18 +9,41 @@ import { colors, spacing } from '@/constants/theme';
 import { useNetworkStatus } from '@/providers/NetworkStatusProvider';
 
 // İnternet bağlantısı kesildiğinde ekranın en üstünde kalıcı bir uyarı gösterir.
-// pointerEvents=none → başlık/geri butonu dokunuşlarını asla engellemez.
 export function OfflineNotice() {
   const { isOffline } = useNetworkStatus();
   const insets = useSafeAreaInsets();
+  const checkingRef = useRef(false);
+  const [checking, setChecking] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const retry = async () => {
+    if (checkingRef.current) return;
+    checkingRef.current = true;
+    setChecking(true);
+    setFailed(false);
+    try {
+      // Refresh also notifies the shared NetworkStatusProvider subscription.
+      await NetInfo.refresh();
+    } catch {
+      setFailed(true);
+    } finally {
+      checkingRef.current = false;
+      setChecking(false);
+    }
+  };
 
   if (!isOffline) return null;
 
   return (
-    <View pointerEvents="none" style={[styles.banner, { paddingTop: insets.top + 6 }]}>
-      <AppIcon name="warning" size={15} color={colors.surface} />
-      <Text style={styles.text}>İnternet bağlantısı yok — lütfen internete bağlan</Text>
-    </View>
+    <Pressable accessibilityRole="button" accessibilityLabel="İnternet bağlantısını yeniden kontrol et"
+      accessibilityState={{ disabled: checking, busy: checking }} disabled={checking}
+      onPress={retry} style={[styles.banner, { paddingTop: insets.top + 6 }]}>
+      {checking ? <ActivityIndicator size="small" color={colors.surface} /> : <AppIcon name="warning" size={15} color={colors.surface} />}
+      <Text accessibilityLiveRegion="polite" style={styles.text}>{checking
+        ? 'Bağlantı kontrol ediliyor…'
+        : failed ? 'Kontrol edilemedi — tekrar denemek için dokun'
+        : 'İnternet bağlantısı yok — tekrar denemek için dokun'}</Text>
+    </Pressable>
   );
 }
 

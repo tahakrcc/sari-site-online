@@ -1,6 +1,11 @@
+import { useScreenNow } from '@/hooks/useScreenNow';
+import { ModalScrollArea } from '@/components/ui/ModalScrollArea';
+import { AppModal as Modal } from '@/components/ui/AppModal';
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
+import { usePlayerStore } from '@/store/player';
 import { useSafeRouter } from '@/lib/navigation';
-import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LocalizedText as Text } from '@/components/ui/LocalizedText';
 
 import { MarketHeader } from '@/components/ui/MarketHeader';
@@ -38,19 +43,18 @@ function remainingLabel(endsAt: number, now: number) {
 
 export default function LeaderboardScreen() {
   const router = useSafeRouter();
+  const hasGallery = usePlayerStore(state => !!state.player.gallery);
   // `now` yalnızca geri sayım etiketini yerel olarak tazeler; sunucuya argüman
   // olarak gönderilmez (gönderilirse her dakika tüm istemcilerde cache-miss olur).
-  const [now, setNow] = useState(() => Date.now());
+  const now = useScreenNow(60_000);
   const [leaguesOpen, setLeaguesOpen] = useState(false);
   const data = useLeaderboard();
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
+
+  if (hasGallery) return <ScreenSafeArea style={styles.screen}><MarketHeader title="Haftalık Liderlik" compact onBack={() => router.back()} /><View style={styles.center}><ScreenState kind="empty" title="Bireysel oyunculara özel" description="Galeri sahibi hesaplar haftalık liderlik sıralamasına ve ödüllerine katılamaz." /></View></ScreenSafeArea>;
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="Haftalık Liderlik" compact onBack={() => router.back()} />
       {data === undefined ? (
         <View style={styles.center}><ScreenState kind="loading" title="Sıralama yükleniyor" description="Bu haftanın oyuncuları getiriliyor." /></View>
@@ -108,7 +112,7 @@ export default function LeaderboardScreen() {
                   <Pressable key={winner.playerId} onPress={() => router.push(`/player/${winner.playerId}`)} style={styles.winner}>
                     <Text style={styles.winnerRank}>{winner.rank}.</Text>
                     <Text style={styles.winnerName} numberOfLines={1}>{winner.displayName}</Text>
-                    <BadgeChip badgeId={winner.badgeId} showLabel={false} size={10} />
+                    <BadgeChip badgeId={winner.badgeId} showLabel={false} size={16} />
                   </Pressable>
                 ))}
               </View>
@@ -145,7 +149,7 @@ export default function LeaderboardScreen() {
                   <View style={styles.copy}>
                     <View style={styles.nameRow}>
                       <Text style={styles.name} numberOfLines={1}>{entry.displayName}{entry.isMe ? ' (sen)' : ''}</Text>
-                      <BadgeChip badgeId={entry.equippedBadgeId} size={9} />
+                      <BadgeChip badgeId={entry.equippedBadgeId} size={14} />
                     </View>
                     <Text style={styles.meta} numberOfLines={1}>Sv {entry.level} · {entry.galleryName ?? entry.city}</Text>
                     <Text style={styles.entryBreakdown} numberOfLines={1}>{entry.sales} satış · {entry.buys} alış · {formatPrice(entry.profit)} kâr · {formatPrice(entry.volume)} hacim</Text>
@@ -164,7 +168,7 @@ export default function LeaderboardScreen() {
                 <Text style={styles.rewardRank}>{weeklyRewardRangeLabel(reward)}</Text>
                 <Text style={styles.rewardCash}>{formatPrice(reward.cash)}</Text>
                 <Text style={styles.rewardXp}>+{reward.xp} XP</Text>
-                {reward.badgeId ? <BadgeChip badgeId={reward.badgeId} showLabel={false} size={10} /> : <View style={styles.badgeSpace} />}
+                {reward.badgeId ? <BadgeChip badgeId={reward.badgeId} showLabel={false} size={16} /> : <View style={styles.badgeSpace} />}
               </View>
             ))}
             <Text style={styles.scoreHint}>Kâr puanı haftalık 250, hacim puanı 150 ile sınırlıdır. Günlük ödüller, görev XP'si ve diğer XP kazançları lig puanını yükseltmez.</Text>
@@ -177,7 +181,7 @@ export default function LeaderboardScreen() {
                 <View key={item.weekKey} style={styles.historyRow}>
                   <Text style={styles.historyRank}>#{item.rank}</Text>
                   <View style={styles.historyCopy}><Text style={styles.historyTitle}>{item.points} puan</Text><Text style={styles.historyMeta}>{formatPrice(item.cash)} · +{item.xp} XP</Text></View>
-                  <BadgeChip badgeId={item.badgeId} showLabel={false} size={10} />
+                  <BadgeChip badgeId={item.badgeId} showLabel={false} size={16} />
                 </View>
               ))}
             </View>
@@ -185,7 +189,7 @@ export default function LeaderboardScreen() {
         </ScrollView>
 
         <Modal visible={leaguesOpen} transparent animationType="fade" onRequestClose={() => setLeaguesOpen(false)}>
-          <Pressable style={styles.modalBackdrop} onPress={() => setLeaguesOpen(false)}>
+          <ModalScrollArea style={styles.modalBackdrop}><Pressable accessibilityLabel="Ligleri kapat" style={StyleSheet.absoluteFill} onPress={() => setLeaguesOpen(false)} />
             <Pressable style={styles.modalCard} onPress={(event) => event.stopPropagation()}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Ligler</Text>
@@ -204,11 +208,11 @@ export default function LeaderboardScreen() {
                 );
               })}
             </Pressable>
-          </Pressable>
+          </ModalScrollArea>
         </Modal>
         </>
       )}
-    </View>
+    </ScreenSafeArea>
   );
 }
 

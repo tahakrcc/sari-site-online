@@ -5,7 +5,8 @@
   },
   "build": {
     "preview": {
-      "distribution": "internal"
+      "distribution": "internal",
+      "node": "22.23.1"
     },
     "production": {
       "autoIncrement": true,
@@ -17,11 +18,15 @@
         "EXPO_PUBLIC_ADMOB_APP_ID_ANDROID": "ca-app-pub-3443283070030283~2500097836",
         "EXPO_PUBLIC_ADMOB_APP_ID_IOS": "ca-app-pub-3443283070030283~7261469920",
         "EXPO_PUBLIC_ADMOB_REWARDED_ANDROID": "ca-app-pub-3443283070030283/4462016381",
-        "EXPO_PUBLIC_ADMOB_REWARDED_IOS": "ca-app-pub-3443283070030283/5496886131"
+        "EXPO_PUBLIC_ADMOB_REWARDED_IOS": "ca-app-pub-3443283070030283/5496886131",
+        "EXPO_PUBLIC_R2_MODELS_ENABLED": "true",
+        "EXPO_PUBLIC_R2_MODEL_BASE_URL": "https://models.sariaraba.com.tr",
+        "EXPO_PUBLIC_R2_MODEL_OBJECT_MAP": "{\"4aee56c4-c2b9-45f1-be87-3052831d2327\":\"models/chevrol-corvet-c7-1024.glb\",\"c20daaeb-c520-4bcd-9ba4-16a67b0a387c\":\"models/bmv-320i-1024.glb\",\"87cfde29-07c7-449e-8d4c-6179708124db\":\"models/lamborni-huraco-candidate.glb\",\"c93ea276-d3d2-44c0-b023-2b77f967ba9b\":\"models/harvin-roadking-candidate.glb\",\"a61f4377-346c-4782-a3de-9f7825e47ba3\":\"models/honva-cbr1000-candidate.glb\",\"b6ea27a1-cb29-4740-be99-de83c40f5c77\":\"models/lamborni-aventor-candidate.glb\",\"9f1a84f7-9e71-42f2-90ab-abf04626270a\":\"models/dodgo-charjer-70-candidate.glb\",\"556d2f41-694e-416d-a044-ff454fc5461c\":\"models/ferroni-458-candidate.glb\",\"9885c22f-864e-46af-a704-0ae0ca5480b9\":\"models/forde-mustan-69-candidate.glb\",\"57d0e76c-e6ba-46ab-91ad-1812910f2a60\":\"models/ferroni-f8-candidate.glb\",\"4a430ff1-75ed-407e-9adb-fa7f49a39afd\":\"models/mersoo-g63-candidate.glb\",\"d340beb1-17a3-4245-b09d-3634877de163\":\"models/chevron-impalo-67-candidate.glb\",\"4f62bb61-e341-42c0-9461-4c8fea5b15b5\":\"models/bugarti-charon-candidate.glb\",\"196adc6c-12b2-4532-be1e-3bacdd16b6bf\":\"models/mersoo-sl63-candidate.glb\",\"01902caa-d1c2-43da-a474-35cc6a9c8e54\":\"models/aurin-rs7-candidate.glb\",\"2d25eeb0-978f-4bf6-afb5-c3831c1f9ca8\":\"models/bmv-m4-candidate.glb\",\"632fa6ff-3696-4f83-b410-0d2de2f0019f\":\"models/mersoo-s680-candidate.glb\",\"86d87da8-702e-4cb9-ba4b-ddbf0f1195ef\":\"models/volvi-xc60-candidate.glb\",\"60ee8f2a-8bd0-4ad3-bc9b-08b164c47ef4\":\"models/kya-sportag-candidate.glb\",\"0b9d3ace-e26a-4805-bdd7-1186989226e9\":\"models/jipp-wranglor-candidate.glb\",\"b697fcde-481d-4ea8-b05b-375054df185b\":\"models/masero-gibli-candidate.glb\",\"62a0d92b-087a-4aca-9d61-b8762a175a46\":\"models/landrovor-defendor-candidate.glb\",\"6f8e286e-f38a-484c-9588-6cc26b413cd4\":\"models/rangerovor-sport-candidate.glb\",\"9e0df9ef-f792-4f69-b567-409a0b4fecbc\":\"models/volksberg-passot-candidate.glb\",\"4f1a15b6-793e-472e-8c85-6c37434f84a7\":\"models/mitsuba-l200-candidate.glb\",\"2b088fdd-c2a4-4a7b-adfd-8afab10c6180\":\"models/minor-coopor-s-candidate.glb\",\"92837e6e-9e30-45cf-8df8-f9be7a3c96e5\":\"models/minor-coopor-candidate.glb\",\"c99cb6b8-3ca9-4916-b6e1-8a1ce1c6e9f4\":\"models/tovas-sahin-candidate.glb\",\"10db919f-be3d-434d-9113-8fe42ddc9695\":\"models/pejo-206-candidate.glb\",\"ff1a164c-bff2-423b-8e91-a09962435f22\":\"models/honva-civik-candidate.glb\",\"8de54c22-8112-4619-9177-79e3ee123f69\":\"models/pejo-301-candidate.glb\",\"206213ed-e28e-4f76-970f-02f59aaa2873\":\"models/nisson-kaskay-candidate.glb\",\"df13ec1c-4063-449e-8cf1-b584ba9af34b\":\"models/volvi-s60-candidate.glb\",\"a54abb97-ecd9-4da3-8b6e-516e820d884e\":\"models/sitron-c3-candidate.glb\",\"2f826609-c89e-4677-9043-ceab8962c6bf\":\"models/dacyo-dustor-candidate.glb\",\"70f7ebd3-f468-4ca3-9b14-0c1b52db3b05\":\"models/skodo-oktavo-candidate.glb\",\"6163615e-92d9-4e93-905d-cf4e885d1a02\":\"models/yamaho-r25-candidate.glb\",\"c7d5e147-1047-415e-839d-1f262c83eb0e\":\"models/suzuko-vstrom-650-candidate.glb\",\"32d78e4e-6f0e-4410-af24-c3d3c9ceb859\":\"models/suzuko-gsr-750-candidate.glb\",\"c873831c-1212-4f15-96a9-d5883f7aa767\":\"models/kawasoo-ninjo-400-candidate.glb\",\"dbf44d41-2bfd-43a7-b6a2-ded9406362a1\":\"models/kawasoo-z900-candidate.glb\",\"621422e9-2d24-40e9-8fab-1bcde59452dd\":\"models/yamaho-mt07-candidate.glb\",\"fa95009a-6103-4268-944c-37ea35ccc1fd\":\"models/kanam-outlandor-650-candidate.glb\",\"93ae739d-3e72-442b-9b01-07b41dca453f\":\"models/forde-fiesto-candidate.glb\",\"e9ee1eea-f38a-4003-b68b-0f8e868515c5\":\"models/polariz-sportsmon-570-candidate.glb\",\"fdb059db-5464-44ea-a7df-926c297dc642\":\"models/kanam-maverik-x3-candidate.glb\",\"727c12e0-07c3-41da-a6cb-6b4280810816\":\"models/polariz-rsr-1000-candidate.glb\",\"3c9d54c9-7df1-4cca-bae7-eeb58ad29f8a\":\"models/mersoo-e-candidate.glb\",\"dc6715c2-e430-4032-9d24-da639fb5bab8\":\"models/renoo-megan-candidate.glb\",\"ee4616b2-3d97-429f-a48c-ce4a692cd463\":\"models/pejo-3008-candidate.glb\",\"c83e2c35-b3bf-426e-9d19-77408525685b\":\"models/volksberg-tigan-candidate.glb\",\"d6ffbe78-ca20-4edd-bc72-73f96104a19a\":\"models/volksberg-golv-candidate.glb\",\"bd3ae1de-4a7c-4244-bdf4-49521a9efd0a\":\"models/polariz-sportsmon-1000-candidate.glb\",\"0796d539-9bf5-495d-8c13-6cb3fd5327e7\":\"models/azimo-42-candidate.glb\",\"a2a16d0f-9fd3-4d96-8cbe-89bcb54ce67e\":\"models/sfmoto-cforce-625-candidate.glb\",\"77f08894-9d98-4a11-ad4e-899ca5b4c7fb\":\"models/haymer-bklas-candidate.glb\",\"bf814f44-a712-4e40-a2f7-befae96e0ab7\":\"models/tesva-modul-y-candidate.glb\",\"cba5b551-00e5-4f79-bcf6-6b77dd9a3e1b\":\"models/sfmoto-uforce-1000-candidate.glb\",\"611babac-359a-43c6-ab35-ce649ccd8e37\":\"models/aurin-q5-candidate.glb\",\"b64d8809-6779-4fc0-aabb-4e6cdd341a54\":\"models/fiot-pando-candidate.glb\",\"6563ab95-7f50-4a01-9357-cb8afc44d730\":\"models/renoo-klio-candidate.glb\",\"5abf8c57-4948-47fa-b8d9-a67d69d78fe1\":\"models/zodyo-medlayn-candidate.glb\",\"79028a2b-7c38-4829-88b9-1c78abb75c19\":\"models/bmv-520i-candidate.glb\",\"7a86f47f-f387-4ff6-8e4f-79d51b7c7abb\":\"models/adrio-alteo-candidate.glb\",\"3ed7f5d1-7597-4454-a945-c6747fa76bfe\":\"models/toyoda-hilox-candidate.glb\",\"03d88a7d-b169-4a69-b456-ab56f821cbe9\":\"models/adrio-matriks-candidate.glb\",\"71223091-e965-4d3b-bba0-a12ed5ceb1f6\":\"models/hyundo-tukson-candidate.glb\",\"e994d7cd-dd54-4391-9374-cbc87de1a2ab\":\"models/knauz-boks-540-candidate.glb\",\"4f910d5d-4ac9-4860-9aff-83d9e0a27298\":\"models/tugg-t10s-candidate.glb\",\"cbd162b6-59f5-41c9-9c9b-73538bce7b5c\":\"models/forde-fokus-candidate.glb\",\"8b15c5c1-0a4c-4f85-ae38-6f10254db48f\":\"models/mersoo-a-candidate.glb\",\"c813bab5-c993-4234-ab31-30aee78bb627\":\"models/honva-crb-candidate.glb\",\"0b96abd1-9604-41ef-a74d-9d35eb55add6\":\"models/fiot-egeo-candidate.glb\",\"54be40af-60bc-4938-8f65-a69a5fc5c70d\":\"models/tesva-modul-3-candidate.glb\",\"5d41a9bb-da1a-4c19-b69e-7476c0ae4389\":\"models/opal-korsa-candidate.glb\",\"11bc95db-ce76-4653-ba72-0c4e349a4519\":\"models/hyundo-aksen-candidate.glb\",\"4b7d447e-63ff-4122-b3a8-800820063b9c\":\"models/hyundo-i20-candidate.glb\",\"e87514b8-6656-4e18-be82-5290a934f37a\":\"models/toyoda-korolo-candidate.glb\",\"43ffde72-513b-43d4-955a-5db6974fddba\":\"models/opal-astro-candidate.glb\",\"e8f1f9cb-e773-4dac-bf66-226cd9a5845a\":\"models/benetto-antaros-candidate.glb\",\"01356904-27d3-44ea-9e32-4355ab8944cd\":\"models/aurin-a4-candidate.glb\",\"dd129fe8-f05b-457d-843a-212737392e90\":\"models/tugg-t10f-candidate.glb\"}"
       },
       "android": {
         "buildType": "app-bundle"
-      }
+      },
+      "node": "22.23.1"
     },
     "production-local": {
       "extends": "production",
@@ -42,6 +47,15 @@
       },
       "android": {
         "track": "internal",
+        "releaseStatus": "draft"
+      }
+    },
+    "store-review": {
+      "ios": {
+        "ascAppId": "6804392168"
+      },
+      "android": {
+        "track": "production",
         "releaseStatus": "draft"
       }
     }

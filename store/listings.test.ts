@@ -49,13 +49,15 @@ describe('ilan listesi oturum kuralları', () => {
     expect(next.query).toBe('uzun menzil');
     expect(next.sort).toBe('newest');
     expect(next.scrollOffset).toBe(0);
-    expect(next.initialNumItems).toBe(20);
+    expect(next.initialNumItems).toBe(12);
     expect(next.anchorIndex).toBeUndefined();
   });
 
   it('yüklenen ilan sayısını tam sayfaya yuvarlayarak korur', () => {
-    expect(loadedListingPageSize(0)).toBe(20);
-    expect(loadedListingPageSize(21)).toBe(40);
+    expect(loadedListingPageSize(0)).toBe(12);
+    expect(loadedListingPageSize(12)).toBe(12);
+    expect(loadedListingPageSize(13)).toBe(24);
+    expect(loadedListingPageSize(21)).toBe(24);
     expect(loadedListingPageSize(59)).toBe(60);
   });
 

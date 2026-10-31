@@ -1,14 +1,28 @@
+import { addMetricDeltas, zeroSystemMetrics } from './shardedMetrics';
+import { galleryProgression, materializeGalleryProgression } from '../../shared/galleryProgression';
+import { syncListingGalleryFields } from './galleryDenorm';
+import { vehicleModelSlug } from '../../data/catalog';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx } from '../_generated/server';
 import { insertOwnershipEvent } from './vehicleOwnershipEvents';
 import { recordWeeklyMissionTransaction } from './weeklyMissionMetrics';
-import { normalizeSearchText } from '../../shared/search';
+import { recordWeeklyBrandPurchase } from './weeklyBrandCore';
+import { recordBrokerageResale } from './brokerageCosts';
+import { buildSearchText } from '../../shared/search';
+import { wantedVehicleKey } from '../../shared/wantedMatching';
+import { isDirectoryEligiblePlayer } from './playerDirectory';
+import { recordFirstPurchase } from './playerJourney';
+import { hasUnlimitedMoney } from '../../shared/economyPrivileges';
+import { brandMarketSaleWeight, recordBrandMarketSale } from './brandMarketActivity';
 
 /** Garaj araması için normalize metin (marka/model/trim/yıl sabit olduğundan tek sefer yazılır). */
 export function vehicleSearchText(
-  vehicle: Pick<Doc<'vehicles'>, 'brand' | 'model' | 'trim' | 'year'>,
+  vehicle: Pick<Doc<'vehicles'>, 'brand' | 'model' | 'trim' | 'year'>
+    & Partial<Pick<Doc<'vehicles'>, 'gameId' | 'categoryLabel'>>,
 ): string {
-  return normalizeSearchText(`${vehicle.brand} ${vehicle.model} ${vehicle.trim} ${vehicle.year}`);
+  return buildSearchText([
+    vehicle.brand, vehicle.model, vehicle.trim, vehicle.year, vehicle.gameId, vehicle.categoryLabel,
+  ]);
 }
 
 type NewTransaction = Omit<Doc<'transactions'>, '_id' | '_creationTime'>;
@@ -30,21 +44,15 @@ const zeroGalleryStats = (
   updatedAt: Date.now(),
 });
 
-const zeroSystemMetrics = () => ({
-  key: 'global' as const,
-  totalPlayers: 0,
-  totalAdmins: 0,
-  totalGalleries: 0,
-  totalVehicles: 0,
-  playerOwnedVehicles: 0,
-  activeListings: 0,
-  systemListings: 0,
-  openReports: 0,
-  moneySupply: 0,
-  transactionsTotal: 0,
-  totalTradeVolume: 0,
-  updatedAt: Date.now(),
-});
+export async function setReleaseBackfillReady(
+  ctx: MutationCtx,
+  field: 'listingSearchReadyAt' | 'vehicleSearchReadyAt' | 'wantedMatchReadyAt' | 'directorySearchReadyAt' | 'gallerySearchReadyAt' | 'refundedPromotionsReadyAt',
+  ready: boolean,
+): Promise<void> {
+  const existing = await ctx.db.query('systemMetrics').withIndex('by_key', (q) => q.eq('key', 'global')).unique();
+  if (existing) await ctx.db.patch(existing._id, { [field]: ready ? Date.now() : undefined });
+  else if (ready) await ctx.db.insert('systemMetrics', { ...zeroSystemMetrics(), [field]: Date.now() });
+}
 
 export function metricsDayKey(now: number): string {
   return new Date(now + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -158,24 +166,7 @@ export async function adjustSystemMetrics(
     number
   >>,
 ): Promise<void> {
-  const existing = await ctx.db.query('systemMetrics').withIndex('by_key', (q) => q.eq('key', 'global')).unique();
-  const current = existing ?? zeroSystemMetrics();
-  const next = {
-    totalPlayers: Math.max(0, current.totalPlayers + (deltas.totalPlayers ?? 0)),
-    totalAdmins: Math.max(0, current.totalAdmins + (deltas.totalAdmins ?? 0)),
-    totalGalleries: Math.max(0, current.totalGalleries + (deltas.totalGalleries ?? 0)),
-    totalVehicles: Math.max(0, current.totalVehicles + (deltas.totalVehicles ?? 0)),
-    playerOwnedVehicles: Math.max(0, current.playerOwnedVehicles + (deltas.playerOwnedVehicles ?? 0)),
-    activeListings: Math.max(0, current.activeListings + (deltas.activeListings ?? 0)),
-    systemListings: Math.max(0, current.systemListings + (deltas.systemListings ?? 0)),
-    openReports: Math.max(0, current.openReports + (deltas.openReports ?? 0)),
-    moneySupply: Math.max(0, current.moneySupply + (deltas.moneySupply ?? 0)),
-    transactionsTotal: Math.max(0, current.transactionsTotal + (deltas.transactionsTotal ?? 0)),
-    totalTradeVolume: Math.max(0, current.totalTradeVolume + (deltas.totalTradeVolume ?? 0)),
-    updatedAt: Date.now(),
-  };
-  if (existing) await ctx.db.patch(existing._id, next);
-  else await ctx.db.insert('systemMetrics', { ...current, ...next });
+  await addMetricDeltas(ctx, 'global', deltas);
 }
 
 export async function recordPlayerBalanceChange(
@@ -192,9 +183,69 @@ export async function patchPlayerWithMetrics(
   player: Pick<Doc<'players'>, '_id' | 'balance'>,
   patch: Partial<Doc<'players'>>,
 ): Promise<void> {
+  if (patch.balance !== undefined) {
+    const currentPlayer = await ctx.db.get(player._id);
+    if (currentPlayer && hasUnlimitedMoney(currentPlayer)) {
+      // admin_tk yönetim paneli sahibinin oyun ekonomisi sanal ve sınırsızdır. Gelir veya gider
+      // işlemleri gerçek bakiye alanını değiştirmez; böylece para arzı
+      // metriklerine de yapay bir tutar eklenmez.
+      const { balance: _ignoredBalance, ...rest } = patch;
+      patch = rest;
+    }
+  }
+  let refreshGallery = false;
+  if (patch.level !== undefined || patch.successfulSaleCount !== undefined || patch.reputationRating !== undefined || patch.gallery !== undefined) {
+    const current = await ctx.db.get(player._id);
+    if (current) {
+      const oldGallery = current.gallery ? { ...current.gallery, ...materializeGalleryProgression(current) } : undefined;
+      const nextGallery = patch.gallery === undefined ? oldGallery : patch.gallery;
+      if (nextGallery) {
+        const next = { ...current, ...patch, gallery: nextGallery };
+        const state = nextGallery.progressionVersion === 1
+          ? materializeGalleryProgression(next)
+          : materializeGalleryProgression(current);
+        if (oldGallery) state.earnedTierFloor = Math.max(state.earnedTierFloor, galleryProgression({ ...current, gallery: oldGallery }).tier) as typeof state.earnedTierFloor;
+        const nextTier = galleryProgression({ ...next, gallery: { ...nextGallery, ...state } }).tier;
+        patch = { ...patch, gallery: { ...nextGallery, ...state, earnedTierFloor: nextTier } };
+        refreshGallery = !oldGallery || galleryProgression({ ...current, gallery: oldGallery }).tier !== nextTier;
+      }
+    }
+  }
   await ctx.db.patch(player._id, patch);
+  if (refreshGallery) await syncListingGalleryFields(ctx, player._id);
   if (patch.balance !== undefined) {
     await recordPlayerBalanceChange(ctx, player.balance, patch.balance);
+  }
+}
+
+// Oyuncu belgesindeki işaret, sayfalı backfill ile canlı profil/rol geçişlerini
+// idempotent kılar. Aynı işlem iki kez işlense bile genel toplam değişmez.
+export async function reconcileDirectoryMembership(ctx: MutationCtx, players: Doc<'players'>[]): Promise<number> {
+  const changes = players.map((player) => ({ player, eligible: isDirectoryEligiblePlayer(player) }))
+    .filter(({ player, eligible }) => (player.directoryCounted === true) !== eligible);
+  if (changes.length === 0) return 0;
+
+  const delta = changes.reduce((sum, { eligible }) => sum + (eligible ? 1 : -1), 0);
+  await addMetricDeltas(ctx, 'global', { directoryPlayerCount: delta });
+  for (const { player, eligible } of changes) await ctx.db.patch(player._id, { directoryCounted: eligible });
+  return changes.length;
+}
+
+export async function syncDirectoryMembership(ctx: MutationCtx, playerId: Id<'players'>): Promise<void> {
+  const player = await ctx.db.get(playerId);
+  if (player) await reconcileDirectoryMembership(ctx, [player]);
+}
+
+export async function markDirectoryCountReady(ctx: MutationCtx): Promise<void> {
+  const existing = await ctx.db.query('systemMetrics').withIndex('by_key', (q) => q.eq('key', 'global')).unique();
+  const directoryCountReadyAt = Date.now();
+  if (existing) {
+    await ctx.db.patch(existing._id, {
+      directoryPlayerCount: existing.directoryPlayerCount ?? 0,
+      directoryCountReadyAt,
+    });
+  } else {
+    await ctx.db.insert('systemMetrics', { ...zeroSystemMetrics(), directoryPlayerCount: 0, directoryCountReadyAt });
   }
 }
 
@@ -206,6 +257,7 @@ export async function insertVehicleWithMetrics(
   const initial = vehicle.ownershipHistory[vehicle.ownershipHistory.length - 1];
   const id = await ctx.db.insert('vehicles', {
     ...vehicle,
+    wantedMatchKey: wantedVehicleKey(vehicle.brand, vehicle.model),
     searchText: vehicleSearchText(vehicle),
     ownershipSummaryVersion: 1,
     garageCapacityVersion: 1,
@@ -345,27 +397,16 @@ export async function recordStorePurchaseMetrics(
   values: { coinsGranted?: number; refunded?: boolean; occurredAt: number },
 ): Promise<void> {
   const dayKey = metricsDayKey(values.occurredAt);
-  const daily = await ctx.db.query('dailyMetrics').withIndex('by_dayKey', (q) => q.eq('dayKey', dayKey)).unique();
-  const patch = {
-    storePurchaseCount: (daily?.storePurchaseCount ?? 0) + (values.coinsGranted ? 1 : 0),
-    storeCoinsGranted: (daily?.storeCoinsGranted ?? 0) + (values.coinsGranted ?? 0),
-    storeRefundCount: (daily?.storeRefundCount ?? 0) + (values.refunded ? 1 : 0),
-    updatedAt: Date.now(),
-  };
-  if (daily) await ctx.db.patch(daily._id, patch);
-  else await ctx.db.insert('dailyMetrics', {
-    dayKey,
-    transactionCount: 0,
-    transactionVolume: 0,
-    galleryCommission: 0,
-    newPlayerCount: 0,
-    ...patch,
+  await addMetricDeltas(ctx, `day:${dayKey}`, {
+    storePurchaseCount: values.coinsGranted ? 1 : 0,
+    storeCoinsGranted: values.coinsGranted ?? 0,
+    storeRefundCount: values.refunded ? 1 : 0,
   });
 }
 
 export async function recordNewPlayerMetrics(
   ctx: MutationCtx,
-  player: Pick<Doc<'players'>, 'role' | 'balance' | 'gallery' | 'createdAt'>,
+  player: Pick<Doc<'players'>, '_id' | 'role' | 'balance' | 'gallery' | 'createdAt'>,
 ): Promise<void> {
   await adjustSystemMetrics(ctx, {
     totalPlayers: 1,
@@ -373,23 +414,9 @@ export async function recordNewPlayerMetrics(
     totalGalleries: player.gallery ? 1 : 0,
     moneySupply: player.balance,
   });
+  await syncDirectoryMembership(ctx, player._id);
   const dayKey = metricsDayKey(player.createdAt);
-  const daily = await ctx.db.query('dailyMetrics').withIndex('by_dayKey', (q) => q.eq('dayKey', dayKey)).unique();
-  if (daily) {
-    await ctx.db.patch(daily._id, { newPlayerCount: daily.newPlayerCount + 1, updatedAt: Date.now() });
-  } else {
-    await ctx.db.insert('dailyMetrics', {
-      dayKey,
-      transactionCount: 0,
-      transactionVolume: 0,
-      galleryCommission: 0,
-      storePurchaseCount: 0,
-      storeCoinsGranted: 0,
-      storeRefundCount: 0,
-      newPlayerCount: 1,
-      updatedAt: Date.now(),
-    });
-  }
+  await addMetricDeltas(ctx, `day:${dayKey}`, { newPlayerCount: 1 });
 }
 
 export async function recordGalleryCreated(
@@ -408,21 +435,8 @@ export async function recordTransactionMetrics(
   const now = transaction.completedAt;
   await adjustSystemMetrics(ctx, { transactionsTotal: 1, totalTradeVolume: transaction.price });
   const dayKey = metricsDayKey(now);
-  const daily = await ctx.db.query('dailyMetrics').withIndex('by_dayKey', (q) => q.eq('dayKey', dayKey)).unique();
-  const dailyPatch = {
-    transactionCount: (daily?.transactionCount ?? 0) + 1,
-    transactionVolume: (daily?.transactionVolume ?? 0) + transaction.price,
-    galleryCommission: (daily?.galleryCommission ?? 0) + (transaction.commission ?? 0),
-    updatedAt: Date.now(),
-  };
-  if (daily) await ctx.db.patch(daily._id, dailyPatch);
-  else await ctx.db.insert('dailyMetrics', {
-    dayKey,
-    ...dailyPatch,
-    storePurchaseCount: 0,
-    storeCoinsGranted: 0,
-    storeRefundCount: 0,
-    newPlayerCount: 0,
+  await addMetricDeltas(ctx, `day:${dayKey}`, {
+    transactionCount: 1, transactionVolume: transaction.price, galleryCommission: transaction.commission ?? 0,
   });
 
   if (!transaction.galleryId) return;
@@ -444,8 +458,59 @@ export async function insertTransactionWithMetrics(
   ctx: MutationCtx,
   transaction: NewTransaction,
 ): Promise<Id<'transactions'>> {
-  const id = await ctx.db.insert('transactions', transaction);
-  await recordTransactionMetrics(ctx, transaction);
+  const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', (q) => q.eq('gameId', transaction.vehicleGameId)).unique();
+  const enrichedTransaction: NewTransaction = {
+    ...transaction,
+    vehicleBrand: transaction.vehicleBrand ?? vehicle?.brand,
+    referenceMarketValue: transaction.referenceMarketValue ?? vehicle?.marketValue,
+    // Ağırlık satışın taraflarından ve kaynağından türetilir; çağıran kodun
+    // endeks etkisini keyfî olarak yükseltmesine izin verilmez.
+    marketSignalWeight: brandMarketSaleWeight(transaction),
+  };
+  const id = await ctx.db.insert('transactions', enrichedTransaction);
+  await recordBrokerageResale(ctx, enrichedTransaction, id);
+  await recordBrandMarketSale(ctx, enrichedTransaction);
+  if (enrichedTransaction.buyerType === 'player' && ['listing', 'offer', 'direct', 'consignment', 'auction', 'brokerage'].includes(enrichedTransaction.source)) {
+    const buyerId = ctx.db.normalizeId('players', enrichedTransaction.buyerId);
+    if (buyerId) await recordFirstPurchase(ctx, buyerId, id, enrichedTransaction.completedAt);
+  }
+  // Only new completed sales enqueue a receipt; historic transactions are not replayed.
+  if (enrichedTransaction.sellerType === 'player' && ['listing', 'offer', 'direct', 'consignment'].includes(enrichedTransaction.source)) {
+    const sellerId = ctx.db.normalizeId('players', enrichedTransaction.sellerId);
+    if (sellerId) {
+      await ctx.db.insert('saleCelebrations', {
+        sellerId, transactionId: id,
+        vehicleTitle: enrichedTransaction.vehicleTitle ?? (vehicle ? `${vehicle.brand} ${vehicle.model} ${vehicle.trim}` : 'Aracın'),
+        model3d: vehicle?.model3d ?? vehicleModelSlug(vehicle?.brand, vehicle?.model),
+        proceeds: Math.max(0, enrichedTransaction.sellerAccounting?.proceeds ?? enrichedTransaction.price - (enrichedTransaction.commission ?? 0)),
+        completedAt: enrichedTransaction.completedAt, pending: true,
+      });
+    }
+  }
+  if (enrichedTransaction.buyerType === 'player' && ['listing', 'offer', 'direct', 'consignment', 'auction', 'brokerage'].includes(enrichedTransaction.source)) {
+    const buyerId = ctx.db.normalizeId('players', enrichedTransaction.buyerId);
+    if (buyerId) {
+      await ctx.db.insert('purchaseCelebrations', {
+        buyerId, transactionId: id,
+        vehicleTitle: enrichedTransaction.vehicleTitle ?? (vehicle ? `${vehicle.brand} ${vehicle.model} ${vehicle.trim}` : 'Yeni aracın'),
+        model3d: vehicle?.model3d ?? vehicleModelSlug(vehicle?.brand, vehicle?.model),
+        price: enrichedTransaction.price,
+        completedAt: enrichedTransaction.completedAt, pending: true,
+      });
+    }
+  }
+  await recordTransactionMetrics(ctx, enrichedTransaction);
   await recordWeeklyMissionTransaction(ctx, transaction);
+  await recordWeeklyBrandPurchase(ctx, {
+    transactionId: id,
+    buyerId: enrichedTransaction.buyerId,
+    buyerType: enrichedTransaction.buyerType,
+    sellerType: enrichedTransaction.sellerType,
+    vehicleGameId: enrichedTransaction.vehicleGameId,
+    brand: enrichedTransaction.vehicleBrand,
+    rarity: vehicle?.rarity,
+    source: enrichedTransaction.source,
+    completedAt: enrichedTransaction.completedAt,
+  });
   return id;
 }

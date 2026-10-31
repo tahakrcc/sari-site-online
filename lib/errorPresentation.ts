@@ -28,6 +28,12 @@ function isSafeBusinessMessage(message: string): boolean {
 }
 
 function knownErrorMessage(raw: string): string | null {
+  if (raw.includes('BROKERAGE_COOLDOWN')) {
+    return 'Yeni alıcı aramadan önce kısa bir süre bekle.';
+  }
+  if (raw.includes('BROKERAGE_INSUFFICIENT_BALANCE')) {
+    return 'Bakiyen bu işlem için yeterli değil. Daha düşük bir teklif verebilir veya aracı geçebilirsin.';
+  }
   if (/galeri envanter(?:in|iniz).*dolu|envanter kapasite(?:si|n).*dolu/iu.test(raw)) {
     const capacity = raw.match(/\((\d+)\s*\/\s*(\d+)\)/u);
     const label = capacity ? ` (${capacity[1]}/${capacity[2]})` : '';
@@ -98,6 +104,9 @@ export function userFacingErrorMessage(
 /** Normal uyarı metinlerini korur; teknik bir hata yapıştırılmışsa güvenli metne çevirir. */
 export function sanitizeAlertMessage(message?: string): string | undefined {
   if (!message?.trim()) return message;
+  if (message.includes('BROKERAGE_INSUFFICIENT_BALANCE') || message.includes('BROKERAGE_COOLDOWN')) {
+    return userFacingErrorMessage(message);
+  }
   return TECHNICAL_ERROR_PATTERN.test(message)
     ? userFacingErrorMessage(message)
     : message.trim();

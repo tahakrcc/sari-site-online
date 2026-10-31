@@ -1,5 +1,6 @@
+import { mutation, internalMutation } from './functions';
 import { v } from 'convex/values';
-import { mutation, query, internalMutation } from './_generated/server';
+import { query } from './_generated/server';
 import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 import { internal } from './_generated/api';
 import { Doc } from './_generated/dataModel';
@@ -10,6 +11,8 @@ import { levelUpBonus } from './lib/leveling';
 import { applyXpAndPatch } from './lib/playerXp';
 import { notifyLevelUp } from './lib/trade';
 import { insertNotification } from './lib/commonCounters';
+
+import { GARAGE_CONTEST_VOTE_MIN_LEVEL, GARAGE_CONTEST_JOIN_MIN_LEVEL } from '../shared/economyConfig';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const fmt = (value: number) => new Intl.NumberFormat('tr-TR').format(value);
@@ -134,6 +137,7 @@ export const join = mutation({
   returns: v.null(),
   handler: async (ctx) => {
     const player = await requirePlayer(ctx);
+    if (player.level < GARAGE_CONTEST_JOIN_MIN_LEVEL) throw new Error(`Yarışmaya katılmak için Seviye ${GARAGE_CONTEST_JOIN_MIN_LEVEL} olmalısınız.`);
     const week = getContestWeek(Date.now());
     if (Date.now() >= week.endsAt) throw new Error('Bu haftanın katılım süresi sona erdi.');
     if (!player.gallery) throw new Error('Yarışmaya katılmak için aktif galeri gerekir.');
@@ -164,7 +168,7 @@ export const vote = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const player = await requirePlayer(ctx);
-    if (player.level < 5) throw new Error('Oy kullanmak için en az Seviye 5 olmalısınız.');
+    if (player.level < GARAGE_CONTEST_VOTE_MIN_LEVEL) throw new Error(`Oy kullanmak için en az Seviye ${GARAGE_CONTEST_VOTE_MIN_LEVEL} olmalısınız.`);
     const week = getContestWeek(Date.now());
     if (Date.now() >= week.endsAt) throw new Error('Bu haftanın oylaması sona erdi.');
     const entry = await ctx.db.get(args.entryId);

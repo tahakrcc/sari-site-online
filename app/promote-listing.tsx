@@ -1,5 +1,6 @@
+import { ScreenSafeArea } from '@/components/ui/ScreenSafeArea';
 import { useLocalSearchParams } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { RewardedPromotionButton } from '@/components/ads/RewardedPromotionButton';
@@ -12,11 +13,14 @@ import { colors, radius, spacing } from '@/constants/theme';
 import { formatPrice } from '@/data/mock';
 import { useAnyListing } from '@/hooks/api';
 import { useAdPromotionMutations, useAdPromotionStatus } from '@/hooks/api/useAds';
-import { useSecondNow } from '@/hooks/useClockRefresh';
+import { useScreenNow } from '@/hooks/useScreenNow';
+import { useQuery } from 'convex/react';
+import { api } from '@/convex/_generated/api';
 import { errorMessage } from '@/lib/errors';
 import { useSafeRouter } from '@/lib/navigation';
 import { isListingPromoted, promotionRemainingLabel } from '@/lib/promotion';
 import { usePlayerStore } from '@/store/player';
+import { isUnlimitedPromotionRights } from '@/shared/economyPrivileges';
 
 export default function PromoteListingScreen() {
   const router = useSafeRouter();
@@ -27,9 +31,11 @@ export default function PromoteListingScreen() {
   const status = useAdPromotionStatus();
   const { usePackageRight } = useAdPromotionMutations();
   const [usingRight, setUsingRight] = useState(false);
+  const usingRightRef = useRef(false);
   const [message, setMessage] = useState('');
   const [success, setSuccess] = useState(false);
-  const now = useSecondNow();
+  const now = useScreenNow(1000);
+  const pendingAd = useQuery(api.ads.pendingIntent, listingId ? { listingGameId: listingId, refreshKey: Math.floor(now / 60_000) } : 'skip');
 
   const onMessage = useCallback((next: string, ok = false) => {
     setMessage(next);
@@ -40,7 +46,7 @@ export default function PromoteListingScreen() {
 
   if (!listingId) {
     return (
-      <View style={styles.screen}>
+      <ScreenSafeArea style={styles.screen}>
         <MarketHeader title="İlanı Öne Çıkar" compact onBack={() => router.back()} />
         <View style={styles.state}>
           <ScreenState
@@ -52,18 +58,18 @@ export default function PromoteListingScreen() {
             onAction={goToMyListings}
           />
         </View>
-      </View>
+      </ScreenSafeArea>
     );
   }
 
   if (listing === undefined || !playerId) {
     return (
-      <View style={styles.screen}>
+      <ScreenSafeArea style={styles.screen}>
         <MarketHeader title="İlanı Öne Çıkar" compact onBack={() => router.back()} />
         <View style={styles.state}>
           <ScreenState kind="loading" title="İlan hazırlanıyor" description="Öne çıkarma seçenekleri kontrol ediliyor." />
         </View>
-      </View>
+      </ScreenSafeArea>
     );
   }
 
@@ -75,7 +81,7 @@ export default function PromoteListingScreen() {
 
   if (!listing || !isOwnedActiveListing) {
     return (
-      <View style={styles.screen}>
+      <ScreenSafeArea style={styles.screen}>
         <MarketHeader title="İlanı Öne Çıkar" compact onBack={() => router.back()} />
         <View style={styles.state}>
           <ScreenState
@@ -87,18 +93,20 @@ export default function PromoteListingScreen() {
             onAction={goToMyListings}
           />
         </View>
-      </View>
+      </ScreenSafeArea>
     );
   }
 
   const promoted = isListingPromoted(listing, now);
   const remaining = promotionRemainingLabel(listing.promotionExpiresAt, now);
   const packageRights = status?.availablePackageRights ?? 0;
+  const unlimitedPackageRights = isUnlimitedPromotionRights(packageRights);
   const remainingAds = status?.remainingToday ?? 0;
   const statusLoading = status === undefined;
 
   const useRight = async () => {
-    if (usingRight || packageRights <= 0) return;
+    if (usingRightRef.current || usingRight || packageRights <= 0) return;
+    usingRightRef.current = true;
     setUsingRight(true);
     onMessage('Jeton kullanılıyor…');
     try {
@@ -107,16 +115,17 @@ export default function PromoteListingScreen() {
     } catch (error) {
       onMessage(errorMessage(error, 'İlan şu anda öne çıkarılamadı. Lütfen tekrar dene.'));
     } finally {
+      usingRightRef.current = false;
       setUsingRight(false);
     }
   };
 
   return (
-    <View style={styles.screen}>
+    <ScreenSafeArea style={styles.screen}>
       <MarketHeader title="İlanı Öne Çıkar" compact onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.listingCard}>
-          <VehiclePhoto photoUrls={listing.photoUrls} label={listing.categoryLabel} compact style={styles.photo} />
+          <VehiclePhoto photoUrls={listing.photoUrls} model3d={listing.model3d} label={listing.categoryLabel} compact style={styles.photo} />
           <View style={styles.listingCopy}>
             <Text style={styles.eyebrow}>SEÇİLEN İLAN</Text>
             <Text style={styles.listingTitle} numberOfLines={2}>{listing.title ?? `${listing.brand} ${listing.model} ${listing.trim}`}</Text>
@@ -147,11 +156,12 @@ export default function PromoteListingScreen() {
           </View>
           <RewardedPromotionButton
             listingGameId={listing.id}
-            disabled={statusLoading || remainingAds <= 0}
+            resumeNonce={pendingAd && pendingAd.expiresAt > now ? pendingAd.nonce : undefined}
+            disabled={statusLoading || pendingAd === undefined || remainingAds <= 0}
             onMessage={onMessage}
             style={[styles.adButton, (statusLoading || remainingAds <= 0) && styles.buttonDisabled]}
           >
-            {(busy) => <Text style={styles.adButtonText}>{busy ? 'REKLAM DOĞRULANIYOR…' : remainingAds > 0 ? 'REKLAM İZLE · 3 SAAT' : 'GÜNLÜK REKLAM HAKKI DOLDU'}</Text>}
+            {(busy, label) => <Text style={styles.adButtonText}>{busy ? label : remainingAds > 0 ? 'REKLAM İZLE · 3 SAAT' : 'GÜNLÜK REKLAM HAKKI DOLDU'}</Text>}
           </RewardedPromotionButton>
         </View>
 
@@ -160,7 +170,7 @@ export default function PromoteListingScreen() {
             <View style={[styles.methodIcon, styles.tokenIcon]}><AppIcon name="rare" size={20} color={colors.primaryDark} /></View>
             <View style={styles.methodCopy}>
               <Text style={styles.methodTitle}>Jeton Kullan</Text>
-              <Text style={styles.methodText}>{statusLoading ? 'Jetonların kontrol ediliyor…' : `${packageRights} öne çıkarma jetonun var`}</Text>
+              <Text style={styles.methodText}>{statusLoading ? 'Jetonların kontrol ediliyor…' : unlimitedPackageRights ? 'Sınırsız öne çıkarma jetonun var' : `${packageRights} öne çıkarma jetonun var`}</Text>
             </View>
           </View>
           <Pressable
@@ -170,7 +180,7 @@ export default function PromoteListingScreen() {
             onPress={() => void useRight()}
             style={[styles.tokenButton, (statusLoading || packageRights <= 0 || usingRight) && styles.buttonDisabled]}
           >
-            <Text style={styles.tokenButtonText}>{usingRight ? 'JETON KULLANILIYOR…' : packageRights > 0 ? '1 JETON KULLAN · 3 SAAT' : 'KULLANILABİLİR JETON YOK'}</Text>
+            <Text style={styles.tokenButtonText}>{usingRight ? 'JETON KULLANILIYOR…' : unlimitedPackageRights ? 'SINIRSIZ HAKTAN KULLAN · 3 SAAT' : packageRights > 0 ? '1 JETON KULLAN · 3 SAAT' : 'KULLANILABİLİR JETON YOK'}</Text>
           </Pressable>
         </View>
 
@@ -181,7 +191,7 @@ export default function PromoteListingScreen() {
           </View>
         ) : null}
       </ScrollView>
-    </View>
+    </ScreenSafeArea>
   );
 }
 

@@ -1,7 +1,7 @@
 import type { Doc, Id } from '../_generated/dataModel';
-import type { MutationCtx } from '../_generated/server';
+import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { galleryDealCancellationFee } from './galleryDealCancellation';
-import { adjustActiveListedVehicleCount } from './metrics';
+import { adjustActiveListedVehicleCount, adjustGalleryInspectionSharedStats } from './metrics';
 
 type AvailabilityOptions = {
   ignoreGalleryDealId?: Id<'galleryDeals'>;
@@ -9,6 +9,18 @@ type AvailabilityOptions = {
 };
 
 type Availability = NonNullable<Doc<'vehicles'>['availability']>;
+
+export async function hasBrokerageSaleLock(ctx: QueryCtx | MutationCtx, vehicleGameId: string) {
+  const lock = await ctx.db.query('brokerageSaleLocks')
+    .withIndex('by_vehicleGameId', q => q.eq('vehicleGameId', vehicleGameId)).unique();
+  return Boolean(lock?.active && lock.expiresAt > Date.now());
+}
+
+export async function assertNoBrokerageSaleLock(ctx: QueryCtx | MutationCtx, vehicleGameId: string) {
+  if (await hasBrokerageSaleLock(ctx, vehicleGameId)) {
+    throw new Error('Bu araç Simsarlık satış görüşmesinde; önce görüşmeyi bitirin.');
+  }
+}
 
 async function loadVehicle(ctx: MutationCtx, vehicleGameId: string) {
   const vehicle = await ctx.db.query('vehicles')
@@ -48,7 +60,8 @@ export async function ensureVehicleAvailability(ctx: MutationCtx, vehicleGameId:
     activeTradeExpiresAt: trade?.expiresAt,
     hasUnrepairedDamage: (condition?.damagedParts?.length ?? 0) > 0,
     partsOnly: Boolean(condition && condition.repairAttemptOutcome === 'failed' && condition.repairAttemptVersion === (condition.damageVersion ?? 0)),
-    hasScrapHistory: vehicle.ownershipHistory.some((record) => record.ownerId === 'system-scrap' || record.ownerId === 'system-scrap-parts'),
+    hasScrapHistory: Boolean(vehicle.availability?.hasScrapHistory) || vehicle.ownerId === 'system-scrap' || vehicle.ownerId === 'system-scrap-parts'
+      || vehicle.ownershipHistory.some((record) => record.ownerId === 'system-scrap' || record.ownerId === 'system-scrap-parts'),
     updatedAt: now,
   };
   await ctx.db.patch(vehicle._id, { availabilityVersion: 1, availability });
@@ -138,11 +151,17 @@ export async function setVehicleTradeAvailability(
 export async function setVehicleConditionAvailability(
   ctx: MutationCtx,
   vehicleGameId: string,
-  condition: Pick<Doc<'vehicleConditions'>, 'damagedParts' | 'damageVersion' | 'repairAttemptVersion' | 'repairAttemptOutcome'>,
+  condition: Pick<Doc<'vehicleConditions'>, 'damagedParts' | 'damageVersion' | 'repairAttemptVersion' | 'repairAttemptOutcome' | 'drivability'>,
 ) {
+  const listing = await ctx.db.query('listings').withIndex('by_vehicle_status', q =>
+    q.eq('vehicleGameId', vehicleGameId).eq('status', 'active')).first();
+  if (listing?.inspectionShared) {
+    await adjustGalleryInspectionSharedStats(ctx, listing, false);
+    await ctx.db.patch(listing._id, { inspectionShared: false });
+  }
   await patchAvailability(ctx, vehicleGameId, {
     hasUnrepairedDamage: (condition.damagedParts?.length ?? 0) > 0,
-    partsOnly: condition.repairAttemptOutcome === 'failed' && condition.repairAttemptVersion === (condition.damageVersion ?? 0),
+    partsOnly: condition.drivability === 'scrap' || (condition.repairAttemptOutcome === 'failed' && condition.repairAttemptVersion === (condition.damageVersion ?? 0)),
   });
 }
 
@@ -152,7 +171,9 @@ export async function markVehicleScrapHistory(ctx: MutationCtx, vehicleGameId: s
 
 /** One vehicle lookup replaces the former five commercial lock queries. */
 export async function assertVehicleAvailable(ctx: MutationCtx, vehicleGameId: string, options: AvailabilityOptions = {}) {
-  const { availability } = await ensureVehicleAvailability(ctx, vehicleGameId);
+  const { vehicle, availability } = await ensureVehicleAvailability(ctx, vehicleGameId);
+  await assertNoBrokerageSaleLock(ctx, vehicleGameId);
+  if (vehicle.tkTokenPurchasedAt) throw new Error('TK Jetonu koleksiyon aracı satılamaz veya takas edilemez.');
   if (availability.activeListingGameId) throw new Error('Bu araç aktif bir satış ilanında; önce ilanı kaldırın.');
   if (availability.activeGalleryDealId && availability.activeGalleryDealId !== options.ignoreGalleryDealId) {
     throw new Error('Bu araç için devam eden bir galeri anlaşması var.');
@@ -162,6 +183,7 @@ export async function assertVehicleAvailable(ctx: MutationCtx, vehicleGameId: st
     && (availability.activeTradeExpiresAt ?? Number.POSITIVE_INFINITY) > Date.now()) {
     throw new Error('Bu araç devam eden bir takas teklifinde kullanılıyor.');
   }
+  return { vehicle, availability };
 }
 
 export function availabilityEligibility(vehicle: Pick<Doc<'vehicles'>, 'availabilityVersion' | 'availability'>, now: number) {

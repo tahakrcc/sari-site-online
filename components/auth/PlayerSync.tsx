@@ -1,10 +1,11 @@
 import { ReactNode, useEffect } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { useMutation } from 'convex/react';
+import { api } from '@/convex/_generated/api';
+import { StartupScreen } from '@/components/ui/AuthPresentation';
 
 import { useMe, useSyncAchievementsMutation } from '@/hooks/api';
-import { usePlayerStore } from '@/store/player';
+import { syncPlayerStore, usePlayerStore } from '@/store/player';
 import { Player, ProfileFrame } from '@/types/player';
-import { colors } from '@/constants/theme';
 import { logBackgroundError } from '@/lib/errors';
 
 type LoadedPlayer = NonNullable<ReturnType<typeof useMe>>;
@@ -20,7 +21,12 @@ export function PlayerSync({
   me: LoadedPlayer;
 }) {
   const syncAchievements = useSyncAchievementsMutation();
+  const recordOpen = useMutation(api.playerJourney.recordOpen);
   const cachedPlayerId = usePlayerStore((state) => state.player.id);
+
+  useEffect(() => {
+    void recordOpen({}).catch((error) => logBackgroundError('journey-open', error));
+  }, [me.id, recordOpen]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -63,14 +69,12 @@ export function PlayerSync({
       tutorialVersion: me.tutorialVersion,
       tutorialCompletedSteps: me.tutorialCompletedSteps,
     };
-    usePlayerStore.setState({ player });
+    syncPlayerStore(player);
   }, [me]);
 
   // Profil store'a ilk kez yazılırken yalnızca tek render bekle.
   if (cachedPlayerId !== me.id) {
-    return <View style={styles.loading}><ActivityIndicator color={colors.brandBlue} /></View>;
+    return <StartupScreen label="Garajın hazırlanıyor…" />;
   }
   return <>{children}</>;
 }
-
-const styles = StyleSheet.create({ loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background } });

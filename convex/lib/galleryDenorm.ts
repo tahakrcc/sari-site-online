@@ -1,5 +1,6 @@
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx } from '../_generated/server';
+import { buildListingSearchTokens } from '../../shared/search';
 import { galleryTier } from './gallery';
 import { adjustActiveListingCount, listingUsesGalleryQuota } from './listingSellerStats';
 
@@ -22,7 +23,7 @@ export function galleryListingFields(seller: Doc<'players'> | null | undefined):
   return {
     galleryName: seller.gallery.name,
     galleryPlateText: seller.gallery.plateText,
-    galleryTier: seller.role !== 'player' ? 1 : galleryTier(seller.level),
+    galleryTier: seller.role !== 'player' ? 1 : galleryTier(seller),
   };
 }
 
@@ -37,61 +38,52 @@ export function galleryFieldsFromListing(listing: Doc<'listings'>): GalleryListi
   };
 }
 
-function sameFields(a: GalleryListingFields, b: GalleryListingFields): boolean {
-  return a.galleryName === b.galleryName
-    && a.galleryPlateText === b.galleryPlateText
-    && a.galleryTier === b.galleryTier;
+// Only active listings adopt today's business identity. Receipts and closed
+// listings retain the identity that existed when their transaction completed.
+export async function refreshActiveListingGalleryIdentity(
+  ctx: MutationCtx,
+  listing: Doc<'listings'>,
+  seller: Doc<'players'> | null,
+): Promise<boolean> {
+  if (listing.status !== 'active' || listing.sellerType !== 'player' || !seller?.gallery) return false;
+  // A consignment belongs to its original vehicle owner, but is marketed by
+  // the appointed gallery. Never replace that appointment with the owner.
+  if (listing.consignedById && listing.listedByGalleryId !== seller._id) return false;
+  const fields = galleryListingFields(seller);
+  const patch = {
+    ...fields,
+    sellerName: seller.gallery.name,
+    hideGallery: undefined,
+    listedByGalleryId: seller._id,
+    searchTokens: buildListingSearchTokens([
+      listing.gameId, listing.vehicleGameId, listing.title, listing.brand,
+      listing.model, listing.trim, listing.year, listing.mileage, listing.fuel,
+      listing.transmission, listing.color, listing.categoryLabel, listing.bodyType,
+      listing.location, seller.gallery.name, listing.specialName, listing.serialNumber,
+    ]),
+  };
+  if (Object.entries(patch).every(([key, value]) => listing[key as keyof Doc<'listings'>] === value)) return false;
+  const nextListing = { ...listing, ...patch };
+  if (listing.sellerStatsCounted && listingUsesGalleryQuota(listing, seller._id) !== listingUsesGalleryQuota(nextListing, seller._id)) {
+    await adjustActiveListingCount(ctx, listing, -1);
+    await adjustActiveListingCount(ctx, nextListing, 1);
+  }
+  await ctx.db.patch(listing._id, patch);
+  return true;
 }
 
-// Satıcının aktif ilanlarındaki galeri alanlarını tazeler. Aktif ilan sayısı
-// envanter/konsinye slotlarıyla sınırlı olduğu için (en fazla birkaç düzine)
-// tek transaction içinde güvenle çalışır; yine de üst sınır uygulanır.
+// Normal active listing capacity is bounded. Legacy rows beyond this batch
+// are handled by the existing cursor-based backfill, never a table-wide write.
 const SYNC_LIMIT = 200;
-
-export async function syncListingGalleryFields(
-  ctx: MutationCtx,
-  sellerId: Id<'players'>,
-): Promise<number> {
+export async function syncListingGalleryFields(ctx: MutationCtx, sellerId: Id<'players'>): Promise<number> {
   const seller = await ctx.db.get(sellerId);
   if (!seller) return 0;
-  const fields = galleryListingFields(seller);
-  const listings = await ctx.db
-    .query('listings')
+  const listings = await ctx.db.query('listings')
     .withIndex('by_seller_status', (q) => q.eq('sellerId', sellerId).eq('status', 'active'))
     .take(SYNC_LIMIT);
   let updated = 0;
   for (const listing of listings) {
-    const current: GalleryListingFields = {
-      galleryName: listing.galleryName,
-      galleryPlateText: listing.galleryPlateText,
-      galleryTier: listing.galleryTier,
-    };
-    if (sameFields(current, fields)) continue;
-    const wasGalleryQuota = listingUsesGalleryQuota(listing, sellerId);
-    const nextListing = { ...listing, ...fields };
-    const willUseGalleryQuota = listingUsesGalleryQuota(nextListing, sellerId);
-    if (listing.sellerStatsCounted && wasGalleryQuota !== willUseGalleryQuota) {
-      await adjustActiveListingCount(ctx, listing, -1);
-      await adjustActiveListingCount(ctx, nextListing, 1);
-    }
-    await ctx.db.patch(listing._id, {
-      galleryName: fields.galleryName,
-      galleryPlateText: fields.galleryPlateText,
-      galleryTier: fields.galleryTier,
-    });
-    updated += 1;
+    if (await refreshActiveListingGalleryIdentity(ctx, listing, seller)) updated += 1;
   }
   return updated;
-}
-
-// Seviye değişimi galeri tier'ını da değiştirdiyse ilanları tazele.
-export async function syncListingGalleryFieldsOnLevelChange(
-  ctx: MutationCtx,
-  seller: Doc<'players'>,
-  nextLevel: number,
-): Promise<void> {
-  if (!seller.gallery) return;
-  if (seller.role !== 'player') return;
-  if (galleryTier(seller.level) === galleryTier(nextLevel)) return;
-  await syncListingGalleryFields(ctx, seller._id);
 }

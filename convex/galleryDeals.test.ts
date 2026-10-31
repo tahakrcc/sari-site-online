@@ -92,6 +92,112 @@ async function requestConsignment(fixture: Awaited<ReturnType<typeof setup>>) {
   });
 }
 
+async function acceptConsignment(fixture: Awaited<ReturnType<typeof setup>>) {
+  const dealId = await requestConsignment(fixture);
+  await fixture.gallery.client.mutation(api.galleryDeals.respond, { dealId, action: 'accept' });
+  const listing = await fixture.t.run(ctx => ctx.db.query('listings')
+    .withIndex('by_vehicle_status', q => q.eq('vehicleGameId', fixture.vehicleGameId).eq('status', 'active'))
+    .unique());
+  if (!listing) throw new Error('Konsinye ilan oluşturulmadı.');
+  return { dealId, listing };
+}
+
+describe('konsinye satış fiyatı için açık sahip onayı', () => {
+  it('galerinin doğrudan/toplu fiyat değişimini ve 1 ₺ teklif kabulünü engeller', async () => {
+    const fixture = await setup(100_000, 'floor');
+    const buyer = await createPlayer(fixture.t, 'FloorBuyer', 2_000_000);
+    const { listing } = await acceptConsignment(fixture);
+    expect(listing.consignmentMinimumSalePrice).toBe(1_000_000);
+
+    await expect(fixture.gallery.client.mutation(api.listings.updatePrice, {
+      gameId: listing.gameId, newPrice: 1,
+    })).rejects.toThrow('açık onayı');
+    await expect(fixture.gallery.client.mutation(api.galleryDashboard.bulkManageListings, {
+      listingGameIds: [listing.gameId], priceChangePercent: -20,
+    })).rejects.toThrow('açık onayı');
+
+    await expect(buyer.client.mutation(api.offers.submit, { listingGameId: listing.gameId, amount: 1 }))
+      .rejects.toThrow('en az %80');
+    // Eski sürümde oluşturulmuş aşırı düşük teklif, yeni giriş sınırına rağmen
+    // satışın merkezi fiyat onayını hâlâ geçememeli.
+    const offerId = await fixture.t.run(ctx => ctx.db.insert('offers', {
+      listingGameId: listing.gameId, vehicleGameId: fixture.vehicleGameId,
+      buyerId: buyer.playerId, buyerName: 'FloorBuyer',
+      sellerType: 'player', sellerId: fixture.gallery.playerId,
+      sellerName: 'Galeri-floor Galeri', askingPrice: listing.price,
+      amount: 1, status: 'pending', events: [],
+      expiresAt: Date.now() + 86_400_000, createdAt: Date.now(), updatedAt: Date.now(),
+    }));
+    await expect(fixture.gallery.client.mutation(api.offers.respond, { offerId, action: 'accept' }))
+      .rejects.toThrow('1.000.000 ₺ altına inemez');
+    await fixture.t.run(async ctx => {
+      expect((await ctx.db.get(offerId))?.status).toBe('pending');
+      expect((await ctx.db.get(fixture.seller.playerId))?.balance).toBe(100_000);
+      const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', fixture.vehicleGameId)).unique();
+      expect(vehicle?.ownerId).toBe(fixture.seller.playerId);
+    });
+
+    // Eski sürümden kalan, ödeme bekleme durumundaki teklif de merkezi satış
+    // kontrolünü atlayamaz.
+    await fixture.t.run(ctx => ctx.db.patch(offerId, { paymentState: 'buyer_ready', paymentAmount: 1 }));
+    await expect(fixture.gallery.client.mutation(api.offers.completeAfterFunds, { offerId }))
+      .rejects.toThrow('1.000.000 ₺ altına inemez');
+  });
+
+  it('sahip düşük fiyatı açıkça onayladıktan sonra o tutardaki teklifi tamamlar', async () => {
+    const fixture = await setup(100_000, 'approved-floor');
+    const buyer = await createPlayer(fixture.t, 'ApprovedBuyer', 2_000_000);
+    const { listing } = await acceptConsignment(fixture);
+    const offerId = await buyer.client.mutation(api.offers.submit, { listingGameId: listing.gameId, amount: 900_000 });
+
+    const submitted = await fixture.gallery.client.mutation(api.listingEdits.submit, {
+      listingGameId: listing.gameId,
+      proposed: {
+        title: 'Auron A5 Prime', price: 900_000, location: listing.location,
+        description: listing.description ?? '', inspectionShared: false,
+      },
+    });
+    if (submitted.mode !== 'pending') throw new Error('Sahip onayı beklenmedi.');
+    expect(await fixture.seller.client.mutation(api.listingEdits.respond, {
+      requestId: submitted.requestId, decision: 'approve',
+    })).toBe('approved');
+    expect(await fixture.t.run(async ctx => (await ctx.db.get(listing._id))?.consignmentMinimumSalePrice)).toBe(900_000);
+    // Önceden kaydedilmiş açık onaylar, yeni alanı olmayan eski ilanlarda da geçerlidir.
+    await fixture.t.run(ctx => ctx.db.patch(listing._id, { consignmentMinimumSalePrice: undefined }));
+
+    await expect(fixture.gallery.client.mutation(api.offers.respond, { offerId, action: 'accept' }))
+      .resolves.toMatchObject({ outcome: 'completed', price: 900_000 });
+    await fixture.t.run(async ctx => {
+      const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', fixture.vehicleGameId)).unique();
+      expect(vehicle?.ownerId).toBe(buyer.playerId);
+      expect((await ctx.db.get(fixture.seller.playerId))?.balance).toBeGreaterThan(100_000);
+    });
+  });
+
+  it('eski ilanda kabul anlaşmasından tabanı bulur; kanıt yoksa satışı kapatır', async () => {
+    const fixture = await setup(100_000, 'legacy-floor');
+    const buyer = await createPlayer(fixture.t, 'LegacyBuyer', 2_000_000);
+    const { listing } = await acceptConsignment(fixture);
+    await fixture.t.run(ctx => ctx.db.patch(listing._id, { consignmentMinimumSalePrice: undefined, price: 1 }));
+
+    await expect(buyer.client.mutation(api.purchases.purchaseListing, { listingGameId: listing.gameId }))
+      .rejects.toThrow('1.000.000 ₺ altına inemez');
+    await fixture.t.run(ctx => ctx.db.patch(listing._id, { price: 1_000_000 }));
+    await expect(buyer.client.mutation(api.purchases.purchaseListing, { listingGameId: listing.gameId }))
+      .resolves.toMatchObject({ price: 1_000_000 });
+
+    const another = await setup(100_000, 'missing-proof');
+    const anotherBuyer = await createPlayer(another.t, 'UnverifiedBuyer', 2_000_000);
+    const { dealId: missingDealId, listing: unverified } = await acceptConsignment(another);
+    await another.t.run(async ctx => {
+      await ctx.db.patch(unverified._id, { consignmentMinimumSalePrice: undefined });
+      await ctx.db.delete(missingDealId);
+    });
+    await expect(anotherBuyer.client.mutation(api.purchases.purchaseListing, { listingGameId: unverified.gameId }))
+      .rejects.toThrow('sahipçe onaylanan fiyatı doğrulanamadı');
+  });
+});
+
 describe('galeri anlaşması iptal komisyonu', () => {
   it('gönderilen teklifi garaj ve ilan seçimi için araç özetiyle gösterir, iptalden sonra aracı serbest bırakır', async () => {
     const fixture = await setup(100_000, 'vehicle-summary');
@@ -121,6 +227,42 @@ describe('galeri anlaşması iptal komisyonu', () => {
       listingEligibility: 'eligible',
     });
     expect(afterWithdrawal.page[0]?.activeGalleryDeal).toBeUndefined();
+  });
+
+  it('sıfır kilometre talebinde kullanılmış aracı hem seçimde hem teklifte reddeder', async () => {
+    const fixture = await setup(100_000, 'zero-mileage');
+    const requestId = await fixture.gallery.client.mutation(api.buyRequests.create, { maxMileage: 0, maxPrice: 1_100_000 });
+    const queryArgs = { paginationOpts: { numItems: 20, cursor: null }, buyRequestId: requestId };
+    expect((await fixture.seller.client.query(api.vehicles.mineGallerySaleCandidatesPaged, queryArgs)).page).toEqual([]);
+    const args = { vehicleGameId: fixture.vehicleGameId, galleryOwnerId: fixture.gallery.playerId, mode: 'outright' as const, price: 1_000_000, buyRequestId: requestId };
+    await expect(fixture.seller.client.mutation(api.galleryDeals.requestToGallery, args)).rejects.toThrow('kriterlerine');
+    await fixture.t.run(async ctx => {
+      const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', fixture.vehicleGameId)).unique();
+      await ctx.db.patch(vehicle!._id, { mileage: 0 });
+    });
+    expect((await fixture.seller.client.query(api.vehicles.mineGallerySaleCandidatesPaged, queryArgs)).page).toHaveLength(1);
+    await fixture.seller.client.mutation(api.galleryDeals.requestToGallery, args);
+  });
+
+  it('kendi alım talebinde araç seçimini ve doğrudan teklif göndermeyi engeller', async () => {
+    const fixture = await setup(100_000, 'own-request');
+    const requestId = await fixture.gallery.client.mutation(api.buyRequests.create, { maxPrice: 1_100_000 });
+    await fixture.t.run(async ctx => {
+      const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', fixture.vehicleGameId)).unique();
+      await ctx.db.patch(vehicle!._id, { ownerId: fixture.gallery.playerId });
+    });
+    expect((await fixture.gallery.client.query(api.vehicles.mineGallerySaleCandidatesPaged, { paginationOpts: { numItems: 20, cursor: null }, buyRequestId: requestId })).page).toEqual([]);
+    await expect(fixture.gallery.client.mutation(api.galleryDeals.requestToGallery, { vehicleGameId: fixture.vehicleGameId, galleryOwnerId: fixture.gallery.playerId, mode: 'outright', price: 1_000_000, buyRequestId: requestId })).rejects.toThrow('Kendi galerinize');
+  });
+
+  it('cron çalışmadan süresi dolmuş talebin araçlarını ve teklifini engeller', async () => {
+    const fixture = await setup(100_000, 'expired-request');
+    const requestId = await fixture.gallery.client.mutation(api.buyRequests.create, { maxPrice: 1_100_000 });
+    await fixture.t.run(ctx => ctx.db.patch(requestId, { createdAt: Date.now() - 8 * 86400000, expiresAt: Date.now() - 1000 }));
+    expect((await fixture.seller.client.query(api.vehicles.mineGallerySaleCandidatesPaged, { paginationOpts: { numItems: 20, cursor: null }, buyRequestId: requestId })).page).toEqual([]);
+    await expect(fixture.seller.client.mutation(api.galleryDeals.requestToGallery, { vehicleGameId: fixture.vehicleGameId, galleryOwnerId: fixture.gallery.playerId, mode: 'outright', price: 1_000_000, buyRequestId: requestId })).rejects.toThrow('aktif değil');
+    await fixture.t.mutation(internal.buyRequests.expireOne, { requestId });
+    expect(await fixture.seller.client.query(api.buyRequests.getActive, { requestId })).toBeNull();
   });
 
   it('araç seçiminde alım talebi kriterine uymayan ve başka işlemde olan aracı gizler', async () => {
@@ -156,6 +298,26 @@ describe('galeri anlaşması iptal komisyonu', () => {
 
     const activeRequest = await fixture.seller.client.query(api.buyRequests.getActive, { requestId });
     expect(activeRequest).toMatchObject({ galleryOwnerId: fixture.gallery.playerId, maxPrice: 1_100_000 });
+  });
+
+  it('galeri alım talebinde eski marka/model yazım farkları aracı gizlemez', async () => {
+    const fixture = await setup(100_000, 'normalized-request');
+    await fixture.t.run(async ctx => {
+      const vehicle = await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', fixture.vehicleGameId)).unique();
+      if (!vehicle) throw new Error('Test aracı bulunamadı.');
+      await ctx.db.patch(vehicle._id, { brand: ' AurON ', model: ' a5 ' });
+    });
+    const requestId = await fixture.gallery.client.mutation(api.buyRequests.create, {
+      brand: 'auron', model: 'A5', maxPrice: 1_100_000,
+    });
+    const page = await fixture.seller.client.query(api.vehicles.mineGallerySaleCandidatesPaged, {
+      paginationOpts: { numItems: 20, cursor: null }, buyRequestId: requestId,
+    });
+    expect(page.page.map(vehicle => vehicle.id)).toContain(fixture.vehicleGameId);
+    await expect(fixture.seller.client.mutation(api.galleryDeals.requestToGallery, {
+      vehicleGameId: fixture.vehicleGameId, galleryOwnerId: fixture.gallery.playerId,
+      mode: 'outright', price: 1_000_000, buyRequestId: requestId,
+    })).resolves.toBeTruthy();
   });
 
   it('bildirimi doğrudan anlaşmaya bağlar ve kaydı yalnızca katılımcılara gösterir', async () => {
@@ -196,21 +358,22 @@ describe('galeri anlaşması iptal komisyonu', () => {
     expect(result.deal?.cancellationFeePaidAt).toEqual(expect.any(Number));
   });
 
-  it('bakiye yetersizse mevcut tutarı aktarır ve anlaşmayı kilitli bırakmaz', async () => {
+  it('bakiye yetersizse eksik komisyonla iptale izin vermez', async () => {
     const fixture = await setup(79_999, 'insufficient');
     const dealId = await requestConsignment(fixture);
 
-    await fixture.seller.client.mutation(api.galleryDeals.respond, { dealId, action: 'cancel' });
+    await expect(fixture.seller.client.mutation(api.galleryDeals.respond, { dealId, action: 'cancel' }))
+      .rejects.toThrow('komisyonun tamamı');
 
     const result = await fixture.t.run(async (ctx) => ({
       seller: await ctx.db.get(fixture.seller.playerId),
       gallery: await ctx.db.get(fixture.gallery.playerId),
       deal: await ctx.db.get(dealId),
     }));
-    expect(result.seller?.balance).toBe(0);
-    expect(result.gallery?.balance).toBe(1_079_999);
-    expect(result.deal).toMatchObject({ status: 'cancelled', cancellationFeePaid: 79_999 });
-    expect(result.deal?.cancellationFeePaidAt).toEqual(expect.any(Number));
+    expect(result.seller?.balance).toBe(79_999);
+    expect(result.gallery?.balance).toBe(1_000_000);
+    expect(result.deal).toMatchObject({ status: 'pending' });
+    expect(result.deal?.cancellationFeePaidAt).toBeUndefined();
   });
 
   it('kabul edilmemiş karşı teklif reddedildiğinde ücret kesmez', async () => {
@@ -279,6 +442,96 @@ describe('galeri anlaşması iptal komisyonu', () => {
     expect(await fixture.t.run((ctx) => ctx.db.get(dealId))).toMatchObject({ status: 'expired' });
   });
 
+  it('konsinye talebi 24 saat sonra ücretsiz sona erer, araç serbest kalır ve yeniden gönderim galeriye bildirilir', async () => {
+    const fixture = await setup(100_000, 'consignment-expiry');
+    const outsider = await createPlayer(fixture.t, 'ExpiryOutsider', 100_000);
+    const dealId = await requestConsignment(fixture);
+    const original = await fixture.t.run(ctx => ctx.db.get(dealId));
+    expect(original?.expiresAt).toBeGreaterThan(original?.createdAt ?? 0);
+    await expect(outsider.client.mutation(api.galleryDeals.resendExpiredConsignment, { dealId }))
+      .rejects.toThrow('Yeniden gönderilebilecek');
+    await expect(fixture.seller.client.mutation(api.galleryDeals.resendExpiredConsignment, { dealId }))
+      .rejects.toThrow('henüz dolmadı');
+
+    await fixture.t.run(ctx => ctx.db.patch(dealId, { expiresAt: Date.now() - 1 }));
+    await fixture.t.mutation(internal.galleryDeals.expireInvite, { dealId });
+    await fixture.t.mutation(internal.galleryDeals.expireInvite, { dealId });
+    const beforeResend = await fixture.t.run(async ctx => ({
+      deal: await ctx.db.get(dealId),
+      seller: await ctx.db.get(fixture.seller.playerId),
+      gallery: await ctx.db.get(fixture.gallery.playerId),
+      vehicle: await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', fixture.vehicleGameId)).unique(),
+    }));
+    expect(beforeResend.deal?.status).toBe('expired');
+    expect(beforeResend.deal?.events.filter(e => e.type === 'expired')).toHaveLength(1);
+    expect(beforeResend.seller?.balance).toBe(100_000);
+    expect(beforeResend.gallery?.balance).toBe(1_000_000);
+    expect(beforeResend.vehicle?.availability?.activeGalleryDealId).toBeUndefined();
+    await expect(fixture.gallery.client.mutation(api.galleryDeals.respond, { dealId, action: 'accept' }))
+      .rejects.toThrow('artık işlem kabul etmiyor');
+
+    const newId = await fixture.seller.client.mutation(api.galleryDeals.resendExpiredConsignment, { dealId });
+    await expect(fixture.seller.client.mutation(api.galleryDeals.resendExpiredConsignment, { dealId }))
+      .rejects.toThrow('devam eden bir galeri anlaşması');
+    const afterResend = await fixture.t.run(async ctx => ({
+      deal: await ctx.db.get(newId),
+      vehicle: await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', fixture.vehicleGameId)).unique(),
+      notifications: await ctx.db.query('notifications').withIndex('by_player', q => q.eq('playerId', fixture.gallery.playerId)).take(10),
+    }));
+    expect(afterResend.deal).toMatchObject({ status: 'pending', initiatedBy: 'seller', mode: 'consignment', price: 1_000_000 });
+    expect(afterResend.deal?.expiresAt).toBeGreaterThan(afterResend.deal?.createdAt ?? 0);
+    expect(afterResend.vehicle?.availability?.activeGalleryDealId).toBe(newId);
+    expect(afterResend.notifications.some(n => n.targetPath === `/gallery/deal/${newId}`)).toBe(true);
+  });
+
+  it('eski konsinye kayıtlarını partiler halinde sürelendirir ve geçmiş olanları ücretsiz kapatır', async () => {
+    const fixture = await setup(100_000, 'legacy-expiry');
+    const dealId = await requestConsignment(fixture);
+    await fixture.t.run(ctx => ctx.db.patch(dealId, {
+      createdAt: Date.now() - 2 * 24 * 60 * 60 * 1000,
+      expiresAt: undefined,
+    }));
+
+    await fixture.t.mutation(internal.galleryDeals.ensureLegacyExpiryBackfill, {});
+    const result = await fixture.t.mutation(internal.galleryDeals.processLegacyExpiryBackfill, {});
+    expect(result).toMatchObject({ completed: true });
+    await fixture.t.mutation(internal.galleryDeals.processLegacyExpiryBackfill, {});
+    const state = await fixture.t.run(async ctx => ({
+      deal: await ctx.db.get(dealId),
+      vehicle: await ctx.db.query('vehicles').withIndex('by_gameId', q => q.eq('gameId', fixture.vehicleGameId)).unique(),
+      seller: await ctx.db.get(fixture.seller.playerId),
+    }));
+    expect(state.deal?.status).toBe('expired');
+    expect(state.deal?.events.filter(e => e.type === 'expired')).toHaveLength(1);
+    expect(state.vehicle?.availability?.activeGalleryDealId).toBeUndefined();
+    expect(state.seller?.balance).toBe(100_000);
+    const newId = await fixture.seller.client.mutation(api.galleryDeals.resendExpiredConsignment, { dealId });
+    expect(newId).not.toBe(dealId);
+  });
+
+  it('eski ama henüz 24 saati dolmamış konsinye teklifine bitiş tarihi atar', async () => {
+    const fixture = await setup(100_000, 'legacy-future');
+    const dealId = await requestConsignment(fixture);
+    const createdAt = Date.now() - 60 * 60 * 1000;
+    await fixture.t.run(ctx => ctx.db.patch(dealId, { createdAt, expiresAt: undefined }));
+    await fixture.t.mutation(internal.galleryDeals.ensureLegacyExpiryBackfill, {});
+    await fixture.t.mutation(internal.galleryDeals.processLegacyExpiryBackfill, {});
+    const deal = await fixture.t.run(ctx => ctx.db.get(dealId));
+    expect(deal?.status).toBe('pending');
+    expect(deal?.expiresAt).toBe(createdAt + 24 * 60 * 60 * 1000);
+  });
+
+  it('süre sınırında kabul yerine açık expired sonucu döndürür', async () => {
+    const fixture = await setup(100_000, 'expiry-action');
+    const dealId = await requestConsignment(fixture);
+    await fixture.t.run(ctx => ctx.db.patch(dealId, { expiresAt: Date.now() - 1 }));
+    await expect(fixture.gallery.client.mutation(api.galleryDeals.respond, { dealId, action: 'accept' }))
+      .resolves.toBe('expired');
+    const deal = await fixture.t.run(ctx => ctx.db.get(dealId));
+    expect(deal?.status).toBe('expired');
+    expect(deal?.events.filter(e => e.type === 'accepted')).toHaveLength(0);
+  });
+
   it('taraflar birbirini engellese bile açık karşı teklif görünür ve ücretsiz reddedilebilir', async () => {
     const fixture = await setup(100_000, 'blocked-reject');
     const dealId = await requestConsignment(fixture);
@@ -312,11 +565,13 @@ describe('galeri anlaşması iptal komisyonu', () => {
       seller: await ctx.db.get(fixture.seller.playerId),
       gallery: await ctx.db.get(fixture.gallery.playerId),
       deal: await ctx.db.get(dealId),
+      notification: await ctx.db.query('notifications').withIndex('by_player', q => q.eq('playerId', fixture.seller.playerId)).first(),
     }));
     expect(result.seller?.balance).toBe(100_000);
     expect(result.gallery?.balance).toBe(1_000_000);
     expect(result.deal).toMatchObject({ status: 'rejected' });
     expect(result.deal?.cancellationFeePaidAt).toBeUndefined();
+    expect(result.notification?.targetPath).toBe(`/gallery/deal/${dealId}`);
   });
 
   it('doğrudan satış talebinin iptalinde komisyon kesmez', async () => {

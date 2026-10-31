@@ -1,0 +1,21 @@
+// Shared palette for the home screen's circular shortcuts.
+export const shortcutTheme = {
+  foreground: '#FFFFFF',
+  edge: '#FFFFFF',
+  surface: '#FFFFFF',
+  ink: '#203247',
+  quizTint: '#E4F3F7',
+  duelTint: '#F0EAF9',
+  marketTint: '#E5F3ED',
+  emergencyTint: '#FBECE7',
+  quiz: '#086B87',
+  quizPressed: '#07556C',
+  duel: '#6850A1',
+  duelPressed: '#513C83',
+  market: '#23765F',
+  marketPressed: '#195B49',
+  emergency: '#B34E3C',
+  emergencyPressed: '#923D2E',
+  trigger: '#24384B',
+  triggerPressed: '#172A3B',
+};

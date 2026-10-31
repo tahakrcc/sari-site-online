@@ -20,6 +20,16 @@ async function fixture(t: ReturnType<typeof convexTest>) {
 }
 
 describe('push delivery receipts', () => {
+  it('clears only the authenticated player legacy registrations', async () => {
+    const t = convexTest(schema, modules);
+    const { userId, playerId, token } = await fixture(t);
+    await t.withIdentity({ subject: userId }).mutation(api.players.registerPushToken, { token });
+    await t.withIdentity({ subject: userId }).mutation(api.players.clearMyPushTokens, {});
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(playerId))?.pushTokens).toEqual([]);
+      expect(await ctx.db.query('pushTokenRegistrations').withIndex('by_token', q => q.eq('token', token)).unique()).toBeNull();
+    });
+  });
   it('atomically transfers one physical token to the newly signed-in account', async () => {
     const t = convexTest(schema, modules);
     const first = await fixture(t);

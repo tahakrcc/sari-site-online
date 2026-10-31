@@ -119,7 +119,8 @@ const requiredChecks = [
   ['convex/schema.ts', /by_status_and_location_and_publishedAt/, 'en yeni ilan filtresinin konum indeksi yok'],
   ['convex/schema.ts', /by_listing_and_active_and_targetPrice/, 'fiyat alarmları aktif hedef fiyat indeksi kullanmıyor'],
   ['convex/lib/galleryDenorm.ts', /export async function syncListingGalleryFields/, 'galeri denormalizasyon senkronizasyonu yok'],
-  ['convex/lib/playerXp.ts', /syncListingGalleryFieldsOnLevelChange/, 'seviye değişiminde galeri tier senkronizasyonu yok'],
+  ['convex/lib/playerXp.ts', /patchPlayerWithMetrics/, 'XP yazımı galeri haklarını koruyan ortak yardımcıdan geçmiyor'],
+  ['convex/lib/metrics.ts', /await syncListingGalleryFields/, 'ticari kademe değişiminde ilan galeri senkronizasyonu yok'],
   ['convex/announcements.ts', /export const notifyBatch = internalMutation/, 'duyuru yayını partili değil'],
   ['convex/lib/notificationFanout.ts', /export const process = internalMutation/, 'pazar bildirimleri kalıcı iş kuyruğunda değil'],
   ['convex/lib/notificationFanout.ts', /export const recoverStale = internalMutation/, 'takılan bildirim işleri için kurtarma işi yok'],
@@ -282,7 +283,8 @@ const intentionalBoundedQueries = new Map([
   ['take500:convex/catalog.ts:vehicleCatalog', 2], // Yalnız eski mobil admin uyumluluğu; yeni admin cursor kullanır.
   ['take500:convex/catalog.ts:vehicleModels', 1], // Eski mobil admin katalog eşlemesi.
   ['take500:convex/vehicleModels.ts:vehicleModels', 1], // 1.0.2 model önbelleği; yeni istemci tek slug çeker.
-  ['take5000:convex/listings.ts:marketAggregations', 2], // Paket 6'da aggregate/cursor yapısına taşınacak.
+  ['take5000:convex/listings.ts:marketAggregations', 1], // Paket 6'da aggregate/cursor yapısına taşınacak.
+  ['take5001:convex/listings.ts:marketAggregations', 1], // Sentinel aşılınca kesin toplam yerine null; listingLocationFilter regresyonu.
   ['take5001:convex/listings.ts:listings', 7], // Paket 6'da filtre sayaçlarıyla kaldırılacak.
   ['take250:convex/players.ts:listings', 1], // Galeri güven puanı fallback'i.
   ['take250:convex/reviews.ts:reviews', 1], // Eski değerlendirme isteği fallback'i.
@@ -385,18 +387,32 @@ for (const directory of ['app', 'components', 'hooks', 'admin/src']) {
 // Filtreyi paginate sonrasında uygulayan mevcut fonksiyonlar açıkça kayıtlıdır.
 // Yeni bir örnek eklendiğinde sonuç sayısı/arama semantiği incelenmeden geçemez.
 const intentionalPostPaginationFilters = new Set([
+  // Viewer-specific votes/blocks cannot be encoded by the match index. Empty
+  // pages preserve continuation; the duel UI keeps load-more visible.
+  'convex/dailyDuels.ts:feedPaged',
   'convex/adminOperations.ts:transactionsPaged', 'convex/adminPanel.ts:playersPaged',
   'convex/buyRequests.ts:browsePaged', 'convex/catalog.ts:listForPhotosPaged',
   'convex/emergencyListings.ts:notifyBatch', 'convex/galleryDeals.ts:incomingPaged',
+  // Gallery request search pages are bounded; budget/availability/blocks apply
+  // only to that page. GalleryMatchPicker preserves explicit empty-page continuation.
+  'convex/galleryDashboard.ts:candidatesPaged',
   'convex/galleryDeals.ts:minePaged', 'convex/garageContest.ts:entriesPaged',
-  'convex/listings.ts:listActivePaged', 'convex/migrations/operationalMetricsJobs.ts:processGallery',
+  // searchGlobalPaged keeps the cursor from the search index; blocked sellers and
+  // false-positive token matches are filtered per page, then the UI offers the next cursor.
+  'convex/listings.ts:listActivePaged', 'convex/listings.ts:searchGlobalPaged', 'convex/migrations/operationalMetricsJobs.ts:processGallery',
+  // Showcase scans at most three small pages automatically; blocked sellers
+  // cannot be encoded in the listing index. The full feed exposes load-more.
+  'convex/listings.ts:showcasePaged',
   'convex/migrations/safeTransition.ts:run', 'convex/offers.ts:mineAsBuyerPaged',
-  'convex/offers.ts:mineAsSellerPaged', 'convex/players.ts:syncCollectibleAvatarUnlocksBatch',
+  'convex/offers.ts:mineAsSellerPaged', 'convex/offers.ts:mineByStatusPaged', 'convex/players.ts:syncCollectibleAvatarUnlocksBatch',
   'convex/players.ts:galleriesPaged', 'convex/players.ts:directoryPaged',
   'convex/players.ts:chargeGalleryUpkeep', 'convex/support.ts:myThreadsPaged',
   'convex/support.ts:backfillThreadUnread', 'convex/tradeOffers.ts:myEligibleVehiclesPaged',
   'convex/tradeOffers.ts:mineAsProposerPaged', 'convex/tradeOffers.ts:mineAsRecipientPaged',
   'convex/vehicles.ts:minePaged', 'convex/vehicles.ts:mineGallerySaleCandidatesPaged',
+  // Wanted ads page through the indexed active feed; blocked buyers are
+  // removed only within that bounded page. The UI exposes the next cursor.
+  'convex/wantedRequests.ts:browse',
 ]);
 for (const absolutePath of listTypeScriptFiles(join(repositoryRoot, 'convex'))) {
   const file = relative(repositoryRoot, absolutePath);
@@ -404,6 +420,14 @@ for (const absolutePath of listTypeScriptFiles(join(repositoryRoot, 'convex'))) 
   const source = readFileSync(absolutePath, 'utf8');
   const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   for (const statement of sourceFile.statements) {
+    // History indexes must see admin, deletion and scheduled writes too.
+    if (file !== 'convex/functions.ts' && ts.isImportDeclaration(statement)
+      && ts.isStringLiteral(statement.moduleSpecifier) && statement.moduleSpecifier.text.endsWith('_generated/server')) {
+      const imports = statement.importClause?.namedBindings;
+      if (imports && ts.isNamedImports(imports) && imports.elements.some(element => ['mutation', 'internalMutation'].includes((element.propertyName ?? element.name).text))) {
+        failures.push(`${file}: mutation kayıtları galeri geçmişi tetikleyicilerini içeren functions modülünden gelmeli`);
+      }
+    }
     if (!ts.isVariableStatement(statement)) continue;
     for (const declaration of statement.declarationList.declarations) {
       if (!ts.isIdentifier(declaration.name) || !declaration.initializer || !ts.isCallExpression(declaration.initializer)) continue;
@@ -418,6 +442,7 @@ for (const absolutePath of listTypeScriptFiles(join(repositoryRoot, 'convex'))) 
 // Ölçek paketinin sayısal eşikleri tesadüfen küçültülürse testler yeşil kalsa
 // bile sertifika geçersiz sayılır.
 const requiredScaleScenarios = [
+  ['convex/listingSearch.test.ts', /index < 521[\s\S]*searchGlobalPaged[\s\S]*toHaveLength\(521\)/, '501+ ilanlık global arama sayfalama senaryosu yok'],
   ['convex/vehicleOwnership.test.ts', /1_001[\s\S]*activeOwnedCount[\s\S]*1_001/, '1.001 araçlı açılış sahiplik özeti senaryosu yok'],
   ['convex/paginationScale.test.ts', /1_001[\s\S]*pagination_player_1000/, '1.001 oyuncu sayfalama senaryosu yok'],
   ['convex/safeTransition.test.ts', /521 oyuncuyu[\s\S]*kesintiden sonra/, '501+ migration devam senaryosu yok'],

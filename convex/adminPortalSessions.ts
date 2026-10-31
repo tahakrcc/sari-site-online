@@ -1,10 +1,11 @@
+import { internalMutation } from './functions';
 import { v } from 'convex/values';
 
 import { invalidateSessions } from '@convex-dev/auth/server';
 
 import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { internalAction, internalMutation, internalQuery } from './_generated/server';
+import { internalAction, internalQuery } from './_generated/server';
 
 const PORTAL_AUTH_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const CLEANUP_BATCH = 100;

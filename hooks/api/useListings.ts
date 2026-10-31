@@ -30,6 +30,10 @@ export function useAnyListing(gameId?: string) {
   return useQuery(api.listings.getAny, gameId ? { gameId } : 'skip');
 }
 
+export function useListingPriceContext(gameId?: string) {
+  return useQuery(api.listings.priceContext, gameId ? { gameId } : 'skip');
+}
+
 export function useListingMutations() {
   // İlan ver/kapat/fiyat = ücret/varlık taşır → offline-korumalı (asılı kalmasın).
   const createListing = useOnlineMutation(api.listings.create);
