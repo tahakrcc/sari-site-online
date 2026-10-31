@@ -33,6 +33,10 @@ export function useInspectionPermission(listingGameId?: string, buyerId?: Id<'pl
     listingGameId ? { listingGameId, ...(buyerId ? { buyerId } : {}) } : 'skip');
 }
 
+export function usePendingInspectionRequests(buyerId?: Id<'players'>) {
+  return useQuery(api.inspections.pendingForConversation, buyerId ? { buyerId } : 'skip');
+}
+
 export function useInspectionMutations() {
   const beginInspection = useMutation(api.inspections.beginInspection);
   const runInspection = useMutation(api.inspections.runInspection);

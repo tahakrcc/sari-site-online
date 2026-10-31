@@ -47,6 +47,27 @@ export const permissionForListing = query({
   },
 });
 
+export const pendingForConversation = query({
+  args: { buyerId: v.id('players') },
+  returns: v.array(v.object({ listingGameId: v.string(), title: v.string() })),
+  handler: async (ctx, { buyerId }) => {
+    const seller = await currentPlayer(ctx);
+    if (!seller || seller._id === buyerId) return [];
+    const requests = await ctx.db.query('inspectionPermissions')
+      .withIndex('by_seller_buyer_status_updatedAt', q => q
+        .eq('sellerId', seller._id).eq('buyerId', buyerId).eq('status', 'pending'))
+      .order('desc').take(20);
+    const listings = await Promise.all(requests.map(request => ctx.db.query('listings')
+      .withIndex('by_gameId', q => q.eq('gameId', request.listingGameId)).unique()));
+    return requests.flatMap((request, index) => {
+      const listing = listings[index];
+      if (!listing || listing.status !== 'active' || listing.sellerType !== 'player' || listing.sellerId !== seller._id) return [];
+      return [{ listingGameId: request.listingGameId,
+        title: listing.title ?? `${listing.brand} ${listing.model} ${listing.trim}` }];
+    });
+  },
+});
+
 function cancelInspection(message: string): never {
   throw new ConvexError({ code: 'INSPECTION_CANCELLED', message });
 }

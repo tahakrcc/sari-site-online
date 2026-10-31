@@ -20,7 +20,7 @@ import { usePlayerStore } from '@/store/player';
 import { ChatMessage, PresetMessage, PresetMessageId } from '@/types/messaging';
 import { OfferEvent, VehicleOffer } from '@/types/offer';
 import { formatPrice } from '@/data/mock';
-import { useAnyListing, useInspectionPermission, useMessagingMutations, useMyInspectionForListing, useOfferMutations, useOffersForListingState, useSharedReport, useThread, useThreadMessages } from '@/hooks/api';
+import { useAnyListing, useInspectionPermission, useMessagingMutations, useMyInspectionForListing, useOfferMutations, useOffersForListingState, usePendingInspectionRequests, useSharedReport, useThread, useThreadMessages } from '@/hooks/api';
 import type { Id } from '@/convex/_generated/dataModel';
 import { OFFER_RULES, QUICK_OFFER_RATES, minimumOfferAmount, quickOfferAmount } from '@/shared/offerConfig';
 import { errorMessage } from '@/lib/errors';
@@ -68,12 +68,15 @@ export default function ConversationScreen() {
     effectiveListingId,
     audience === 'seller' && thread?.otherId && !thread.otherId.startsWith('system-') ? thread.otherId as Id<'players'> : undefined,
   );
+  const pendingInspectionRequests = usePendingInspectionRequests(
+    thread?.otherId && !thread.otherId.startsWith('system-') ? thread.otherId as Id<'players'> : undefined,
+  );
   const hasInspection = Boolean(effectiveListingId && audience === 'buyer' && (
     Boolean(inspectionReport) || Boolean(sharedInspection?.shared)
   ));
   const presets = useMemo(() => audience && !isScrapListing
     ? presetsForAudience(audience, hasInspection).filter(preset => {
-      if (preset.id === 'inspection_allowed' || preset.id === 'inspection_denied') return inspectionPermission === 'pending';
+      if (preset.id === 'inspection_allowed' || preset.id === 'inspection_denied') return false;
       return true;
     }) : [], [audience, hasInspection, isScrapListing, inspectionPermission]);
   const presetGroups = useMemo(() => groupPresets(presets), [presets]);
@@ -127,12 +130,12 @@ export default function ConversationScreen() {
     setOfferOpen(true);
   };
 
-  const send = async (presetId: PresetMessageId) => {
+  const send = async (presetId: PresetMessageId, targetListingId = effectiveListingId) => {
     if (!thread || busy) return;
     setBusy(true);
     setError('');
     try {
-      await sendPreset({ threadId: thread.id as any, presetId, listingGameId: effectiveListingId });
+      await sendPreset({ threadId: thread.id as any, presetId, listingGameId: targetListingId });
       setPresetOpen(false);
       scrollToLatest();
     } catch (reason) {
@@ -204,14 +207,14 @@ export default function ConversationScreen() {
     <MarketHeader title={otherName} compact onBack={() => router.back()} profilePlayerId={otherPlayerId} profileLabel={otherName} />
     {subjectTitle ? <Pressable disabled={!effectiveListingId} onPress={() => effectiveListingId && router.push(`/listing/${effectiveListingId}`)} style={styles.vehicleBar}><View style={styles.vehicleIcon}><AppIcon name="car" size={20} color={colors.brandBlue} /></View><View style={styles.subjectCopy}><Text style={styles.vehicleTitle} numberOfLines={1}>{subjectTitle}</Text><Text style={styles.vehicleId}>{subjectMeta}</Text></View><View style={styles.secureBadge}><AppIcon name="lock" size={13} color={colors.success} /><Text style={styles.secureText}>GÜVENLİ</Text></View></Pressable> : null}
     <View style={styles.lockNotice}><AppIcon name="lock" size={13} color={colors.info} /><Text style={styles.lockNoticeText}>{isScrapListing ? 'Hurdalık ilanları sabit fiyatlıdır; mesaj, teklif ve takas kapalıdır.' : 'Yalnızca onaylı hazır cümleler gönderilebilir.'}</Text></View>
-    {inspectionPermission === 'pending' && listing?.sellerType === 'player' && audience === 'seller' ? <View style={styles.permissionCard}>
+    {pendingInspectionRequests?.map(request => <View key={request.listingGameId} style={styles.permissionCard}>
       <Text style={styles.permissionTitle}>Ekspertiz izni istendi</Text>
-      <Text style={styles.permissionText}>Bu alıcı, {listing.brand} {listing.model} için ücretli ekspertiz yaptırmak istiyor.</Text>
+      <Text style={styles.permissionText}>{request.title} için ekspertiz isteği</Text>
       <View style={styles.permissionActions}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Ekspertiz isteğini reddet" disabled={busy} onPress={() => send('inspection_denied')} style={[styles.permissionAction, styles.permissionDeny, busy && styles.disabled]}><Text style={styles.permissionDenyText}>Reddet</Text></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Ekspertiz isteğini kabul et" disabled={busy} onPress={() => send('inspection_allowed')} style={[styles.permissionAction, styles.permissionAllow, busy && styles.disabled]}><Text style={styles.permissionAllowText}>İzin ver</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={`${request.title} ekspertiz isteğini reddet`} disabled={busy} onPress={() => send('inspection_denied', request.listingGameId)} style={[styles.permissionAction, styles.permissionDeny, busy && styles.disabled]}><Text style={styles.permissionDenyText}>Reddet</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={`${request.title} ekspertiz isteğini kabul et`} disabled={busy} onPress={() => send('inspection_allowed', request.listingGameId)} style={[styles.permissionAction, styles.permissionAllow, busy && styles.disabled]}><Text style={styles.permissionAllowText}>İzin ver</Text></Pressable>
       </View>
-    </View> : null}
+    </View>)}
     {inspectionPermission === 'pending' && audience === 'buyer' ? <View style={styles.lockNotice}><AppIcon name="shield" size={13} color={colors.info} /><Text style={styles.lockNoticeText}>Ekspertiz isteğin için satıcının yanıtı bekleniyor.</Text></View> : null}
     {inspectionPermission === 'approved' && audience === 'buyer' ? <Pressable onPress={() => effectiveListingId && router.push(`/inspection/${effectiveListingId}`)} style={styles.lockNotice}><AppIcon name="verified" size={13} color={colors.success} /><Text style={styles.lockNoticeText}>Satıcı izin verdi. Ekspertiz yaptırmak için dokun.</Text></Pressable> : null}
     <FlatList

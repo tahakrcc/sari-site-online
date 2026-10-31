@@ -142,6 +142,38 @@ describe('ekspertiz tamamlama akışı', () => {
     expect((await buyer.mutation(api.inspections.beginInspection, { listingGameId: 'listing-inspection-1' })).requestId).not.toBeNull();
   });
 
+  it('aynı sohbette ikinci ilanın ekspertiz isteği ayrı onaylanır', async () => {
+    const { t, buyer, other, buyerId, sellerId, listingId } = await setup();
+    await t.run(async ctx => {
+      const first = (await ctx.db.get(listingId))!;
+      const { _id, _creationTime, ...copy } = first;
+      await ctx.db.patch(listingId, { sellerType: 'player', sellerId, sellerName: 'Diğer' });
+      await ctx.db.insert('listings', { ...copy, gameId: 'listing-inspection-2',
+        title: 'İkinci Sedan', sellerType: 'player', sellerId, sellerName: 'Diğer' });
+      const existing = await ctx.db.query('inspectionPermissions').withIndex('by_listing_buyer', q =>
+        q.eq('listingGameId', 'listing-inspection-1').eq('buyerId', buyerId)).unique();
+      if (existing) await ctx.db.delete(existing._id);
+    });
+    const threadId = await buyer.mutation(api.messaging.ensureThread,
+      { otherPlayerId: sellerId, listingGameId: 'listing-inspection-1' });
+    await buyer.mutation(api.messaging.sendPreset,
+      { threadId, presetId: 'inspection_request', listingGameId: 'listing-inspection-1' });
+    await other.mutation(api.messaging.sendPreset,
+      { threadId, presetId: 'inspection_allowed', listingGameId: 'listing-inspection-1' });
+    await buyer.mutation(api.messaging.sendPreset,
+      { threadId, presetId: 'inspection_request', listingGameId: 'listing-inspection-2' });
+
+    expect(await other.query(api.inspections.pendingForConversation, { buyerId }))
+      .toEqual([{ listingGameId: 'listing-inspection-2', title: 'İkinci Sedan' }]);
+    await other.mutation(api.messaging.sendPreset,
+      { threadId, presetId: 'inspection_allowed', listingGameId: 'listing-inspection-2' });
+    expect(await other.query(api.inspections.pendingForConversation, { buyerId })).toEqual([]);
+    expect(await buyer.query(api.inspections.permissionForListing,
+      { listingGameId: 'listing-inspection-1' })).toBe('approved');
+    expect(await buyer.query(api.inspections.permissionForListing,
+      { listingGameId: 'listing-inspection-2' })).toBe('approved');
+  });
+
   it('satıcı onayı tamamlama öncesi geçersizleşirse ücret almaz ve rapor üretmez', async () => {
     const { t, buyer, other, buyerId, sellerId, listingId } = await setup();
     await t.run(async ctx => {

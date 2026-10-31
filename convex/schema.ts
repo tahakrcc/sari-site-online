@@ -2665,7 +2665,8 @@ export default defineSchema({
     status: v.union(v.literal('pending'), v.literal('approved'), v.literal('denied')),
     updatedAt: v.number(),
   }).index('by_listing_buyer', ['listingGameId', 'buyerId'])
-    .index('by_seller_status_updatedAt', ['sellerId', 'status', 'updatedAt']),
+    .index('by_seller_status_updatedAt', ['sellerId', 'status', 'updatedAt'])
+    .index('by_seller_buyer_status_updatedAt', ['sellerId', 'buyerId', 'status', 'updatedAt']),
 
   // Ekspertiz raporları (satın alan oyuncuya özel).
   inspections: defineTable({
