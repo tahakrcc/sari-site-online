@@ -1,7 +1,7 @@
 import React from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 const s = vi.hoisted(() => ({ cursor: 0, overrides: {} as Record<number, unknown>, candidates: vi.fn(), garage: vi.fn(), focused: true, dashboard: vi.fn(), effects: [] as Array<{ effect: () => void; deps: unknown[] }>, gallery: undefined as any, listing: undefined as any,
-  inspect: vi.fn(), shared: vi.fn(), permission: vi.fn(), migrate: vi.fn(async () => true), clock: vi.fn(), query: vi.fn(), mutation: vi.fn(), presets: vi.fn(() => []),
+  inspect: vi.fn(), shared: vi.fn(), permission: vi.fn(), pendingPermissions: vi.fn(() => []), migrate: vi.fn(async () => true), clock: vi.fn(), query: vi.fn(), mutation: vi.fn(), presets: vi.fn(() => []),
 }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), useState: (v: unknown) => [Object.hasOwn(s.overrides, s.cursor) ? s.overrides[s.cursor++] : (s.cursor++, v), vi.fn()], useCallback: (fn: unknown) => fn, useRef: (v: unknown) => ({ current: v }), useMemo: (fn: () => unknown) => fn(), useEffect: (effect: () => void, deps: unknown[]) => s.effects.push({ effect, deps }) }));
 vi.mock('react-native', () => ({ View: 'View', Pressable: 'Pressable', FlatList: 'FlatList', ScrollView: 'ScrollView', ActivityIndicator: 'Spinner', Platform: { OS: 'ios' }, StyleSheet: { create: (v: unknown) => v } }));
@@ -51,6 +51,7 @@ vi.mock('@/hooks/api', () => ({
  useMessagingMutations: () => ({}), useOfferMutations: () => ({}), useOffersForListing: () => [],
  useOffersForListingState: () => ({ items: [], isLoading: false }),
  useMyInspectionForListing: s.inspect, useSharedReport: s.shared, useInspectionPermission: s.permission,
+ usePendingInspectionRequests: s.pendingPermissions,
  useGalleryProfileMutations: () => ({ migrateLegacyGalleryFlag: s.migrate }),
 }));
 vi.mock('@/components/vehicle/PhotoThumbnail', () => ({ PhotoThumbnail: 'Thumbnail' }));
