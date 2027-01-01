@@ -1,31 +1,57 @@
 # Sarı Araba yönetim paneli
 
-Bu klasör Yazılım Doğrulama ve Geçerleme dersi için ayrılmıştır. Değişiklikler burada yapılır. Oyunun kaynak klasörü, canlı veri tabanı ve gerçek kullanıcı hesapları bu çalışma için gerekli değildir.
+Yazılım Doğrulama ve Geçerleme projesi, özel araç kampanyalarının taslak, yayın ve kapatma işlemlerini sınar. [Ödev dalındaki değişiklikler ve testler](https://github.com/tahakrcc/sari-site-online/actions?query=branch%3Aodev%2Fyazilim-dogrulama) GitHub Actions üzerinden izlenebilir.
 
-## İlk adım · Yerel kopya
+## Yerel kurulum
 
-Bu çalışma [odev/yazilim-dogrulama](https://github.com/tahakrcc/sari-site-online/tree/odev/yazilim-dogrulama) dalındadır. Node.js 22.13 veya üzeri gerekir. Depo kökünden `cd admin` ile panel klasörüne geçin.
+Node.js 22.13 veya üzeri, JDK 21 ve Maven 3.9 gerekir. Bu bölümdeki komutları depo kökündeki `admin` klasöründe çalıştırın.
 
-- İlk kurulumda `npm ci` bağımlılıkları kurar.
-- `npm run dev` geliştirme sunucusunu [5199 numaralı yerel portta](http://127.0.0.1:5199/) açar.
-- `npm test` panelin Vitest testlerini çalıştırır.
-- `npm run build` TypeScript denetimi, derleme, canlı bağlantı işaretleri ve paket boyutu kontrollerini yapar.
-- `npm run preview` son derlemeyi [4199 numaralı yerel portta](http://127.0.0.1:4199/) sunar.
+```sh
+npm ci
+npm run build
+npm run test:coverage
+mvn -B -ntp -f backend/pom.xml clean package
+java -Ddb=jdbc:h2:./backend/data/campaigns -jar backend/target/panel.jar
+```
 
-Deneme hesabının kullanıcı adı ve şifresi `demo`. Giriş tarayıcı içinde taklit edilir. Gerçek yönetici bilgilerini kullanmayın. Örnek oturum 30 dakika sürer. Kampanya kayıtları bellekte tutulur ve sayfa yenilendiğinde sıfırlanır.
+[Paneli açın](http://127.0.0.1:8097/). Kullanıcı adı ve parola `demo`. Bu, tarayıcıdaki örnek oturumdur. Gerçek hesaplar kullanılmaz. Sunucu yalnızca 127.0.0.1 üzerinde dinler. Kampanya kayıtları H2 dosyasında saklanır. Diğer ekranlardaki veriler örnektir. Geliştirme sırasında Java çalışırken `npm run dev` ile arayüzü 5199 portunda açabilirsiniz.
 
-## Kontrol senaryosu
+## Derste gösterilecek örnek
 
-1. Giriş yapıp kontrol merkezinde iki örnek oyuncu olduğunu doğrula.
-2. Simsarlık ekranında **Özel araç saatlerini yönet** seçeneğini aç.
-3. Bir ad gir. Aynı gün için başlangıcı 18.00, bitişi 17.00 seç. Kaydettiğinde hata mesajı görünmeli.
-4. Bitişi 20.00 yap ve tekrar kaydet. Taslak listede görünmeli.
-5. Çıkış yap. Deneme hesabının giriş ekranı açılmalı.
+1. **Simsarlık → Özel araç saatlerini yönet** ekranını açın. Bir ad girin, aynı gün 18.00 ile 17.00 arasında bir kampanya kaydetmeyi deneyin. Bitiş hatası görünür.
+2. Bitişi 20.00 olarak düzeltin. Araç kimliğine A yazın ve kaydedin. Kaydedilmemiş değişiklik varken yayın düğmesi devre dışı kalır.
+3. Taslağı test ortamında yayımlayın. Sayfayı yenileyin ve kampanyanın hâlâ listede olduğunu gösterin.
+4. Aynı araç için 19.00–21.00 aralığında ikinci taslak oluşturun. Çakışma nedeniyle yayımlanamaz. Başlangıç 20.00 yapılırsa aralıklar bitişik olur ve yayın mümkündür.
 
-Bu akış yerel önizlemede elle doğrulandı. Mevcut dört dosyadaki 13 Vitest testi geçti. Bu kontroller Java, Selenium ve yapay zekâ aşamalarından ayrı tutulur.
+Boş havuz tüm araçları kapsar. Bir kampanya 0 ile 1000 arasında öncelik ve en fazla 40 farklı araç kimliği alır. Aynı anda iki yayın isteği gelirse sunucu çakışma kontrolünü ve kaydı tek işlem sırası içinde yapar.
 
-## Sınırlar ve sonraki adım
+## Test sırası
 
-Panelin sayfa kaynakları kopyalandı. Kontrol merkezi, oyuncu araması ve kampanya ekranı örnek veri kullanır. Bazı listeler boştur. Yerel veri desteği eklenmeyen ekranlarda açıklama gösterilir. Sunucuya bağlı işlemler kapalıdır. API tipleri yerel bir kopyadır. Vite, veri çağrılarını `tests/brokerage.mock.ts` dosyasına yönlendirir.
+| Aşama | Kontrol | Kanıt |
+| --- | --- | --- |
+| Derleme | TypeScript, Vite, izolasyon denetimi, Java 21 | Paketlenmiş panel |
+| Birim | 13 Vitest ve 14 JUnit testi | V8 ve JaCoCo HTML raporları |
+| Entegrasyon | 6 HTTP ve H2 testi, eşzamanlı yayın ve yeniden başlatma dahil | Surefire XML |
+| E2E | Chrome ile hatalı giriş ve kampanya yaşam döngüsü | 2 Selenium testi ve ekran görüntüleri |
+| AI | Qwen’in ürettiği değerlerle 7 servis senaryosu | agent.json |
+| Dağıtım | Ayrı bir GitHub çalıştırıcısında aynı JAR ve boş H2 | deploy-health.json |
 
-Sırada bağımsız Java kampanya servisi, JUnit ve JaCoCo var. Ardından veritabanı entegrasyonu, Selenium, AI ajanı ve test ortamına koşullu dağıtım gelecek.
+GitHub Actions ödev dalında `admin/**` veya ödev iş akışı değiştiğinde başlar. İlk hatada kalan testler ve dağıtım atlanır. Mevcut raporlar hata halinde de saklanır. Testler geçerse `odev-test` ortamında paket çalıştırılır. Sunucuya gömülen commit kimliği, panel başlığı ve boş kampanya listesi doğrulanır. Bu test ortamı iş bitince kapanır. JAR dosyası çalışmanın çıktılarından indirilebilir.
+
+JaCoCo, `Rules` sınıfında en az %85 satır ve %80 dal kapsamı arar. Bu eşikler projede seçilmiştir. Genel Java kapsamı ve Vitest’in ölçtüğü TypeScript kapsamı ayrı raporlanır.
+
+## Ek testleri yerelde çalıştırma
+
+Önce yukarıdaki derlemeyi tamamlayın. Selenium için Chrome ve uyumlu ChromeDriver gerekir. AI testi için Ollama’yı başka bir terminalde `OLLAMA_HOST=127.0.0.1:11571 ollama serve` ile başlatın. Python 3 kullanılır.
+
+```sh
+mvn -B -ntp -f backend/pom.xml -Dtest=ApiIT jacoco:prepare-agent surefire:test jacoco:report
+ci/run-service.sh selenium
+OLLAMA_HOST=127.0.0.1:11571 ollama pull qwen2.5:0.5b
+ci/run-service.sh agent
+ci/run-service.sh deploy
+```
+
+Her aşama ayrı bir geçici H2 veritabanı açar. AI ajanı entegrasyon test adlarını ve kuralları yerel modele verir. Model, izin verilen değerlerden girişleri seçer. Python bağımsız olarak beklenen HTTP kodunu ve çakışma sayısını hesaplar. Modelden gelen kod çalıştırılmaz. Model yanıt vermezse, çıktı geçersizse veya beklenti karşılanmazsa aşama başarısız olur.
+
+Yerelde Java raporu `backend/target/site/jacoco/index.html`, TypeScript raporu `coverage/index.html` ve ajan raporu `backend/target/agent.json` altındadır.
