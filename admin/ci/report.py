@@ -67,14 +67,25 @@ web = web_files.get("total",{})
 metrics = []
 for label, rows in [("Java · tüm sınıflar",java),("Java · Rules",[r for r in java if r["CLASS"]=="Rules"])]:
     metrics.append((label,coverage(rows,"LINE"),coverage(rows,"BRANCH")))
-metrics.append(("Web · Vitest V8", *[("%"+str(web[k]["pct"])) if k in web else "—" for k in ("lines","branches")]))
+def web_metric(values, key):
+    if key not in values:
+        return "—"
+    item = values[key]
+    return f"%{item['pct']} ({item['covered']}/{item['total']})"
+
+
+metrics.append(("Web · Vitest V8", web_metric(web,"lines"), web_metric(web,"branches")))
+web_keys = {"lines":"Satır", "branches":"Dal", "functions":"Fonksiyon", "statements":"İfade"}
+web_metrics = [(label, web_metric(web, key)) for key,label in web_keys.items()]
 
 for file,label in [("Login.tsx","Giriş"), ("BrokerageCampaigns.tsx","Kampanya"),
-                   ("Community.tsx","Oyuncu ve destek"), ("demoSession.ts","Oturum")]:
+                   ("Community.tsx","Oyuncu ve destek"), ("demoSession.ts","Oturum"),
+                   ("AddModel.tsx","Araç kataloğu"), ("TkCollectibles.tsx","Koleksiyonlar"),
+                   ("TkChests.tsx","Sandık ayarları"), ("Moderation.tsx","Şikâyetler"),
+                   ("Health.tsx","Operasyon sağlığı"), ("StorePurchases.tsx","Mağaza geçmişi")]:
     item = next((v for name,v in web_files.items() if Path(name).name == file), None)
     if item:
-        metrics.append(("Web · " + label, *[f"%{item[k]['pct']} ({item[k]['covered']}/{item[k]['total']})"
-                                           for k in ("lines","branches")]))
+        metrics.append(("Web · " + label, web_metric(item,"lines"), web_metric(item,"branches")))
 
 checks = {}
 if phase != "test":
@@ -120,7 +131,9 @@ for name, results in stages.items():
     html += f"<details><summary>{name} · {score(results)}</summary>"
     html += table(["Senaryo","Sonuç"],[(n,"Geçti" if ok else "Başarısız veya atlandı") for n,ok in results])+"</details>"
 html += "</section><section><h2>Kod kapsamı</h2>"+table(["Ölçüm","Satır","Dal"],metrics)
-html += "<p>JaCoCo eşikleri tüm Java kodunda %85 ve %75, Rules birim testlerinde %85 ve %80. V8, Vitest çalışmasında ölçülen dosyaları kapsar. Web alt sınırları %60 satır ve %50 dal.</p></section>"
+html += "<p>JaCoCo eşikleri tüm Java kodunda %85 ve %75, Rules birim testlerinde %85 ve %80. </p>"
+html += "<h2>Web kapsamı · Vitest V8</h2>" + table(["Ölçüm","Kapsam"],web_metrics)
+html += "<p>Her ölçümde en az %81 aranır. Oranlar Vitest ile çalıştırılan uygulama dosyalarını kapsar. Tarayıcı testleri ve test yardımcıları bu ölçüme dahil edilmez.</p></section>"
 html += "<section><h2>AI ajanı</h2><p>"+escape(agent.get("assessment","Ajan çıktısı yok."))+"</p>"
 if agent.get("error"):
     html += "<strong>"+escape(agent["error"])+"</strong>"
@@ -152,6 +165,7 @@ if images:
 (target / "report.html").write_text(html+"</html>",encoding="utf-8")
 summary = f"## {title} · {score(all_tests)}\n\n" + "\n".join(f"- {n} · {score(v)}" for n,v in stages.items())
 summary += "\n\n" + "\n".join(f"- {n} · Satır {line} · Dal {branch}" for n,line,branch in metrics)
+summary += "\n\nWeb · " + " · ".join(f"{label} {value}" for label,value in web_metrics)
 print(summary)
 if os.getenv("GITHUB_STEP_SUMMARY"):
     with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:

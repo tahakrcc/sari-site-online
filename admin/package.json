@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "check:isolation": "node scripts/check-isolation.mjs",
-    "test:coverage": "vitest run --coverage --coverage.thresholds.lines=60 --coverage.thresholds.branches=50 --coverage.reporter=html --coverage.reporter=json-summary --reporter=default --reporter=junit --outputFile.junit=backend/target/vitest.xml --coverage.reporter=text-summary"
+    "test:coverage": "vitest run --coverage --coverage.exclude=tests/panelHarness.ts --coverage.thresholds.lines=81 --coverage.thresholds.branches=81 --coverage.thresholds.functions=81 --coverage.thresholds.statements=81 --coverage.reporter=html --coverage.reporter=json-summary --reporter=default --reporter=junit --outputFile.junit=backend/target/vitest.xml --coverage.reporter=text-summary"
   },
   "dependencies": {
     "@google/model-viewer": "^4.2.0",

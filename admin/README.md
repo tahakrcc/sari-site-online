@@ -28,12 +28,12 @@ Boş havuz tüm araçları kapsar. Bir kampanya 0 ile 1000 arasında öncelik ve
 
 ## Test sırası
 
-153 kontrolün 71’i web, 19’u Java birim testi, 11’i entegrasyon, 7’si Selenium ve 45’i AI destekli API senaryosudur. Her AI senaryosu bir kez sayılır. Doğrulama amaçlı ek okumalar bu sayıya dahil edilmez.
+215 kontrolün 133’ü web, 19’u Java birim testi, 11’i entegrasyon, 7’si Selenium ve 45’i AI destekli API senaryosudur. Her AI senaryosu bir kez sayılır. Doğrulama amaçlı ek okumalar bu sayıya dahil edilmez.
 
 | Aşama | Kontrol | Kanıt |
 | --- | --- | --- |
 | Derleme | TypeScript, Vite, izolasyon denetimi, Java 21 | Paketlenmiş panel |
-| Birim | 71 Vitest ve 19 JUnit testi | V8 ve JaCoCo HTML raporları |
+| Birim | 133 Vitest ve 19 JUnit testi | V8 ve JaCoCo HTML raporları |
 | Entegrasyon | 11 HTTP ve H2 testi, eşzamanlı yayın ve yeniden başlatma dahil | Surefire XML |
 | E2E | Chrome ile oturum, oyuncu, destek ve kampanya akışları | 7 Selenium testi ve ekran görüntüleri |
 | AI | Qwen ile 17 kampanya, 12 oyuncu ve 16 destek senaryosu | agent.json |
@@ -41,7 +41,9 @@ Boş havuz tüm araçları kapsar. Bir kampanya 0 ile 1000 arasında öncelik ve
 
 GitHub Actions ödev dalında `admin/**` veya ödev iş akışı değiştiğinde başlar. İlk hatada kalan testler ve dağıtım atlanır. Mevcut raporlar hata halinde de saklanır. Testler geçerse `odev-test` ortamında paket çalıştırılır. Sunucuya gömülen commit kimliği, panel başlığı, oturumsuz isteğin reddi ve boş kampanya listesi doğrulanır. Ardından aynı paket Docker içinde ayrı bir parolayla açılır ve giriş kontrol edilir. Bu test ortamı iş bitince kapanır. JAR dosyası çalışmanın çıktılarından indirilebilir.
 
-JaCoCo, `Rules` sınıfında en az %85 satır ve %80 dal kapsamı arar. Bu eşikler projede seçilmiştir. Entegrasyon sonunda tüm Java kodunda %85 satır ve %75 dal eşiği kontrol edilir. Vitest çalışmasında V8 ile ölçülen dosyalar için en az %60 satır ve %50 dal kapsamı aranır. Bu ölçüm Selenium çalışmasını içermez. Testler veya kapsam eşikleri başarısız olursa dağıtım başlamaz.
+JaCoCo, `Rules` sınıfında en az %85 satır ve %80 dal kapsamı arar. Bu eşikler projede seçilmiştir. Entegrasyon sonunda tüm Java kodunda %85 satır ve %75 dal eşiği kontrol edilir. Vitest çalışmasında V8 ile ölçülen dosyalar için satır, dal, fonksiyon ve ifade kapsamının her birinde en az %81 aranır. Bu ölçüm Selenium çalışmasını içermez. Testler veya kapsam eşikleri başarısız olursa dağıtım başlamaz.
+
+Web testleri oturum ve kampanya yönetimi, oyuncu işlemleri, destek, fotoğraf yüklemeleri, koleksiyon, sandık, şikâyet ve mağaza akışlarını sınar. V8 yalnızca Vitest sırasında yüklenen dosyaları ölçer. Arayüz testlerinde servis yanıtları, dosya yüklemeleri, 3D görüntüleyici ve ses oynatıcı yerel örneklerle taklit edilir. `tests/panelHarness.ts` bu amaçla kullanılan test yardımcısıdır ve uygulama kapsamından çıkarılmıştır. Java API ile gerçek tarayıcı akışları ayrıca Selenium ile doğrulanır.
 
 ## Ek testleri yerelde çalıştırma
 
