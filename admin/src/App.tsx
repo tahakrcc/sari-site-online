@@ -11,7 +11,7 @@ const Dashboard = lazy(() => import('./pages/Dashboard').then(module => ({ defau
 const AddModel = lazy(() => import('./pages/AddModel').then(module => ({ default: module.AddModel })));
 const CreateListing = lazy(() => import('./pages/AddVehicle').then(module => ({ default: module.CreateListing })));
 const GenerateListings = lazy(() => import('./pages/GenerateListings').then(module => ({ default: module.GenerateListings })));
-const Players = lazy(() => import('./pages/Players').then(module => ({ default: module.Players })));
+const Players = lazy(() => import('./pages/Community').then(module => ({ default: module.Players })));
 const Moderation = lazy(() => import('./pages/Moderation').then(module => ({ default: module.Moderation })));
 const Audit = lazy(() => import('./pages/Audit').then(module => ({ default: module.Audit })));
 const Broadcast = lazy(() => import('./pages/Broadcast').then(module => ({ default: module.Broadcast })));
@@ -24,7 +24,7 @@ const EmergencyListings = lazy(() => import('./pages/EmergencyListings').then(mo
 const SystemBuyer = lazy(() => import('./pages/SystemBuyer').then(module => ({ default: module.SystemBuyer })));
 const SystemSeller = lazy(() => import('./pages/SystemSeller').then(module => ({ default: module.SystemSeller })));
 const Auctions = lazy(() => import('./pages/Auctions').then(module => ({ default: module.Auctions })));
-const Support = lazy(() => import('./pages/Support').then(module => ({ default: module.Support })));
+const Support = lazy(() => import('./pages/Community').then(module => ({ default: module.Support })));
 const MobileRelease = lazy(() => import('./pages/MobileRelease').then(module => ({ default: module.MobileRelease })));
 const Brokerage = lazy(() => import('./pages/Brokerage').then(module => ({ default: module.Brokerage })));
 const TkChests = lazy(() => import('./pages/TkChests').then(module => ({ default: module.TkChests })));

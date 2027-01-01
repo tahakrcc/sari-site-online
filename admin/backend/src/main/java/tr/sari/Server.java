@@ -17,6 +17,7 @@ public final class Server implements AutoCloseable {
             .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES).build();
+    private final CommunityStore community;
     private final Sessions sessions;
     private final CampaignStore store;
     private final HttpServer http;
@@ -31,6 +32,7 @@ public final class Server implements AutoCloseable {
     private Server(int port, String db, String version, boolean external, String secret) throws Exception {
         sessions = new Sessions(secret,external);
         this.version = version;
+        community = new CommunityStore(db);
         store = new CampaignStore(db,JSON);
         http = HttpServer.create(new InetSocketAddress(external ? "0.0.0.0" : "127.0.0.1",port), 0);
         http.createContext("/", this::handle);
@@ -96,6 +98,14 @@ public final class Server implements AutoCloseable {
             reply(ex,200,store.list());
             return;
         }
+        if ("GET".equals(method) && "/api/players".equals(path)) {
+            reply(ex,200,community.players());
+            return;
+        }
+        if ("GET".equals(method) && "/api/support".equals(path)) {
+            reply(ex,200,community.tickets());
+            return;
+        }
         if (!"POST".equals(method)) {
             reply(ex,405,Map.of("error","Geçersiz yöntem."));
             return;
@@ -111,6 +121,8 @@ public final class Server implements AutoCloseable {
             return;
         }
         switch (path) {
+            case "/api/players" -> reply(ex,200,community.edit(JSON.readValue(body,CommunityStore.Edit.class)));
+            case "/api/support" -> reply(ex,200,community.act(JSON.readValue(body,CommunityStore.Action.class)));
             case "/api/login" -> {
                 var id = sessions.login(JSON.readValue(body,Sessions.Login.class),now);
                 if (id == null) {
@@ -165,6 +177,7 @@ public final class Server implements AutoCloseable {
     public void close() {
         http.stop(0);
         executor.shutdownNow();
+        try { community.close(); } catch (Exception e) { e.printStackTrace(); }
         try { store.close(); } catch (Exception e) { e.printStackTrace(); }
     }
 }

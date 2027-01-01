@@ -108,15 +108,45 @@ class ApiIT {
         assertEquals("[]",call("campaigns",null).body());
     }
 
+    @Test void editsPlayerOnceAndValidatesLevel() throws Exception {
+        var edit = new CommunityStore.Edit("demo-0",42,true,0);
+        assertEquals(200,call("players",edit).statusCode());
+        assertEquals(409,call("players",edit).statusCode());
+        assertEquals(422,call("players",new CommunityStore.Edit("demo-0",101,false,1)).statusCode());
+        assertEquals(404,call("players",new CommunityStore.Edit("missing",1,false,0)).statusCode());
+        var first = Server.JSON.readTree(call("players",null).body()).get(0);
+        assertTrue(first.get("suspended").asBoolean());
+        assertEquals(42,first.get("level").asInt());
+    }
+
+    @Test void handlesTicketsAtomically() throws Exception {
+        var reply = new CommunityStore.Action(1,"reply"," Mesaj ",0);
+        assertEquals(422,call("support",Map.of()).statusCode());
+        assertEquals(200,call("support",reply).statusCode());
+        assertEquals(409,call("support",reply).statusCode());
+        assertEquals(200,call("support",new CommunityStore.Action(1,"close",null,1)).statusCode());
+        assertEquals(409,call("support",new CommunityStore.Action(1,"reply","tekrar",2)).statusCode());
+        assertEquals(200,call("support",new CommunityStore.Action(1,"reopen",null,2)).statusCode());
+        var first = Server.JSON.readTree(call("support",null).body()).get(0);
+        assertEquals(3,first.get("revision").asInt());
+        assertEquals("[\"Mesaj\"]",first.get("replies").toString());
+        assertFalse(first.get("closed").asBoolean());
+        assertEquals("Deniz",first.get("playerName").asText());
+    }
+
     @Test void survivesRestart(@TempDir Path folder) throws Exception {
         server.close();
         String url = "jdbc:h2:file:"+folder.resolve("db");
         server = new Server(0,url,"test");
         login();
         var row = save(draft);
+        assertEquals(200,call("players",new CommunityStore.Edit("demo-0",50,false,0)).statusCode());
+        assertEquals(200,call("support",new CommunityStore.Action(1,"reply","kalıcı",0)).statusCode());
         server.close();
         server = new Server(0,url,"test");
         login();
+        assertEquals(50,Server.JSON.readTree(call("players",null).body()).get(0).get("level").asInt());
+        assertTrue(call("support",null).body().contains("kalıcı"));
         assertEquals(row, Server.JSON.readValue(call("campaigns",null).body(),Campaign[].class)[0]);
         assertNotEquals(row.id(),save(draft).id());
     }

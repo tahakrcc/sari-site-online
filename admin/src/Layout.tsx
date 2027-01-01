@@ -15,7 +15,7 @@ export const NAV_GROUPS: NavGroup[] = [
   ] },
   { label: 'Oyun Yönetimi', items: [
     { to: '/brokerage', label: 'Simsarlık', icon: 'car', description: 'İçerik, denge ve güvenli önizleme' },
-    { to: '/players', label: 'Oyuncular', icon: 'users', description: 'Hesap, garaj ve geçmiş' },
+    { to: '/players', label: 'Oyuncular', icon: 'users', description: 'Hesap durumu ve seviye' },
     { to: '/store-purchases', label: 'Mağaza Satın Alımları', shortLabel: 'Mağaza', icon: 'store', description: 'App Store ve Play Store' },
     { to: '/transactions', label: 'Araç İşlemleri', icon: 'receipt', description: 'Alış ve satış kayıtları' },
     { to: '/models/new', label: 'Araç Kataloğu & 3D', shortLabel: 'Katalog', icon: 'car', description: 'Marka, model ve medya' },
@@ -47,7 +47,7 @@ export const NAV_GROUPS: NavGroup[] = [
 const ALL_NAV = NAV_GROUPS.flatMap((group) => group.items);
 
 function pageInfo(pathname: string) {
-  if (pathname.startsWith('/players/')) return { label: 'Oyuncu Detayı', description: 'Hesap, garaj ve bütün hareketler' };
+  if (pathname.startsWith('/players/')) return { label: 'Oyuncu Detayı', description: 'Hesap durumu ve seviye' };
   const item = ALL_NAV.find((entry) => entry.end ? pathname === entry.to : pathname.startsWith(entry.to));
   return item ?? { label: 'Yönetim', description: 'Sarı Araba yönetim paneli' };
 }
@@ -110,10 +110,10 @@ export function Layout() {
           <div className="page-heading"><span className="eyebrow">SARI ARABA · ÖDEV PANELİ</span><h1>{current.label}</h1><p>{current.description}</p></div>
           <div className="pagebar-actions">
             <button className="search-trigger" onClick={() => setSearchOpen(true)}><Icon name="search" /><span>Menüde ara</span><kbd>⌘ K</kbd></button>
-            <div className="live-pill"><i />Yerel test</div>
+            <div className="live-pill"><i />Ödev ortamı</div>
           </div>
         </header>
-        <div className="page"><Suspense fallback={<div className="empty-state" role="status">Ekran yükleniyor…</div>}>{['/', '/brokerage', '/players', '/audit', '/support', '/transactions', '/feedback', '/moderation', '/store-purchases'].includes(pathname)
+        <div className="page"><Suspense fallback={<div className="empty-state" role="status">Ekran yükleniyor…</div>}>{['/', '/brokerage', '/players', '/audit', '/support', '/transactions', '/feedback', '/moderation', '/store-purchases'].includes(pathname) || pathname.startsWith('/players/')
           ? <Outlet />
           : <section className="card empty-state"><h2>{current.label}</h2><p>Bu ekran için henüz örnek veri hazırlanmamış.</p><NavLink className="btn primary" to="/brokerage">Simsarlık yönetimini aç</NavLink></section>}</Suspense></div>
       </main>
