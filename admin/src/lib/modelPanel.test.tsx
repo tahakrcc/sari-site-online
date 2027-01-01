@@ -137,11 +137,11 @@ function glb(version = 2) {
 }
 
 it.each([
-  [{name:'x.jpg'}, /Yalnızca .glb/],
-  [{name:'x.glb', size:80*1024*1024+1}, /Ham GLB dosyası en fazla/],
-  [glb(1), /geçerli bir GLB/],
-  [glb(), /Önce marka/],
-] as const)('geçersiz yüklemeyi ağ isteğinden önce durdurur (%s)', async (file,message) => {
+  ['hatalı uzantı', {name:'x.jpg'}, /Yalnızca .glb/],
+  ['80 MB üstü', {name:'x.glb', size:80*1024*1024+1}, /Ham GLB dosyası en fazla/],
+  ['geçersiz GLB sürümü', glb(1), /geçerli bir GLB/],
+  ['eksik marka ve slug', glb(), /Önce marka/],
+] as const)('geçersiz yüklemeyi ağ isteğinden önce durdurur (%s)', async (_reason,file,message) => {
   render(<AddModel />);
   selectFiles([file]);
   await screen.findByText(message);
