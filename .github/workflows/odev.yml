@@ -92,7 +92,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          sparse-checkout: admin/ci
+          sparse-checkout: admin
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -103,6 +103,8 @@ jobs:
           path: admin/backend/target
       - name: JAR paketini başlat ve commit kimliğini doğrula
         run: admin/ci/run-service.sh deploy
+      - name: Docker test ortamına dağıt ve yönetici oturumunu doğrula
+        run: admin/ci/container.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -110,3 +112,5 @@ jobs:
           path: |
             admin/backend/target/deploy-health.json
             admin/backend/target/deploy.log
+            admin/backend/target/container.log
+            admin/backend/target/container-health.json

@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: sari-odev-test
+    runtime: docker
+    plan: free
+    repo: https://github.com/tahakrcc/sari-site-online
+    branch: odev/yazilim-dogrulama
+    rootDir: admin
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    autoDeployTrigger: checksPass
+    healthCheckPath: /api/health
+    envVars:
+      - key: PANEL_PASSWORD
+        generateValue: true
