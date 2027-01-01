@@ -46,7 +46,7 @@ jobs:
           npm run test:coverage
           mvn -B -ntp -f backend/pom.xml package
       - name: Entegrasyon · HTTP ve H2
-        run: mvn -B -ntp -f backend/pom.xml -Dtest=ApiIT jacoco:prepare-agent surefire:test jacoco:report
+        run: mvn -B -ntp -f backend/pom.xml -Dtest=ApiIT jacoco:prepare-agent surefire:test jacoco:report jacoco:check@overall
       - name: E2E · Selenium ve Chrome
         run: ci/run-service.sh selenium
       - name: AI ajanı · Qwen ve Ollama

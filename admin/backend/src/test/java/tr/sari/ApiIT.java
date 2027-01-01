@@ -134,6 +134,45 @@ class ApiIT {
         assertEquals("Deniz",first.get("playerName").asText());
     }
 
+    @Test void rejectsInvalidRoutesAndFormats() throws Exception {
+        assertEquals(405,call("missing",null).statusCode());
+        assertEquals(404,call("missing",Map.of()).statusCode());
+        assertEquals(200,call("health",null).statusCode());
+        assertEquals(422,call("campaigns/publish","null").statusCode());
+        assertEquals(422,call("campaigns/publish",Map.of("id",1)).statusCode());
+        assertEquals(422,call("campaigns/publish",Map.of("revision",0)).statusCode());
+        assertEquals(422,call("campaigns",new Campaign(null,"Test",1L,2L,0,List.of(),null,1)).statusCode());
+        assertEquals(422,call("support","null").statusCode());
+        assertEquals(422,call("support",Map.of("id",1)).statusCode());
+        assertEquals(422,call("support",Map.of("id",1,"revision",0)).statusCode());
+        var req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+server.port()+"/api/players"))
+                .POST(HttpRequest.BodyPublishers.ofString("{}"));
+        assertEquals(415,client.send(req.build(),HttpResponse.BodyHandlers.ofString()).statusCode());
+        req.header("Content-Type","text/plain");
+        assertEquals(415,client.send(req.build(),HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
+
+    @Test void servesApplicationAndAssets() throws Exception {
+        String base = "http://127.0.0.1:"+server.port();
+        var page = client.send(HttpRequest.newBuilder(URI.create(base+"/players/demo-0")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200,page.statusCode());
+        assertTrue(page.body().contains("Sarı Araba"));
+        var assets = java.util.regex.Pattern.compile("/assets/[A-Za-z0-9_.-]+[.](js|css)").matcher(page.body());
+        var types = new HashSet<String>();
+        while (assets.find()) {
+            var res = client.send(HttpRequest.newBuilder(URI.create(base+assets.group())).build(),
+                    HttpResponse.BodyHandlers.discarding());
+            assertEquals(200,res.statusCode());
+            types.add(res.headers().firstValue("Content-Type").orElseThrow());
+        }
+        assertTrue(types.containsAll(Set.of("text/javascript","text/css")));
+        for (String path : List.of("/assets/unknown.js","/assets/bad/path")) {
+            var req = HttpRequest.newBuilder(URI.create(base+path)).build();
+            assertEquals(404,client.send(req,HttpResponse.BodyHandlers.discarding()).statusCode());
+        }
+    }
+
     @Test void survivesRestart(@TempDir Path folder) throws Exception {
         server.close();
         String url = "jdbc:h2:file:"+folder.resolve("db");
