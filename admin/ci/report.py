@@ -62,11 +62,19 @@ def coverage(rows, field):
 
 csv_path = target / "site/jacoco/jacoco.csv"
 java = list(csv.DictReader(csv_path.read_text().splitlines())) if csv_path.exists() else []
-web = read(Path("coverage/coverage-summary.json")).get("total",{})
+web_files = read(Path("coverage/coverage-summary.json"))
+web = web_files.get("total",{})
 metrics = []
 for label, rows in [("Java · tüm sınıflar",java),("Java · Rules",[r for r in java if r["CLASS"]=="Rules"])]:
     metrics.append((label,coverage(rows,"LINE"),coverage(rows,"BRANCH")))
 metrics.append(("Web · Vitest V8", *[("%"+str(web[k]["pct"])) if k in web else "—" for k in ("lines","branches")]))
+
+for file,label in [("Login.tsx","Giriş"), ("BrokerageCampaigns.tsx","Kampanya"),
+                   ("Community.tsx","Oyuncu ve destek"), ("demoSession.ts","Oturum")]:
+    item = next((v for name,v in web_files.items() if Path(name).name == file), None)
+    if item:
+        metrics.append(("Web · " + label, *[f"%{item[k]['pct']} ({item[k]['covered']}/{item[k]['total']})"
+                                           for k in ("lines","branches")]))
 
 checks = {}
 if phase != "test":
@@ -112,7 +120,7 @@ for name, results in stages.items():
     html += f"<details><summary>{name} · {score(results)}</summary>"
     html += table(["Senaryo","Sonuç"],[(n,"Geçti" if ok else "Başarısız veya atlandı") for n,ok in results])+"</details>"
 html += "</section><section><h2>Kod kapsamı</h2>"+table(["Ölçüm","Satır","Dal"],metrics)
-html += "<p>JaCoCo eşikleri tüm Java kodunda %85 ve %75, Rules birim testlerinde %85 ve %80. V8 yalnızca Vitest çalışmasını ölçer.</p></section>"
+html += "<p>JaCoCo eşikleri tüm Java kodunda %85 ve %75, Rules birim testlerinde %85 ve %80. V8, Vitest çalışmasında ölçülen dosyaları kapsar. Web alt sınırları %60 satır ve %50 dal.</p></section>"
 html += "<section><h2>AI ajanı</h2><p>"+escape(agent.get("assessment","Ajan çıktısı yok."))+"</p>"
 if agent.get("error"):
     html += "<strong>"+escape(agent["error"])+"</strong>"

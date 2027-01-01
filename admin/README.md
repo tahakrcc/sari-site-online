@@ -9,8 +9,9 @@ Node.js 22.13 veya üzeri, JDK 21 ve Maven 3.9 gerekir. Bu bölümdeki komutlar�
 ```sh
 npm ci
 npm run build
+mvn -B -ntp -f backend/pom.xml clean test-compile
 npm run test:coverage
-mvn -B -ntp -f backend/pom.xml clean package
+mvn -B -ntp -f backend/pom.xml package
 java -Ddb=jdbc:h2:./backend/data/campaigns -jar backend/target/panel.jar
 ```
 
@@ -27,18 +28,20 @@ Boş havuz tüm araçları kapsar. Bir kampanya 0 ile 1000 arasında öncelik ve
 
 ## Test sırası
 
+153 kontrolün 71’i web, 19’u Java birim testi, 11’i entegrasyon, 7’si Selenium ve 45’i AI destekli API senaryosudur. Her AI senaryosu bir kez sayılır. Doğrulama amaçlı ek okumalar bu sayıya dahil edilmez.
+
 | Aşama | Kontrol | Kanıt |
 | --- | --- | --- |
 | Derleme | TypeScript, Vite, izolasyon denetimi, Java 21 | Paketlenmiş panel |
-| Birim | 20 Vitest ve 19 JUnit testi | V8 ve JaCoCo HTML raporları |
+| Birim | 71 Vitest ve 19 JUnit testi | V8 ve JaCoCo HTML raporları |
 | Entegrasyon | 11 HTTP ve H2 testi, eşzamanlı yayın ve yeniden başlatma dahil | Surefire XML |
 | E2E | Chrome ile oturum, oyuncu, destek ve kampanya akışları | 7 Selenium testi ve ekran görüntüleri |
-| AI | Qwen’in ürettiği değerlerle 17 servis senaryosu | agent.json |
+| AI | Qwen ile 17 kampanya, 12 oyuncu ve 16 destek senaryosu | agent.json |
 | Dağıtım | Ayrı bir GitHub çalıştırıcısında aynı JAR ve boş H2 | deploy-health.json |
 
 GitHub Actions ödev dalında `admin/**` veya ödev iş akışı değiştiğinde başlar. İlk hatada kalan testler ve dağıtım atlanır. Mevcut raporlar hata halinde de saklanır. Testler geçerse `odev-test` ortamında paket çalıştırılır. Sunucuya gömülen commit kimliği, panel başlığı, oturumsuz isteğin reddi ve boş kampanya listesi doğrulanır. Ardından aynı paket Docker içinde ayrı bir parolayla açılır ve giriş kontrol edilir. Bu test ortamı iş bitince kapanır. JAR dosyası çalışmanın çıktılarından indirilebilir.
 
-JaCoCo, `Rules` sınıfında en az %85 satır ve %80 dal kapsamı arar. Bu eşikler projede seçilmiştir. Entegrasyon sonunda tüm Java kodunda %85 satır ve %75 dal eşiği kontrol edilir. Genel Java kapsamı ve Vitest’in ölçtüğü TypeScript kapsamı ayrı raporlanır.
+JaCoCo, `Rules` sınıfında en az %85 satır ve %80 dal kapsamı arar. Bu eşikler projede seçilmiştir. Entegrasyon sonunda tüm Java kodunda %85 satır ve %75 dal eşiği kontrol edilir. Vitest çalışmasında V8 ile ölçülen dosyalar için en az %60 satır ve %50 dal kapsamı aranır. Bu ölçüm Selenium çalışmasını içermez. Testler veya kapsam eşikleri başarısız olursa dağıtım başlamaz.
 
 ## Ek testleri yerelde çalıştırma
 
@@ -53,7 +56,7 @@ ci/run-service.sh deploy
 python3 ci/report.py local
 ```
 
-Her aşama ayrı bir geçici H2 veritabanı açar. AI ajanı entegrasyon test adlarını, Java kurallarından çıkardığı sınırları ve testlerde bulduğu örnekleri yerel modele verir. Model, izin verilen değerlerden girişleri seçer. Python bağımsız olarak beklenen HTTP kodunu ve çakışma sayısını hesaplar. Modelden gelen kod çalıştırılmaz. Model yanıt vermezse, çıktı geçersizse veya beklenti karşılanmazsa aşama başarısız olur.
+Her aşama ayrı bir geçici H2 veritabanı açar. AI ajanı entegrasyon test adlarını, Java kurallarından çıkardığı sınırları ve testlerde bulduğu örnekleri yerel modele verir. Model, izin verilen değerlerden girişleri seçer. Ajan kampanyalarda beklenen HTTP kodunu ve çakışma sayısını modelden bağımsız hesaplar. Oyuncu ve destek için ikinci model çağrısı örnek hesap, seviye, eksik alan, mesaj ve geçersiz işlem gibi girdileri belirler. Ajan her değişiklikten sonra API üzerinden listeyi tekrar okur. Yanıtı ve tüm kayıtları beklenen durumla karşılaştırır. Örneğin eski sürümle gönderilen yanıt 409 dönmeli ve önceki mesajları değiştirmemelidir. Modelden gelen kod çalıştırılmaz. Model yanıt vermezse, çıktı geçersizse veya beklenti karşılanmazsa aşama başarısız olur.
 
 Yerelde Java raporu `backend/target/site/jacoco/index.html`, TypeScript raporu `coverage/index.html` ve ajan raporu `backend/target/agent.json` altındadır.
 
