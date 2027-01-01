@@ -84,7 +84,7 @@ const errorsFor = (row: Row) =>
           : ["Yayın için bir sahne görseli gerekli."]),
       ]
     : [];
-const campaigns:any[]=[];
+
 
 // Local classroom data only.
 export function useQuery(ref: FunctionReference<"query">, args: any) {
@@ -108,12 +108,6 @@ export function useQuery(ref: FunctionReference<"query">, args: any) {
       const sample = { recent: 0, completed: 0, active: 0, endedWithoutTrade: 0 };
       return { sampleLimit: 10, buy: sample, sell: sample };
     }
-  }
-  if(getFunctionName(ref).startsWith('brokerageCampaignAdmin:')){
-    const action=getFunctionName(ref).split(':')[1];
-    if(action==='list')return {page:campaigns,isDone:true,continueCursor:''};
-    const campaign=campaigns.find(r=>r.id===args.id);
-    if(action==='preview')return {campaign,valid:!!campaign,errors:[],inheritsNormalRisk:!campaign.candidateIds.length,overlaps:[],rule:'En yüksek öncelik. Özel araç temiz araç garantisi değildir.'};
   }
   const name = getFunctionName(ref).split(":")[1];
   if (name === "list")
@@ -157,16 +151,6 @@ export function useQuery(ref: FunctionReference<"query">, args: any) {
 }
 export function useMutation(ref: FunctionReference<"mutation">) {
   return async (args: any) => {
-    if(getFunctionName(ref).startsWith('brokerageCampaignAdmin:')){
-      const action=getFunctionName(ref).split(':')[1];
-      let campaign=campaigns.find(r=>r.id===args.id);
-      if(action==='saveDraft'){
-        if(campaign&&campaign.revision!==args.expectedRevision)throw Error('BROKERAGE_STALE_REVISION');
-        if(campaign)Object.assign(campaign,args,{revision:campaign.revision+1});
-        else {campaign={...args,id:`campaign-${campaigns.length}`,status:'draft',revision:0,startedCount:0,foundCount:0,purchasedCount:0,createdAt:1,updatedAt:1};campaigns.push(campaign);}
-      }else{if(!campaign||campaign.revision!==args.expectedRevision)throw Error('BROKERAGE_STALE_REVISION');campaign.status=action==='publish'?'published':'disabled';campaign.revision++;}
-      changed();return structuredClone(campaign);
-    }
     if (!getFunctionName(ref).startsWith('brokerageAdmin:')) throw new Error('Bu işlem yerel örnekte devre dışı.');
     const name = getFunctionName(ref).split(":")[1];
     let row = rows.find((row) => row.meta.id === args.id);

@@ -1,46 +1,128 @@
-import { useRef,useState } from 'react';
-import { useMutation,useQuery } from 'convex/react';
-import { makeFunctionReference,type FunctionArgs,type FunctionReturnType } from 'convex/server';
-import type { BrokerageCampaignApi as API } from '../../shared/brokerageCampaignApi';
-import { campaignLocalTime,campaignTimestamp } from '../../shared/brokerageCampaignTime';
+import { useEffect, useState } from 'react';
+import { campaignLocalTime, campaignTimestamp } from '../../shared/brokerageCampaignTime';
 
-const list=makeFunctionReference<'query',FunctionArgs<API['list']>,FunctionReturnType<API['list']>>('brokerageCampaignAdmin:list');
-const preview=makeFunctionReference<'query',FunctionArgs<API['preview']>,FunctionReturnType<API['preview']>>('brokerageCampaignAdmin:preview');
-const save=makeFunctionReference<'mutation',FunctionArgs<API['saveDraft']>,FunctionReturnType<API['saveDraft']>>('brokerageCampaignAdmin:saveDraft');
-const publish=makeFunctionReference<'mutation',FunctionArgs<API['publish']>,FunctionReturnType<API['publish']>>('brokerageCampaignAdmin:publish');
-const disable=makeFunctionReference<'mutation',FunctionArgs<API['disable']>,FunctionReturnType<API['disable']>>('brokerageCampaignAdmin:disable');
-type Row=FunctionReturnType<API['saveDraft']>;
-export function BrokerageCampaigns(){
- const [cursors,setCursors]=useState<(string|null)[]>([null]);
- const page=useQuery(list,{paginationOpts:{numItems:20,cursor:cursors[cursors.length-1]}});
- const [selected,setSelected]=useState<Row|null>(null),[name,setName]=useState(''),[start,setStart]=useState(''),[end,setEnd]=useState(''),[priority,setPriority]=useState('0'),[pool,setPool]=useState('');
- const [error,setError]=useState(''),[busy,setBusy]=useState(false);const lock=useRef(false);
- const validation=useQuery(preview,selected?{id:selected.id}:'skip');
- const saveDraft=useMutation(save),publishDraft=useMutation(publish),disableCampaign=useMutation(disable);
- const choose=(row:Row|null)=>{setSelected(row);setName(row?.name??'');setStart(row?campaignLocalTime(row.startsAt):'');setEnd(row?campaignLocalTime(row.endsAt):'');setPriority(String(row?.priority??0));setPool(row?.candidateIds.join('\n')??'');setError('');};
- const run=async(action:()=>Promise<Row>)=>{if(lock.current)return;lock.current=true;setBusy(true);setError('');try{choose(await action());}catch(cause){setError(cause instanceof Error?cause.message:'İşlem tamamlanamadı.');}finally{lock.current=false;setBusy(false);}};
- const changed=!!selected&&(name!==selected.name||start!==campaignLocalTime(selected.startsAt)||end!==campaignLocalTime(selected.endsAt)||priority!==String(selected.priority)||pool!==selected.candidateIds.join('\n'));
- const immutable=selected!==null&&selected.status!=='draft';
- const submit=()=>{
-  const startsAt=campaignTimestamp(start),endsAt=campaignTimestamp(end),p=Number(priority);
-  const ids=pool.split(/[\s,]+/).filter(Boolean);
-  if(startsAt===null||endsAt===null||endsAt<=startsAt||!/^\d+$/.test(priority)||!Number.isSafeInteger(p)||p>1000||ids.length>40||new Set(ids).size!==ids.length){setError('Tarih, öncelik veya havuz geçersiz. En fazla 40 farklı aday kullan.');return;}
-  void run(()=>saveDraft({...(selected?{id:selected.id}:{}),expectedRevision:selected?.revision??0,name,startsAt,endsAt,priority:p,candidateIds:ids as Row['candidateIds']}));
- };
- return <section className="card stack" aria-label="Özel araç kampanyaları">
-  <h3>Özel araç saatleri</h3><p className="muted">Saatler UTC+03:00. Kampanya başına bir karşılaşma; özel araç temiz veya kârlı olmak zorunda değildir.</p>
-  <button className="btn" disabled={busy} onClick={()=>{if(!changed||window.confirm('Kaydedilmemiş değişiklikler bırakılsın mı?'))choose(null);}}>Yeni taslak</button>
-  {page?.page.map(row=><button className="btn" key={row.id} disabled={busy} onClick={()=>{if(!changed||window.confirm('Kaydedilmemiş değişiklikler bırakılsın mı?'))choose(row);}}>{row.name} · {row.status==='draft'?'Taslak':row.status==='published'?'Yayında':'Kapalı'} · arama {row.startedCount} / bulundu {row.foundCount} / alım {row.purchasedCount}</button>)}
-  <div className="brokerage-tabs"><button className="btn" disabled={cursors.length===1||busy} onClick={()=>setCursors(cursors.slice(0,-1))}>Önceki sayfa</button><button className="btn" disabled={!page||page.isDone||busy} onClick={()=>page&&setCursors([...cursors,page.continueCursor])}>Sonraki sayfa</button></div>
-  <label>Ad<input aria-label="Kampanya adı" value={name} disabled={immutable||busy} maxLength={80} onChange={e=>setName(e.target.value)}/></label>
-  <label>Başlangıç · UTC+03:00<input aria-label="Kampanya başlangıcı" type="datetime-local" value={start} disabled={immutable||busy} onChange={e=>setStart(e.target.value)}/></label>
-  <label>Bitiş · UTC+03:00<input aria-label="Kampanya bitişi" type="datetime-local" value={end} disabled={immutable||busy} onChange={e=>setEnd(e.target.value)}/></label>
-  <label>Öncelik · 0–1000<input aria-label="Kampanya önceliği" inputMode="numeric" value={priority} disabled={immutable||busy} onChange={e=>setPriority(e.target.value)}/></label>
-  <label>Aday kimlikleri · satır başına bir<textarea aria-label="Kampanya aday havuzu" value={pool} disabled={immutable||busy} onChange={e=>setPool(e.target.value)}/></label><small>Boş bırakılırsa normal havuz ve risk dağılımı kullanılır. Kimliklerin yayınlanmış ve geçerli olması sunucuda denetlenir.</small>
-  <button className="btn" disabled={immutable||busy||!name.trim()} onClick={submit}>Taslağı kaydet</button>
-  {validation&&<div><p>{validation.rule}</p><p>{validation.inheritsNormalRisk?'Normal havuz kullanılıyor.':'Özel aday havuzu kullanılıyor.'}</p>{validation.errors.map(e=><p role="alert" key={e}>{e}</p>)}{validation.overlaps.length>0&&<p>Çakışan kampanyalar: {validation.overlaps.map(r=>`${r.name} (öncelik ${r.priority})`).join(', ')}</p>}</div>}
-  {selected?.status==='draft'&&<button className="btn primary" disabled={busy||changed||!validation?.valid} onClick={()=>{if(window.confirm('Bu kampanya belirtilen saatlerde oyunculara açılacak. Yayınlansın mı?'))void run(()=>publishDraft({id:selected.id,expectedRevision:selected.revision}));}}>Doğrulanan taslağı yayınla</button>}
-  {selected?.status==='published'&&<button className="btn" disabled={busy} onClick={()=>{if(window.confirm('Yeni katılımları kapat? Başlamış görüşmeler kendi kaydını korur.'))void run(()=>disableCampaign({id:selected.id,expectedRevision:selected.revision}));}}>Kampanyayı kapat</button>}
-  {error&&<p role="alert" className="error">{error}</p>}
- </section>;
+type Draft = { name: string; startsAt: number; endsAt: number; priority: number; candidateIds: string[] };
+type Row = Draft & { id: number; revision: number; status: 'draft' | 'published' | 'disabled' };
+type Report = { valid: boolean; overlaps: Row[] };
+const status = { draft: 'Taslak', published: 'Yayında', disabled: 'Kapalı' };
+const empty = { name: '', start: '', end: '', priority: '0', pool: '' };
+
+function formFor(row: Row | null) {
+  return row ? {
+    name: row.name, start: campaignLocalTime(row.startsAt), end: campaignLocalTime(row.endsAt),
+    priority: String(row.priority), pool: row.candidateIds.join('\n')
+  } : empty;
+}
+
+async function request<T>(path = '', data?: object): Promise<T> {
+  const response = await fetch('/api/campaigns' + path, data ? {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  } : {});
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('Kampanya servisi çalışmıyor. Java sunucusunu kontrol edin.');
+  }
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'İstek tamamlanamadı.');
+  return result;
+}
+
+export function BrokerageCampaigns() {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [selected, setSelected] = useState<Row | null>(null);
+  const [form, setForm] = useState(empty);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(true);
+  const [report, setReport] = useState<Report | null>(null);
+  const original = formFor(selected);
+  const changed = (Object.keys(form) as (keyof typeof form)[]).some(k => form[k] !== original[k]);
+  const locked = busy || (selected !== null && selected.status !== 'draft');
+
+  useEffect(() => {
+    let active = true;
+    request<Row[]>().then(data => { if (active) setRows(data); })
+      .catch(e => { if (active) setError(e.message); })
+      .finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
+  }, []);
+
+  async function choose(row: Row | null) {
+    setSelected(row);
+    setForm(formFor(row));
+    setError('');
+    setReport(null);
+    if (row?.status === 'draft') setReport(await request<Report>('/check', row));
+  }
+
+  async function run(task: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try { await task(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'İşlem tamamlanamadı.'); }
+    finally { setBusy(false); }
+  }
+
+  function open(row: Row | null) {
+    if (!changed || window.confirm('Kaydedilmemiş değişiklikler bırakılsın mı?')) void run(() => choose(row));
+  }
+
+  async function save(path: string, payload: object) {
+    const saved = await request<Row>(path, payload);
+    setRows(await request<Row[]>());
+    await choose(saved);
+  }
+
+  function submit() {
+    const startsAt = campaignTimestamp(form.start);
+    const endsAt = campaignTimestamp(form.end);
+    if (startsAt === null || endsAt === null || startsAt >= endsAt) {
+      setError('Geçerli bir tarih girin. Bitiş başlangıçtan sonra olmalı.');
+      return;
+    }
+    if (!/^\d+$/.test(form.priority) || Number(form.priority) > 1000) {
+      setError('Öncelik 0 ile 1000 arasında bir tam sayı olmalı.');
+      return;
+    }
+    void run(() => save('', {
+      id: selected?.id, revision: selected?.revision ?? 0, name: form.name.trim(),
+      startsAt, endsAt, priority: Number(form.priority), candidateIds: form.pool.split(/[\s,]+/).filter(Boolean)
+    }));
+  }
+
+  function change(action: 'publish' | 'disable') {
+    if (!selected || !window.confirm(action === 'publish' ? 'Test kampanyası yayımlansın mı?' : 'Test kampanyası kapatılsın mı?')) return;
+    void run(() => save('/' + action, { id: selected.id, revision: selected.revision }));
+  }
+
+  function field(key: keyof typeof form) {
+    return {
+      value: form[key], disabled: locked,
+      onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        setError('');
+        setForm({ ...form, [key]: e.target.value });
+      },
+    };
+  }
+
+  return <section className="card stack" aria-label="Özel araç kampanyaları">
+    <h3>Özel araç saatleri</h3>
+    <p className="muted">Saatler Türkiye saatidir (UTC+3). Kampanyalar yalnızca test veritabanına kaydedilir.</p>
+    <button className="btn" disabled={busy} onClick={() => open(null)}>Yeni taslak</button>
+    {rows.map(row => <button className="btn" key={row.id} disabled={busy} aria-pressed={selected?.id === row.id}
+      onClick={() => open(row)}>{row.name} · {status[row.status]}</button>)}
+    <label>Ad<input aria-label="Kampanya adı" maxLength={80} {...field('name')}/></label>
+    <label>Başlangıç<input aria-label="Kampanya başlangıcı" type="datetime-local" {...field('start')}/></label>
+    <label>Bitiş<input aria-label="Kampanya bitişi" type="datetime-local" {...field('end')}/></label>
+    <label>Öncelik · 0–1000<input aria-label="Kampanya önceliği" inputMode="numeric" {...field('priority')}/></label>
+    <label>Araç kimlikleri · satır başına bir<textarea aria-label="Kampanya aday havuzu" {...field('pool')}/></label>
+    <small>En fazla 40 farklı araç seçilebilir. Alan boşsa kampanya tüm araçları kapsar.</small>
+    <button className="btn" disabled={locked || !form.name.trim()} onClick={submit}>Taslağı kaydet</button>
+    {report && !changed && <p role="status">{report.valid ? 'Tarih ve araç kontrolü geçti.'
+      : 'Çakışan kampanyalar: ' + report.overlaps.map(r => r.name).join(', ')}</p>}
+    {selected?.status === 'draft' && <button className="btn primary" disabled={busy || changed || !report?.valid}
+      onClick={() => change('publish')}>Doğrulanan taslağı yayınla</button>}
+    {selected?.status === 'published' && <button className="btn" disabled={busy}
+      onClick={() => change('disable')}>Kampanyayı kapat</button>}
+    {error && <p role="alert" className="error">{error}</p>}
+  </section>;
 }

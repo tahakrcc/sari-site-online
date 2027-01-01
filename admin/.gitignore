@@ -9,3 +9,4 @@ coverage/
 *.key
 credentials*.json
 backend/target/
+backend/data/
