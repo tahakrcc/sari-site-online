@@ -39,6 +39,6 @@ case "$stage" in
   agent) python3 ci/agent.py ;;
   deploy)
     curl -fsS "$base/" | grep -q 'Sarı Araba'
-    curl -fsS "$base/api/campaigns" | grep -Fx '[]'
+    test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/api/campaigns")" = 401
     echo "Test sürümü doğrulandı: $version" ;;
 esac

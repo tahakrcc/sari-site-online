@@ -17,6 +17,7 @@ public final class Server implements AutoCloseable {
             .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES).build();
+    private final Sessions sessions;
     private final CampaignStore store;
     private final HttpServer http;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -24,9 +25,14 @@ public final class Server implements AutoCloseable {
     record Change(Long id, Integer revision) {}
 
     Server(int port, String db, String version) throws Exception {
+        this(port,db,version,false,null);
+    }
+
+    private Server(int port, String db, String version, boolean external, String secret) throws Exception {
+        sessions = new Sessions(secret,external);
         this.version = version;
         store = new CampaignStore(db,JSON);
-        http = HttpServer.create(new InetSocketAddress("127.0.0.1",port), 0);
+        http = HttpServer.create(new InetSocketAddress(external ? "0.0.0.0" : "127.0.0.1",port), 0);
         http.createContext("/", this::handle);
         http.setExecutor(executor);
         http.start();
@@ -35,14 +41,15 @@ public final class Server implements AutoCloseable {
     int port() { return http.getAddress().getPort(); }
 
     public static void main(String[] args) throws Exception {
-        int port = Integer.parseInt(System.getProperty("port","8097"));
+        int port = Integer.parseInt(System.getProperty("port",System.getenv().getOrDefault("PORT","8097")));
         String build = "local";
         try (var revision = Server.class.getResourceAsStream("/web/revision.txt")) {
             if (revision != null) build = new String(revision.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).strip();
         }
-        var app = new Server(port, System.getProperty("db","jdbc:h2:./data/campaigns"), build);
+        var app = new Server(port, System.getProperty("db","jdbc:h2:./data/campaigns"), build,
+                Boolean.getBoolean("staging"), System.getenv("PANEL_PASSWORD"));
         Runtime.getRuntime().addShutdownHook(new Thread(app::close));
-        System.out.println("Ödev paneli http://127.0.0.1:" + app.port());
+        System.out.println("Ödev paneli portu " + app.port());
     }
 
     private void handle(HttpExchange ex) throws IOException {
@@ -74,6 +81,17 @@ public final class Server implements AutoCloseable {
             reply(ex,200,Map.of("version",version,"status","ok","count",store.list().size()));
             return;
         }
+        long now = System.currentTimeMillis();
+        String token = sessions.token(ex.getRequestHeaders().getFirst("Cookie"));
+        long expiresAt = sessions.expiry(token, now);
+        if (expiresAt == 0 && !"/api/login".equals(path)) {
+            reply(ex,401,Map.of("error","Oturum gerekli."));
+            return;
+        }
+        if ("GET".equals(method) && "/api/session".equals(path)) {
+            reply(ex,200,Map.of("expiresAt",expiresAt));
+            return;
+        }
         if ("GET".equals(method) && "/api/campaigns".equals(path)) {
             reply(ex,200,store.list());
             return;
@@ -93,6 +111,21 @@ public final class Server implements AutoCloseable {
             return;
         }
         switch (path) {
+            case "/api/login" -> {
+                var id = sessions.login(JSON.readValue(body,Sessions.Login.class),now);
+                if (id == null) {
+                    reply(ex,401,Map.of("error","Geçersiz giriş."));
+                    return;
+                }
+                sessions.logout(token);
+                ex.getResponseHeaders().add("Set-Cookie",sessions.cookie(id));
+                reply(ex,200,Map.of("expiresAt",sessions.expiry(id,now)));
+            }
+            case "/api/logout" -> {
+                sessions.logout(token);
+                ex.getResponseHeaders().add("Set-Cookie",sessions.cookie(null));
+                reply(ex,200,Map.of("ok",true));
+            }
             case "/api/campaigns" -> reply(ex,200,store.save(JSON.readValue(body,Campaign.class)));
             case "/api/campaigns/check" -> {
                 var conflicts = store.overlaps(JSON.readValue(body,Campaign.class));

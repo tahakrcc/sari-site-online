@@ -1,11 +1,12 @@
-import { useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
 
-const duration = 30 * 60 * 1000;
-const key = 'sari-araba-demo-until';
+let expiry: number | null = null;
 const listeners = new Set<() => void>();
+export function demoExpiry() { return expiry ?? 0; }
 
-export function demoExpiry() {
-  return Number(sessionStorage.getItem(key)) || 0;
+function update(value: number) {
+  expiry = value;
+  listeners.forEach(listener => listener());
 }
 
 function subscribe(listener: () => void) {
@@ -13,28 +14,60 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
+export async function apiRequest<T>(path: string, data?: object): Promise<T> {
+  const snapshot = expiry;
+  const response = await fetch('/api/' + path, data ? {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  } : {});
+  if (response.status === 401 && snapshot === expiry) update(0);
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('Java servisi çalışmıyor.');
+  }
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'İstek tamamlanamadı.');
+  return result;
+}
+
 function useSession() {
-  return useSyncExternalStore(subscribe, demoExpiry) > Date.now();
+  return useSyncExternalStore(subscribe, () => expiry);
 }
 
 export function Authenticated({ children }: { children: ReactNode }) {
-  return useSession() ? children : null;
+  const until = useSession();
+  useEffect(() => {
+    if (until === null) {
+      let active = true;
+      apiRequest<{ expiresAt: number }>('session')
+        .then(data => { if (active) update(data.expiresAt); })
+        .catch(() => { if (active) update(0); });
+      return () => { active = false; };
+    }
+    if (until > 0) {
+      const timer = window.setTimeout(() => update(0), Math.max(until - Date.now(), 0));
+      return () => window.clearTimeout(timer);
+    }
+  }, [until]);
+  return until && until > Date.now() ? children : null;
 }
 
 export function Unauthenticated({ children }: { children: ReactNode }) {
-  return useSession() ? null : children;
+  return useSession() === 0 ? children : null;
 }
 
 export function useAuthActions() {
   return {
     async signIn(username: string, password: string) {
-      if (username !== 'demo' || password !== 'demo') throw new Error('Geçersiz deneme hesabı');
-      sessionStorage.setItem(key, String(Date.now() + duration));
-      listeners.forEach(listener => listener());
+      const data = await apiRequest<{ expiresAt: number }>('login', { username, password });
+      update(data.expiresAt);
     },
     async signOut() {
-      sessionStorage.removeItem(key);
-      window.location.replace('/');
+      try {
+        await apiRequest('logout', {});
+        update(0);
+        window.location.replace('/');
+      } catch {
+        if (expiry) window.alert('Çıkış doğrulanamadı. Bağlantıyı kontrol edip tekrar deneyin.');
+      }
     },
   };
 }

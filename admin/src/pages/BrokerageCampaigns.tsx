@@ -1,3 +1,4 @@
+import { apiRequest } from '../demoSession';
 import { useEffect, useState } from 'react';
 import { campaignLocalTime, campaignTimestamp } from '../../shared/brokerageCampaignTime';
 
@@ -15,15 +16,7 @@ function formFor(row: Row | null) {
 }
 
 async function request<T>(path = '', data?: object): Promise<T> {
-  const response = await fetch('/api/campaigns' + path, data ? {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
-  } : {});
-  if (!response.headers.get('content-type')?.includes('application/json')) {
-    throw new Error('Kampanya servisi çalışmıyor. Java sunucusunu kontrol edin.');
-  }
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'İstek tamamlanamadı.');
-  return result;
+  return apiRequest<T>('campaigns' + path, data);
 }
 
 export function BrokerageCampaigns() {

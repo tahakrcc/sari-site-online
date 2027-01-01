@@ -27,7 +27,7 @@ export function Login() {
       <form className="card login" onSubmit={submit}>
         <div className="brand">SS</div>
         <h1>Admin Paneli</h1>
-        <p className="muted">Yerel deneme hesabı · demo / demo</p>
+        <p className="muted">Sarı Araba · Ödev test ortamı</p>
         <label htmlFor="username">KULLANICI ADI</label>
         <input id="username" value={username} onChange={(e) => setUsername(e.target.value)} autoCapitalize="none" autoComplete="username" placeholder="demo" />
         <label htmlFor="password">ŞİFRE</label>

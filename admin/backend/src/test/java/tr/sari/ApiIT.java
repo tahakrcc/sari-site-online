@@ -11,11 +11,28 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ApiIT {
     private Server server;
-    private final HttpClient client = HttpClient.newHttpClient();
+    private final HttpClient client = HttpClient.newBuilder().cookieHandler(
+            new java.net.CookieManager(null,java.net.CookiePolicy.ACCEPT_ALL)).build();
     private final Campaign draft = new Campaign(null,"Akşam",100L,300L,0,List.of("car1"),null,0);
 
     @BeforeEach void start() throws Exception {
         server = new Server(0,"jdbc:h2:mem:"+UUID.randomUUID(),"test");
+        login();
+    }
+
+    private void login() throws Exception {
+        var result = call("login",new Sessions.Login("demo","demo"));
+        assertEquals(200,result.statusCode());
+        assertTrue(result.headers().firstValue("Set-Cookie").orElseThrow().contains("HttpOnly"));
+    }
+
+    @Test void requiresSessionAndRevokesOnLogout() throws Exception {
+        assertTrue(Server.JSON.readTree(call("session",null).body()).get("expiresAt").asLong() > System.currentTimeMillis());
+        assertEquals(200,call("logout",Map.of()).statusCode());
+        assertEquals(401,call("campaigns",null).statusCode());
+        assertEquals(401,call("campaigns",draft).statusCode());
+        assertEquals(401,call("login",new Sessions.Login("demo","wrong")).statusCode());
+        assertEquals(401,call("session",null).statusCode());
     }
 
     @AfterEach void stop() { server.close(); }
@@ -95,9 +112,11 @@ class ApiIT {
         server.close();
         String url = "jdbc:h2:file:"+folder.resolve("db");
         server = new Server(0,url,"test");
+        login();
         var row = save(draft);
         server.close();
         server = new Server(0,url,"test");
+        login();
         assertEquals(row, Server.JSON.readValue(call("campaigns",null).body(),Campaign[].class)[0]);
         assertNotEquals(row.id(),save(draft).id());
     }

@@ -3,7 +3,9 @@ import os
 import sys
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import Request, urlopen, build_opener, HTTPCookieProcessor
+
+client = build_opener(HTTPCookieProcessor())
 from xml.etree import ElementTree
 
 MODEL = "qwen2.5:0.5b"
@@ -17,7 +19,8 @@ MINUTE = 60000
 def post(url, data, timeout=10):
     request = Request(url, json.dumps(data).encode(), {"Content-Type": "application/json"})
     try:
-        with urlopen(request, timeout=timeout) as response:
+        send = urlopen if url == MODEL_API else client.open
+        with send(request, timeout=timeout) as response:
             return response.status, json.load(response)
     except HTTPError as error:
         return error.code, json.load(error)
@@ -122,6 +125,8 @@ def run(report):
     report["assessment"] = "API testlerinde açık sınır örneği eksik görünen alanlar: " + (
         ", ".join(k for k,v in evidence.items() if len(v["apiSamples"]) < 3) or "yok")
     report["generated"] = values
+    if post("http://127.0.0.1:18098/api/login", {"username":"demo", "password":"demo"})[0] != 200:
+        raise RuntimeError("Ajan oturumu açılamadı.")
     code, row = post(API, draft(0, 60, 1, ["A"]))
     if code != 200 or post(API + "/publish", {"id": row["id"], "revision": 0})[0] != 200:
         raise RuntimeError("Referans kampanya oluşturulamadı.")
