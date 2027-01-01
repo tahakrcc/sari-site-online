@@ -74,6 +74,15 @@ class ApiIT {
         }
     }
 
+    @Test void rejectsAmbiguousPriority() throws Exception {
+        String json = """
+                {"name":"Öncelik","startsAt":10,"endsAt":20,"priority":1001,
+                 "priority":0,"candidateIds":[],"revision":0}
+                """;
+        assertEquals(400, call("campaigns",json).statusCode(), "Aynı alan iki kez gönderilmemeli.");
+        assertEquals("[]", call("campaigns",null).body());
+    }
+
     @Test void rejectsBadData() throws Exception {
         assertEquals(400,call("campaigns","{").statusCode());
         assertEquals(422,call("campaigns", new Campaign(null,"",1L,2L,5,List.of(),null,0)).statusCode());

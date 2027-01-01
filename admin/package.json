@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build && node scripts/check-isolation.mjs && node scripts/check-bundle.mjs",
     "preview": "vite preview",
     "test": "vitest run",
-    "check:isolation": "node scripts/check-isolation.mjs"
+    "check:isolation": "node scripts/check-isolation.mjs",
+    "test:coverage": "vitest run --coverage --coverage.reporter=html --coverage.reporter=text-summary"
   },
   "dependencies": {
     "@google/model-viewer": "^4.2.0",
@@ -23,6 +24,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "@vitest/coverage-v8": "4.1.12",
     "typescript": "~5.7.2",
     "vite": "^6.4.6",
     "vitest": "4.1.12"

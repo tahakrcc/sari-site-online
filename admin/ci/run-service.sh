@@ -9,10 +9,10 @@ case "$stage" in
   *) exit 2 ;;
 esac
 jar="${PANEL_JAR:-backend/target/panel.jar}"
-version="${GITHUB_SHA:-$(git rev-parse HEAD)}"
+version="${GITHUB_SHA:-local}"
 base="http://127.0.0.1:$port"
 mkdir -p backend/target
-java -Dport="$port" -Dversion="$version" -Ddb="jdbc:h2:mem:$stage" -jar "$jar" > "backend/target/$stage.log" 2>&1 &
+java -Dport="$port" -Ddb="jdbc:h2:mem:$stage" -jar "$jar" > "backend/target/$stage.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
 for i in {1..60}; do
@@ -31,7 +31,11 @@ print(data)
 PY
 case "$stage" in
   selenium)
-    mvn -B -ntp -f backend/pom.xml -Dtest=PanelE2E -Dpanel.port="$port" surefire:test ;;
+    driver=()
+    if command -v chromedriver >/dev/null; then
+      driver+=("-Dwebdriver.chrome.driver=$(command -v chromedriver)")
+    fi
+    mvn "${driver[@]}" -B -ntp -f backend/pom.xml -Dtest=PanelE2E -Dpanel.port="$port" surefire:test ;;
   agent) python3 ci/agent.py ;;
   deploy)
     curl -fsS "$base/" | grep -q 'Sarı Araba'

@@ -34,8 +34,11 @@ public final class Server implements AutoCloseable {
 
     public static void main(String[] args) throws Exception {
         int port = Integer.parseInt(System.getProperty("port","8097"));
-        var app = new Server(port, System.getProperty("db","jdbc:h2:./data/campaigns"),
-                System.getProperty("version","local"));
+        String build = "local";
+        try (var revision = Server.class.getResourceAsStream("/web/revision.txt")) {
+            if (revision != null) build = new String(revision.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).strip();
+        }
+        var app = new Server(port, System.getProperty("db","jdbc:h2:./data/campaigns"), build);
         Runtime.getRuntime().addShutdownHook(new Thread(app::close));
         System.out.println("Ödev paneli http://127.0.0.1:" + app.port());
     }
