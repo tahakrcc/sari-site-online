@@ -67,6 +67,9 @@ jobs:
           name: panel-${{ github.sha }}
           path: admin/backend/target/panel.jar
           if-no-files-found: error
+      - name: Hata kayıtlarını değerlendir
+        if: failure()
+        run: python3 ci/agent.py --diagnose
       - name: Test raporlarını sakla
         if: always()
         uses: actions/upload-artifact@v4
