@@ -14,7 +14,7 @@ mvn -B -ntp -f backend/pom.xml clean package
 java -Ddb=jdbc:h2:./backend/data/campaigns -jar backend/target/panel.jar
 ```
 
-[Paneli açın](http://127.0.0.1:8097/). Kullanıcı adı ve parola `demo`. Bu, tarayıcıdaki örnek oturumdur. Gerçek hesaplar kullanılmaz. Sunucu yalnızca 127.0.0.1 üzerinde dinler. Kampanya kayıtları H2 dosyasında saklanır. Diğer ekranlardaki veriler örnektir. Geliştirme sırasında Java çalışırken `npm run dev` ile arayüzü 5199 portunda açabilirsiniz.
+[Paneli açın](http://127.0.0.1:8097/). Kullanıcı adı ve parola `demo`. Java sunucusu yerel modda 127.0.0.1 üzerinde çalışır. Oturum 30 dakika geçerlidir ve çıkışta sunucuda iptal edilir. Kampanya, oyuncu ve destek kayıtları H2 dosyasında saklanır. Örnek hesaplar ve talepler ilk açılışta oluşturulur. Diğer ekranlar örnek veriler kullanır. Geliştirme sırasında Java çalışırken `npm run dev` ile arayüzü 5199 portunda açabilirsiniz.
 
 ## Derste gösterilecek örnek
 
@@ -30,28 +30,42 @@ Boş havuz tüm araçları kapsar. Bir kampanya 0 ile 1000 arasında öncelik ve
 | Aşama | Kontrol | Kanıt |
 | --- | --- | --- |
 | Derleme | TypeScript, Vite, izolasyon denetimi, Java 21 | Paketlenmiş panel |
-| Birim | 13 Vitest ve 14 JUnit testi | V8 ve JaCoCo HTML raporları |
-| Entegrasyon | 6 HTTP ve H2 testi, eşzamanlı yayın ve yeniden başlatma dahil | Surefire XML |
-| E2E | Chrome ile hatalı giriş ve kampanya yaşam döngüsü | 2 Selenium testi ve ekran görüntüleri |
-| AI | Qwen’in ürettiği değerlerle 7 servis senaryosu | agent.json |
+| Birim | 20 Vitest ve 19 JUnit testi | V8 ve JaCoCo HTML raporları |
+| Entegrasyon | 11 HTTP ve H2 testi, eşzamanlı yayın ve yeniden başlatma dahil | Surefire XML |
+| E2E | Chrome ile oturum, oyuncu, destek ve kampanya akışları | 7 Selenium testi ve ekran görüntüleri |
+| AI | Qwen’in ürettiği değerlerle 17 servis senaryosu | agent.json |
 | Dağıtım | Ayrı bir GitHub çalıştırıcısında aynı JAR ve boş H2 | deploy-health.json |
 
-GitHub Actions ödev dalında `admin/**` veya ödev iş akışı değiştiğinde başlar. İlk hatada kalan testler ve dağıtım atlanır. Mevcut raporlar hata halinde de saklanır. Testler geçerse `odev-test` ortamında paket çalıştırılır. Sunucuya gömülen commit kimliği, panel başlığı ve boş kampanya listesi doğrulanır. Bu test ortamı iş bitince kapanır. JAR dosyası çalışmanın çıktılarından indirilebilir.
+GitHub Actions ödev dalında `admin/**` veya ödev iş akışı değiştiğinde başlar. İlk hatada kalan testler ve dağıtım atlanır. Mevcut raporlar hata halinde de saklanır. Testler geçerse `odev-test` ortamında paket çalıştırılır. Sunucuya gömülen commit kimliği, panel başlığı, oturumsuz isteğin reddi ve boş kampanya listesi doğrulanır. Ardından aynı paket Docker içinde ayrı bir parolayla açılır ve giriş kontrol edilir. Bu test ortamı iş bitince kapanır. JAR dosyası çalışmanın çıktılarından indirilebilir.
 
-JaCoCo, `Rules` sınıfında en az %85 satır ve %80 dal kapsamı arar. Bu eşikler projede seçilmiştir. Genel Java kapsamı ve Vitest’in ölçtüğü TypeScript kapsamı ayrı raporlanır.
+JaCoCo, `Rules` sınıfında en az %85 satır ve %80 dal kapsamı arar. Bu eşikler projede seçilmiştir. Entegrasyon sonunda tüm Java kodunda %85 satır ve %75 dal eşiği kontrol edilir. Genel Java kapsamı ve Vitest’in ölçtüğü TypeScript kapsamı ayrı raporlanır.
 
 ## Ek testleri yerelde çalıştırma
 
 Önce yukarıdaki derlemeyi tamamlayın. Selenium için Chrome ve uyumlu ChromeDriver gerekir. AI testi için Ollama’yı başka bir terminalde `OLLAMA_HOST=127.0.0.1:11571 ollama serve` ile başlatın. Python 3 kullanılır.
 
 ```sh
-mvn -B -ntp -f backend/pom.xml -Dtest=ApiIT jacoco:prepare-agent surefire:test jacoco:report
+mvn -B -ntp -f backend/pom.xml -Dtest=ApiIT jacoco:prepare-agent surefire:test jacoco:report jacoco:check@overall
 ci/run-service.sh selenium
 OLLAMA_HOST=127.0.0.1:11571 ollama pull qwen2.5:0.5b
 ci/run-service.sh agent
 ci/run-service.sh deploy
+python3 ci/report.py local
 ```
 
-Her aşama ayrı bir geçici H2 veritabanı açar. AI ajanı entegrasyon test adlarını ve kuralları yerel modele verir. Model, izin verilen değerlerden girişleri seçer. Python bağımsız olarak beklenen HTTP kodunu ve çakışma sayısını hesaplar. Modelden gelen kod çalıştırılmaz. Model yanıt vermezse, çıktı geçersizse veya beklenti karşılanmazsa aşama başarısız olur.
+Her aşama ayrı bir geçici H2 veritabanı açar. AI ajanı entegrasyon test adlarını, Java kurallarından çıkardığı sınırları ve testlerde bulduğu örnekleri yerel modele verir. Model, izin verilen değerlerden girişleri seçer. Python bağımsız olarak beklenen HTTP kodunu ve çakışma sayısını hesaplar. Modelden gelen kod çalıştırılmaz. Model yanıt vermezse, çıktı geçersizse veya beklenti karşılanmazsa aşama başarısız olur.
 
 Yerelde Java raporu `backend/target/site/jacoco/index.html`, TypeScript raporu `coverage/index.html` ve ajan raporu `backend/target/agent.json` altındadır.
+
+## Sunum ve kanıtlar
+
+- Oyuncular ekranında Deniz'i seçip seviye ve hesap durumunu değiştirin. Yenilemeyle kaydı kontrol edin.
+- Destek taleplerinde bir yanıt kaydedin. Talebi kapatıp yeniden açın. İşlemler yalnızca ödev veritabanını etkiler.
+- Actions çalışmasından `dagitim-kaniti` paketini indirip içindeki `report.html` dosyasını açın. Testler başarısızsa `test-raporlari` paketinde aşama raporu bulunur. Yerelde tek rapor `backend/target/report.html` dosyasıdır.
+- AI ajanı ad, havuz ve araç kimliği sınırlarını Java kaynaklarından çıkarır. Testlerdeki açık sayı örneklerini yaklaşık olarak saptar. Model ek denemeyi seçer. Hata durumunda `--diagnose` komutu JUnit çıktılarını, istisna türlerini ve başarısız ajan sonuçlarını kurallarla değerlendirir. Bu adım yeni test başlatmaz.
+
+## İsteğe bağlı bağımsız web ortamı
+
+`admin/render.yaml` dosyası ödev dalına bağlı ayrı bir Render Free servisi tanımlar. Render Blueprint kurulumu ve servis bağlantısı gerekir. [CI kontrollerini bekleme](https://render.com/docs/blueprint-spec) seçilidir. İlk kurulumu başarılı bir ödev sürümünden başlatın. Servisin ana dizini `admin` olmalıdır. Docker derlemesi sürüm olarak `RENDER_GIT_COMMIT` kullanır. `/api/health` çıktısındaki sürümü GitHub çalışmasıyla karşılaştırın.
+
+Kullanıcı adı `demo`, parola Render'ın oluşturduğu `PANEL_PASSWORD` değeridir. Parolayı depoya eklemeyin. Bu mod HTTPS ve geçici H2 kullanır. [Ücretsiz servisin uyku ve yeniden başlatma davranışı](https://render.com/docs/free) nedeniyle örnek kayıtlar sıfırlanabilir. Actions raporundaki Docker doğrulaması GitHub çalıştırıcısını kapsar.

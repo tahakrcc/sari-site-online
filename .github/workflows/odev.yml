@@ -70,6 +70,11 @@ jobs:
       - name: Hata kayıtlarını değerlendir
         if: failure()
         run: python3 ci/agent.py --diagnose
+      - name: Test sonuçlarını birleştir
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: python3 ci/report.py test
       - name: Test raporlarını sakla
         if: always()
         uses: actions/upload-artifact@v4
@@ -77,6 +82,8 @@ jobs:
           name: test-raporlari
           path: |
             admin/coverage/
+            admin/backend/target/vitest.xml
+            admin/backend/target/report.html
             admin/backend/target/site/jacoco/
             admin/backend/target/surefire-reports/
             admin/backend/target/*.png
@@ -101,15 +108,28 @@ jobs:
         with:
           name: panel-${{ github.sha }}
           path: admin/backend/target
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-raporlari
+          path: admin
       - name: JAR paketini başlat ve commit kimliğini doğrula
         run: admin/ci/run-service.sh deploy
       - name: Docker test ortamına dağıt ve yönetici oturumunu doğrula
         run: admin/ci/container.sh
+      - name: Dağıtım dahil tek HTML raporu oluştur
+        if: always()
+        working-directory: admin
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          if [ "$RESULT" != success ]; then python3 ci/agent.py --diagnose; fi
+          python3 ci/report.py deploy
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: dagitim-kaniti
           path: |
+            admin/backend/target/report.html
             admin/backend/target/deploy-health.json
             admin/backend/target/deploy.log
             admin/backend/target/container.log
