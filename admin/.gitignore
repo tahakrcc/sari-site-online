@@ -8,3 +8,4 @@ coverage/
 *.pem
 *.key
 credentials*.json
+backend/target/
