@@ -36,7 +36,7 @@ case "$stage" in
       driver+=("-Dwebdriver.chrome.driver=$(command -v chromedriver)")
     fi
     mvn "${driver[@]}" -B -ntp -f backend/pom.xml -Dtest=PanelE2E -Dpanel.port="$port" surefire:test ;;
-  agent) python3 ci/agent.py ;;
+  agent) python3 -B ci/agent.py ;;
   deploy)
     curl -fsS "$base/" | grep -q 'Sarı Araba'
     test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/api/campaigns")" = 401

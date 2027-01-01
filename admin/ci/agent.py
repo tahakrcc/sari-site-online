@@ -5,8 +5,10 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen, build_opener, HTTPCookieProcessor
 
-client = build_opener(HTTPCookieProcessor())
 from xml.etree import ElementTree
+import community
+
+client = build_opener(HTTPCookieProcessor())
 
 MODEL = "qwen2.5:0.5b"
 API = "http://127.0.0.1:18098/api/campaigns"
@@ -85,10 +87,6 @@ def generate(tests, evidence):
         "invalidDuration": [-60, -1, 0],
         "pool": ["shared", "all"]
     }
-    fields = {k: {"type": "integer" if isinstance(values[0], int) else "string",
-                  "enum": values} for k, values in choices.items()}
-    schema = {"type": "object", "properties": fields, "required": list(fields),
-              "additionalProperties": False}
     prompt = ("You are a QA agent. The existing integration tests are " + ", ".join(tests) +
               ". Rule limits and samples inferred from Java tests: " + json.dumps(evidence) +
               ". Choose a focus with missing API samples and an extra overflow distance. Design additional boundary cases for a car campaign. A published car A "
@@ -96,6 +94,14 @@ def generate(tests, evidence):
               "and after the interval, a positive duration, shared or all cars, and valid "
               "and invalid priorities (allowed 0..1000). Choose a duration that violates "
               "end > start as invalidDuration. Prefer near misses and edge cases. Return JSON.")
+    return ask(choices, prompt)
+
+
+def ask(choices, prompt):
+    fields = {k: {"type": "integer" if isinstance(values[0], int) else "string",
+                  "enum": values} for k, values in choices.items()}
+    schema = {"type": "object", "properties": fields, "required": list(fields),
+              "additionalProperties": False}
     code, result = post(MODEL_API, {
         "model": MODEL, "prompt": prompt, "stream": False, "format": schema, "keep_alive": 0,
         "options": {"temperature": 0, "seed": 42, "num_predict": 220, "num_ctx": 2048}
@@ -125,6 +131,7 @@ def run(report):
     report["assessment"] = "API testlerinde açık sınır örneği eksik görünen alanlar: " + (
         ", ".join(k for k,v in evidence.items() if len(v["apiSamples"]) < 3) or "yok")
     report["generated"] = values
+    selection = report["communityPlan"] = community.plan(ask, tests, report)
     if post("http://127.0.0.1:18098/api/login", {"username":"demo", "password":"demo"})[0] != 200:
         raise RuntimeError("Ajan oturumu açılamadı.")
     code, row = post(API, draft(0, 60, 1, ["A"]))
@@ -143,7 +150,7 @@ def run(report):
         code, response = post(API + "/check", body)
         actual = [code, response.get("valid"),
                   len(response["overlaps"]) if "overlaps" in response else None]
-        report["cases"].append(dict(case=name, request=body, expected=expected,
+        report["cases"].append(dict(module="campaigns", case=name, request=body, expected=expected,
                                     actual=actual, passed=actual == expected))
         print(name, expected, actual)
 
@@ -169,10 +176,11 @@ def run(report):
             else:
                 body["candidateIds"] = ["Z" * size]
             check(field + str(size), body, [422, None, None] if size > limit else [200, True, 0])
+    community.exercise(report, selection, client, post)
     failures = [case["case"] for case in report["cases"] if not case["passed"]]
     if failures:
         raise RuntimeError("Beklenmeyen servis yanıtı: " + ", ".join(failures))
-    report["assessment"] += f". {len(report['cases'])} senaryoda HTTP kodu ve çakışma sonucu beklentiyle eşleşti."
+    report["assessment"] += f". {len(report['cases'])} senaryoda beklentiler karşılandı. Oyuncu ve destek işlemlerinde HTTP yanıtı ile kayıtların son durumu ayrı ayrı kontrol edildi."
     report["passed"] = True
 
 if __name__ == "__main__":

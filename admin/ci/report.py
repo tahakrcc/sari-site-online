@@ -45,8 +45,12 @@ stages = {
     "Java · JUnit": suite(folder.glob("TEST-*Test.xml")),
     "HTTP ve H2": suite(folder.glob("TEST-*ApiIT.xml")),
     "Chrome · Selenium": suite(folder.glob("TEST-*PanelE2E.xml")),
-    "AI · Qwen": [(case["case"],case["passed"]) for case in agent.get("cases",[])],
 }
+modules = {"campaigns":"Kampanya", "players":"Oyuncu", "support":"Destek"}
+for key, label in modules.items():
+    stages["AI · " + label] = [(case["case"],case["passed"]) for case in agent.get("cases",[])
+                              if case.get("module") == key]
+
 
 def score(results):
     return f"{sum(ok for _,ok in results)}/{len(results)}" if results else "Çıktı yok"
@@ -114,8 +118,15 @@ if agent.get("error"):
     html += "<strong>"+escape(agent["error"])+"</strong>"
 if agent.get("generated"):
     html += "<p>Modelin seçtiği ek sınır alanı · <b>"+escape(agent["generated"]["focus"])+"</b></p>"
-    html += "<details><summary>HTTP kodu, uygunluk ve çakışma sayısı</summary>"+table(
-        ["Senaryo","Beklenen","Gelen"],[(c["case"],c["expected"],c["actual"]) for c in agent["cases"]])+"</details>"
+    plan = agent.get("communityPlan", {})
+    if plan:
+        html += "<p>Modelin seçtiği oyuncu ve destek girdileri</p>" + table(["Alan", "Değer"], plan.items())
+    for key,label in modules.items():
+        fields = ("HTTP kodu, uygunluk, çakışma sayısı" if key == "campaigns"
+                  else "HTTP kodu, yanıt doğruluğu, kayıtların doğruluğu")
+        rows = [(c["case"],c["expected"],c["actual"]) for c in agent["cases"] if c.get("module") == key]
+        html += f"<details><summary>{label} · {fields}</summary>" + table(
+            ["Senaryo","Beklenen","Gelen"], rows) + "</details>"
 html += "</section><section><h2>Test ortamı</h2>"
 if checks:
     html += table(["Servis","Sağlık ve commit eşleşmesi"],[(k,"Doğrulandı" if ok else "Doğrulanamadı") for k,ok in checks.items()])
