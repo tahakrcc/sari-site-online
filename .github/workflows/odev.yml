@@ -51,11 +51,15 @@ jobs:
         run: ci/run-service.sh selenium
       - name: AI ajanı · Qwen ve Ollama
         run: |
-          docker run --detach --name odev-ollama --publish 127.0.0.1:11571:11434 \
-            ollama/ollama@sha256:2c9595c555fd70a28363489ac03bd5bf9e7c5bdf2890373c3a830ffd7252ce6d
-          trap 'docker rm -f odev-ollama' EXIT
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:11571/api/version
-          docker exec odev-ollama ollama pull qwen2.5:0.5b
+          docker run --detach --name odev-ollama --env OLLAMA_NO_CLOUD=1 --publish 127.0.0.1:11571:11434 \
+            ollama/ollama@sha256:10c13eb515db310990527d36ca14a136da4bcc0fbf2bf3b15e9c1f111e9d3cd4
+          trap 'docker logs --tail 20 odev-ollama; docker rm -f odev-ollama' EXIT
+          curl -fsS --retry 30 --retry-all-errors --retry-delay 1 --max-time 3 http://127.0.0.1:11571/api/version
+          for attempt in 1 2 3; do
+            if docker exec odev-ollama ollama pull qwen2.5:0.5b; then break; fi
+            sleep 3
+          done
+          docker exec odev-ollama ollama show qwen2.5:0.5b
           ci/run-service.sh agent
       - name: Doğrulanan paketi sakla
         uses: actions/upload-artifact@v4
