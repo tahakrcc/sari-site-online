@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { apiRequest } from '../demoSession';
+import { apiRequest, currentUser } from '../demoSession';
 import './community.css';
 
 type Player = {
@@ -8,7 +8,7 @@ type Player = {
   balance: number; suspended: boolean; revision: number;
 };
 type Ticket = {
-  id: number; playerId: string; playerName: string; subject: string;
+  id: number; playerId: string; playerName: string; category: string; subject: string;
   message: string; replies: string[]; closed: boolean; revision: number;
 };
 
@@ -62,7 +62,8 @@ export function Players() {
     {!busy && !visible.length && <p>Aramayla eşleşen oyuncu yok.</p>}
     {feedback}
     {!busy && playerId && !selected && <p>Oyuncu bulunamadı.</p>}
-    {selected && <form key={selected.id + ':' + selected.revision} onSubmit={event => {
+    {selected && currentUser()?.permissions?.includes("players.write") === false && <p>Salt okunur hesap</p>}
+    {selected && currentUser()?.permissions?.includes("players.write") !== false && <form key={selected.id + ':' + selected.revision} onSubmit={event => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
       void load({ id: selected.id, revision: selected.revision, level: Number(fields.get('level')),
@@ -113,7 +114,7 @@ export function Support() {
           <button className="btn" disabled={busy} onClick={() => change(selected, selected.closed ? 'reopen' : 'close')}>
             {selected.closed ? 'Yeniden aç' : 'Talebi kapat'}</button>
         </div>
-        <p>{selected.message}</p>
+        <p className="muted">{selected.category}</p><p>{selected.message}</p>
         {selected.replies.map((reply, i) => <blockquote key={i}>{reply}</blockquote>)}
         {!selected.closed && <form onSubmit={e => {
           e.preventDefault();

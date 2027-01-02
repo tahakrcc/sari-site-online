@@ -1,7 +1,7 @@
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from 'convex/react';
-import { useAuthActions } from './demoSession';
+import { currentUser, useAuthActions } from './demoSession';
 
 import { api } from '../convex/_generated/api';
 import { Icon, type IconName } from './components/Icon';
@@ -46,6 +46,16 @@ export const NAV_GROUPS: NavGroup[] = [
 
 const ALL_NAV = NAV_GROUPS.flatMap((group) => group.items);
 
+export function canVisit(path: string, rights: string[]) {
+  if (path === '/') return true;
+  if (path === '/support') return rights.includes('support');
+  if (path === '/players' || path.startsWith('/players/')) return rights.includes('players.read');
+  if (path === '/audit') return rights.includes('audit');
+  if (path === '/brokerage') return rights.includes('campaigns');
+  if (path === '/moderation') return rights.includes('players.write');
+  return rights.includes('market');
+}
+
 function pageInfo(pathname: string) {
   if (pathname.startsWith('/players/')) return { label: 'Oyuncu Detayı', description: 'Hesap durumu ve seviye' };
   const item = ALL_NAV.find((entry) => entry.end ? pathname === entry.to : pathname.startsWith(entry.to));
@@ -53,7 +63,9 @@ function pageInfo(pathname: string) {
 }
 
 export function Layout() {
-  const me = useQuery(api.players.me);
+  const me = currentUser();
+  const rights = me?.permissions ?? [];
+  const visible = ALL_NAV.filter(item => canVisit(item.to,rights));
   const access = useQuery(api.adminAccess.status, {});
   const { signOut } = useAuthActions();
   const { pathname } = useLocation();
@@ -73,10 +85,10 @@ export function Layout() {
   }, []);
 
   const current = pageInfo(pathname);
-  const matches = useMemo(() => {
+  const matches = (() => {
     const term = search.trim().toLocaleLowerCase('tr-TR');
-    return term ? ALL_NAV.filter((item) => `${item.label} ${item.description}`.toLocaleLowerCase('tr-TR').includes(term)) : ALL_NAV;
-  }, [search]);
+    return term ? visible.filter((item) => `${item.label} ${item.description}`.toLocaleLowerCase('tr-TR').includes(term)) : visible;
+  })();
 
   return (
     <div className="admin-shell">
@@ -89,9 +101,9 @@ export function Layout() {
           <button className="icon-button mobile-only" aria-label="Menüyü kapat" onClick={() => setMenuOpen(false)}><Icon name="close" /></button>
         </div>
         <nav className="side-nav" aria-label="Yönetim menüsü">
-          {NAV_GROUPS.map((group) => <div className="nav-group" key={group.label}>
+          {NAV_GROUPS.filter(group => group.items.some(item => visible.includes(item))).map((group) => <div className="nav-group" key={group.label}>
             <div className="side-group">{group.label}</div>
-            {group.items.map((item) => <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => 'nav-item' + (isActive ? ' active' : '')}>
+            {group.items.filter(item => visible.includes(item)).map((item) => <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => 'nav-item' + (isActive ? ' active' : '')}>
               <span className="nav-icon"><Icon name={item.icon} /></span>
               <span className="nav-copy"><strong>{item.label}</strong><small>{item.description}</small></span>
               <Icon className="nav-arrow" name="chevron" size={15} />
@@ -99,7 +111,7 @@ export function Layout() {
           </div>)}
         </nav>
         <div className="side-foot">
-          <div className="side-user"><span className="avatar-mini">{(me?.displayName ?? 'A').slice(0, 1).toLocaleUpperCase('tr-TR')}</span><div><strong>{me?.displayName ?? 'Admin'}</strong><span>{me?.role === 'owner' ? 'Sistem sahibi' : 'Yönetici'} · <SessionCountdown expiresAt={access?.verifiedUntil} /></span></div></div>
+          <div className="side-user"><span className="avatar-mini">{(me?.name ?? 'A').slice(0, 1).toLocaleUpperCase('tr-TR')}</span><div><strong>{me?.name ?? 'Admin'}</strong><span>{me?.role} · <SessionCountdown expiresAt={access?.verifiedUntil} /></span></div></div>
           <button className="icon-button" aria-label="Çıkış yap" title="Çıkış yap" onClick={() => void signOut()}><Icon name="logout" /></button>
         </div>
       </aside>
@@ -113,13 +125,13 @@ export function Layout() {
             <div className="live-pill"><i />Ödev ortamı</div>
           </div>
         </header>
-        <div className="page"><Suspense fallback={<div className="empty-state" role="status">Ekran yükleniyor…</div>}>{['/', '/brokerage', '/players', '/audit', '/support', '/transactions', '/feedback', '/moderation', '/store-purchases'].includes(pathname) || pathname.startsWith('/players/')
+        <div className="page"><Suspense fallback={<div className="empty-state" role="status">Ekran yükleniyor…</div>}>{!canVisit(pathname,rights) ? <section className="card section-card"><h2>Erişim reddedildi</h2><NavLink to="/">Kontrol merkezine dön</NavLink></section> : ['/', '/brokerage', '/players', '/audit', '/support', '/transactions', '/feedback', '/moderation', '/store-purchases'].includes(pathname) || pathname.startsWith('/players/')
           ? <Outlet />
           : <section className="card empty-state"><h2>{current.label}</h2><p>Bu ekran için henüz örnek veri hazırlanmamış.</p><NavLink className="btn primary" to="/brokerage">Simsarlık yönetimini aç</NavLink></section>}</Suspense></div>
       </main>
 
       <nav className="mobile-dock" aria-label="Hızlı menü">
-        {['/', '/players', '/models/new', '/support'].map((to) => {
+        {['/', '/players', '/models/new', '/support'].filter(to => canVisit(to, rights)).map((to) => {
           const item = ALL_NAV.find((entry) => entry.to === to)!;
           return <NavLink key={to} to={to} end={item.end} className={({ isActive }) => isActive ? 'active' : ''}><Icon name={item.icon} /><span>{item.shortLabel ?? item.label}</span></NavLink>;
         })}

@@ -30,10 +30,10 @@ public final class Server implements AutoCloseable {
     }
 
     private Server(int port, String db, String version, boolean external, String secret) throws Exception {
-        sessions = new Sessions(secret,external);
         this.version = version;
         community = new CommunityStore(db);
         store = new CampaignStore(db);
+        sessions = new Sessions(db,secret,external);
         http = HttpServer.create(new InetSocketAddress(external ? "0.0.0.0" : "127.0.0.1",port), 0);
         http.createContext("/", this::handle);
         http.setExecutor(executor);
@@ -85,13 +85,23 @@ public final class Server implements AutoCloseable {
         }
         long now = System.currentTimeMillis();
         String token = sessions.token(ex.getRequestHeaders().getFirst("Cookie"));
-        long expiresAt = sessions.expiry(token, now);
-        if (expiresAt == 0 && !"/api/login".equals(path)) {
+        var user = sessions.access(token,now);
+        if (user == null && !"/api/login".equals(path)) {
             reply(ex,401,Map.of("error","Oturum gerekli."));
             return;
         }
+        if(user!=null && !user.allows(path,method)) {
+            if(Access.required(path,method)==null) {
+                reply(ex,"GET".equals(method)?405:404,Map.of("error","Bilinmeyen servis."));
+            } else reply(ex,403,Map.of("error","Bu işlem için yetkiniz yok."));
+            return;
+        }
+        if ("GET".equals(method) && "/api/audit".equals(path)) {
+            reply(ex,200,sessions.history());
+            return;
+        }
         if ("GET".equals(method) && "/api/session".equals(path)) {
-            reply(ex,200,Map.of("expiresAt",expiresAt));
+            reply(ex,200,user);
             return;
         }
         if ("GET".equals(method) && "/api/campaigns".equals(path)) {
@@ -120,9 +130,10 @@ public final class Server implements AutoCloseable {
             reply(ex,413,Map.of("error","İstek çok büyük."));
             return;
         }
+        Object result;
         switch (path) {
-            case "/api/players" -> reply(ex,200,community.edit(JSON.readValue(body,CommunityStore.Edit.class)));
-            case "/api/support" -> reply(ex,200,community.act(JSON.readValue(body,CommunityStore.Action.class)));
+            case "/api/players" -> result = community.edit(JSON.readValue(body,CommunityStore.Edit.class));
+            case "/api/support" -> result = community.act(JSON.readValue(body,CommunityStore.Action.class));
             case "/api/login" -> {
                 var id = sessions.login(JSON.readValue(body,Sessions.Login.class),now);
                 if (id == null) {
@@ -131,26 +142,33 @@ public final class Server implements AutoCloseable {
                 }
                 sessions.logout(token);
                 ex.getResponseHeaders().add("Set-Cookie",sessions.cookie(id));
-                reply(ex,200,Map.of("expiresAt",sessions.expiry(id,now)));
+                var account = sessions.access(id,now);
+                sessions.audit(account,path);
+                reply(ex,200,account);
+                return;
             }
             case "/api/logout" -> {
                 sessions.logout(token);
                 ex.getResponseHeaders().add("Set-Cookie",sessions.cookie(null));
                 reply(ex,200,Map.of("ok",true));
+                return;
             }
-            case "/api/campaigns" -> reply(ex,200,store.save(JSON.readValue(body,Campaign.class)));
+            case "/api/campaigns" -> result = store.save(JSON.readValue(body,Campaign.class));
             case "/api/campaigns/check" -> {
                 var conflicts = store.overlaps(JSON.readValue(body,Campaign.class));
                 reply(ex,200,Map.of("valid",conflicts.isEmpty(),"overlaps",conflicts));
+                return;
             }
             case "/api/campaigns/publish", "/api/campaigns/disable" -> {
                 var change = JSON.readValue(body,Change.class);
                 if (change == null || change.revision() == null)
                     throw new IllegalArgumentException("Sürüm gerekli.");
-                reply(ex,200,store.change(change.id(),change.revision(),path.substring(path.lastIndexOf('/')+1)));
+                result = store.change(change.id(),change.revision(),path.substring(path.lastIndexOf('/')+1));
             }
-            default -> reply(ex,404,Map.of("error","Bilinmeyen servis."));
+            default -> { reply(ex,404,Map.of("error","Bilinmeyen servis.")); return; }
         }
+        sessions.audit(user,path);
+        reply(ex,200,result);
     }
 
     private void serveWeb(HttpExchange ex,String path) throws IOException {
@@ -177,6 +195,7 @@ public final class Server implements AutoCloseable {
     public void close() {
         http.stop(0);
         executor.shutdownNow();
+        try { sessions.close(); } catch (Exception e) { e.printStackTrace(); }
         try { community.close(); } catch (Exception e) { e.printStackTrace(); }
         try { store.close(); } catch (Exception e) { e.printStackTrace(); }
     }

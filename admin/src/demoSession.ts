@@ -1,10 +1,15 @@
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
 
+type Session = { expiresAt: number; username: string; name: string; role: string; permissions: string[] };
+let account: Session | undefined;
+export function currentUser() { return account; }
+
 let expiry: number | null = null;
 const listeners = new Set<() => void>();
 export function demoExpiry() { return expiry ?? 0; }
 
-function update(value: number) {
+function update(value: number, user?: Session) {
+  account = user;
   expiry = value;
   listeners.forEach(listener => listener());
 }
@@ -37,8 +42,8 @@ export function Authenticated({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (until === null) {
       let active = true;
-      apiRequest<{ expiresAt: number }>('session')
-        .then(data => { if (active) update(data.expiresAt); })
+      apiRequest<Session>('session')
+        .then(data => { if (active) update(data.expiresAt, data); })
         .catch(() => { if (active) update(0); });
       return () => { active = false; };
     }
@@ -57,8 +62,8 @@ export function Unauthenticated({ children }: { children: ReactNode }) {
 export function useAuthActions() {
   return {
     async signIn(username: string, password: string) {
-      const data = await apiRequest<{ expiresAt: number }>('login', { username, password });
-      update(data.expiresAt);
+      const data = await apiRequest<Session>('login', { username, password });
+      update(data.expiresAt, data);
     },
     async signOut() {
       try {
