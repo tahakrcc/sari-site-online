@@ -189,4 +189,143 @@ class ApiIT {
         assertEquals(row, Server.JSON.readValue(call("campaigns",null).body(),Campaign[].class)[0]);
         assertNotEquals(row.id(),save(draft).id());
     }
+
+    private void as(String username) throws Exception {
+        assertEquals(200,call("login",new Sessions.Login(username,username)).statusCode());
+    }
+    private com.fasterxml.jackson.databind.JsonNode read(String endpoint) throws Exception {
+        var result=call(endpoint,null);
+        assertEquals(200,result.statusCode(),result.body());
+        return Server.JSON.readTree(result.body());
+    }
+
+    @Test void supportCanReadButNotChangePlayer() throws Exception {
+        as("destek");
+        var before=read("players");
+        assertEquals(403,call("players",new CommunityStore.Edit("demo-1",44,false,0)).statusCode());
+        assertEquals(before,read("players"));
+    }
+
+    @Test void supportAnswersTickets() throws Exception {
+        as("destek");
+        assertEquals(200,call("support",new CommunityStore.Action(1,"reply","Yanıt",0)).statusCode());
+        assertEquals("Garaj",read("support").get(0).get("category").asText());
+        assertEquals("Yanıt",read("support").get(0).get("replies").get(0).asText());
+    }
+
+    @Test void moderatorEditsPlayer() throws Exception {
+        as("mod");
+        assertEquals("Moderatör",read("session").get("role").asText());
+        assertEquals(200,call("players",new CommunityStore.Edit("demo-1",44,true,0)).statusCode());
+        assertTrue(read("players").get(1).get("suspended").asBoolean());
+    }
+
+    @Test void moderatorCannotPublish() throws Exception {
+        var c=save(draft);
+        as("mod");
+        assertEquals(403,publish(c));
+        assertEquals(403,call("campaigns",null).statusCode());
+        as("demo");
+        assertEquals("draft",read("campaigns").get(0).get("status").asText());
+    }
+
+    @Test void limitedRolesCannotInspectAuditOrTrade() throws Exception {
+        for(var actor:List.of("mod","destek")){
+            as(actor);
+            for(var path:List.of("audit","market")) assertEquals(403,call(path,null).statusCode());
+            for(var path:List.of("listings","offers","sales","operations")) assertEquals(403,call(path,Map.of()).statusCode());
+        }
+    }
+
+    @Test void signInRequiresMatchingPassword() throws Exception {
+        assertEquals(401,call("login",new Sessions.Login("mod","demo")).statusCode());
+        assertEquals("demo",read("session").get("username").asText());
+    }
+
+    @Test void auditRetainsAuthorAfterRoleSwitch() throws Exception {
+        as("mod");
+        call("support",new CommunityStore.Action(1,"close",null,0));
+        as("demo");
+        var change=read("audit").get(1);
+        assertEquals("mod",change.get("username").asText());
+        assertEquals("/api/support",change.get("operation").asText());
+    }
+
+    @Test void auditRecordsPreviewWithoutPublishing() throws Exception {
+        assertEquals(200,call("operations",new Market.Note("broadcast","Test")).statusCode());
+        assertEquals("broadcast: Test",read("audit").get(0).get("operation").asText());
+        assertEquals(422,call("operations",new Market.Note("broadcast"," ")).statusCode());
+    }
+
+    @Test void marketJoinsOwnerBrandAndModel() throws Exception {
+        var a=read("market").get("vehicles").get(0);
+        assertEquals("Anka",a.get("brand").asText());
+        assertEquals("Ada",a.get("model").asText());
+        assertEquals("Deniz",a.get("owner").asText());
+    }
+
+    @Test void duplicateListingRejected() throws Exception {
+        var listing=new Market.Listing("B",225000);
+        assertEquals(200,call("listings",listing).statusCode());
+        assertEquals(409,call("listings",listing).statusCode());
+        assertEquals(2,read("market").get("listings").size());
+    }
+
+    @Test void unknownVehicleCannotBeOffered() throws Exception {
+        assertEquals(409,call("listings",new Market.Listing("K",30)).statusCode());
+        assertEquals(1,read("market").get("listings").size());
+    }
+
+    @Test void ownerCannotBidOnOwnListing() throws Exception {
+        assertEquals(409,call("offers",new Market.Offer(1L,"demo-0",100)).statusCode());
+        assertEquals(1,read("market").get("offers").size());
+    }
+
+    @Test void saleChangesOwnerAndBalances() throws Exception {
+        assertEquals(200,call("sales",new Market.Sale(1L)).statusCode());
+        var data=read("market");
+        assertEquals("Ege",data.get("vehicles").get(0).get("owner").asText());
+        assertEquals(140000,data.get("transactions").get(0).get("amount").asInt());
+        var players=read("players");
+        assertEquals(740000,players.get(0).get("balance").asInt());
+        assertEquals(160000,players.get(1).get("balance").asInt());
+        assertEquals(409,call("players",new CommunityStore.Edit("demo-0",3,false,0)).statusCode());
+    }
+
+    @Test void insufficientBalanceRollsBackListing() throws Exception {
+        assertEquals(200,call("offers",new Market.Offer(1L,"demo-1",350000)).statusCode());
+        var before=read("market");
+        assertEquals(409,call("sales",new Market.Sale(2L)).statusCode());
+        assertEquals(before,read("market"));
+    }
+
+    @Test void suspendedSellerRollsBackDebit() throws Exception {
+        call("players",new CommunityStore.Edit("demo-0",1,true,0));
+        var before=read("players");
+        assertEquals(409,call("sales",new Market.Sale(1L)).statusCode());
+        assertEquals(before,read("players"));
+    }
+
+    @Test void doubleSaleCannotMoveMoneyTwice() throws Exception {
+        var sale=new Market.Sale(1L);
+        assertEquals(200,call("sales",sale).statusCode());
+        assertEquals(404,call("sales",sale).statusCode());
+        assertEquals(1,read("market").get("transactions").size());
+    }
+
+    @Test void linksCampaignToVehicleWithoutChangingOwner() throws Exception {
+        var before=read("market");
+        var c=save(new Campaign(null,"Sıra",10L,20L,5,List.of("B","A"),null,0));
+        assertEquals(c,Server.JSON.readValue(read("campaigns").get(0).toString(),Campaign.class));
+        assertEquals(before,read("market"));
+    }
+
+    @Test void twentyTablesAndForeignKeys() throws Exception {
+        try(var db=Database.open("jdbc:h2:mem:"+UUID.randomUUID())) {
+            assertEquals(20,Database.rows(db,"SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA='PUBLIC'").size());
+            assertThrows(java.sql.SQLException.class,()->Database.update(db,"INSERT INTO replies(ticket_id,body) VALUES(999,'test')"));
+            assertThrows(java.sql.SQLException.class,()->Database.update(db,"DELETE FROM players WHERE id='demo-0'"));
+            assertThrows(java.sql.SQLException.class,()->Database.update(db,"INSERT INTO user_roles VALUES('destek','unknown')"));
+        }
+    }
 }
