@@ -1,0 +1,49 @@
+// Scripted pipeline. The bootstrap exports only the homework sources to PANEL_ROOT.
+node {
+    ws(env.PANEL_ROOT) {
+        dir('admin') {
+            try {
+                stage('Sürüm ve derleme') {
+                    sh '''
+                        set -eu
+                        test -n "$GITHUB_SHA"
+                        python3 -B ci/generate.py restore
+                        npm ci --no-audit --no-fund --prefer-offline
+                        npm run build
+                        echo "$GITHUB_SHA" > dist/revision.txt
+                        mvn -B -ntp -f backend/pom.xml clean test-compile
+                    '''
+                }
+                stage('Birim testleri') {
+                    sh 'npm run test:coverage && mvn -B -ntp -f backend/pom.xml package'
+                }
+                stage('Entegrasyon') {
+                    sh 'mvn -B -ntp -f backend/pom.xml -Dtest=ApiIT jacoco:prepare-agent surefire:test'
+                }
+                stage('Selenium') {
+                    sh 'ci/run-service.sh selenium'
+                }
+                stage('JaCoCo') {
+                    sh 'mvn -B -ntp -f backend/pom.xml jacoco:report jacoco:check@overall && python3 -B ci/coverage_gaps.py'
+                }
+                stage('AI Agent') {
+                    sh 'ci/run-service.sh agent'
+                }
+                stage('Kalıcı JUnit metotları') {
+                    sh 'python3 -B ci/generate.py'
+                }
+                stage('Rapor ve kalite kontrolü') {
+                    sh 'python3 -B ci/report.py test'
+                }
+                stage('Yerel dağıtım') {
+                    sh 'ci/run-service.sh deploy && python3 -B ci/report.py local'
+                }
+            } catch (err) {
+                sh returnStatus: true, script: 'python3 -B ci/agent.py --diagnose; RESULT=failure python3 -B ci/report.py test'
+                throw err
+            } finally {
+                archiveArtifacts artifacts: 'backend/target/*.html,backend/target/*.json,backend/target/*.java,backend/target/*.xml,backend/target/surefire-reports/*.xml,backend/target/site/jacoco/**', allowEmptyArchive: true
+            }
+        }
+    }
+}
