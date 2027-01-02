@@ -68,12 +68,33 @@ export function Market() {
   </section>;
 }
 
+type Account = {username:string; role:string; label:string};
 export function Audit() {
+  const [accounts,setAccounts]=useState<Account[]>([]);
+  const [pending,setPending]=useState(false);
+  async function loadAccounts(change?:object) {
+    setPending(true);
+    setError('');
+    try {
+      setAccounts(await apiRequest<Account[]>('roles',change));
+      setLogs(await apiRequest<Log[]>('audit'));
+    } catch (e) {setError((e as Error).message);}
+    finally {setPending(false);}
+  }
   const [logs,setLogs]=useState<Log[]>([]);
   const [query,setQuery]=useState('');
   const [error,setError]=useState('');
-  useEffect(()=>{apiRequest<Log[]>('audit').then(setLogs).catch(e=>setError(e.message));},[]);
-  return <section className="card section-card"><h2>Son 100 yönetici işlemi</h2>
+  useEffect(()=>{void loadAccounts();},[]);
+  return <section className="card section-card"><h2>Panel rolleri</h2>
+    <div className="filterbar">{accounts.map(a=><label key={a.username}>{a.username}
+      {a.role==='admin'? <strong>{a.label}</strong> :
+      <select aria-label={a.username+' rolü'} value={a.role} disabled={pending} onChange={e=>{
+        const role=e.target.value;
+        if(window.confirm('Rol değişince bu hesabın oturumu kapanacak. Onaylıyor musun?')) void loadAccounts({username:a.username,role});
+      }}>
+        <option value="support">Destek Personeli</option><option value="moderator">Moderatör</option>
+      </select>}</label>)}</div>
+    <h2>Son 100 yönetici işlemi</h2>
     <input aria-label="Günlük ara" placeholder="Hesap veya işlem" value={query} onChange={e=>setQuery(e.target.value)} />
     {error&&<p role="alert">{error}</p>}
     <table className="tbl"><thead><tr><th>Tarih</th><th>Hesap</th><th>İşlem</th></tr></thead>

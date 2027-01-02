@@ -102,6 +102,10 @@ public final class Server implements AutoCloseable {
             reply(ex,200,market.snapshot());
             return;
         }
+        if ("GET".equals(method) && "/api/roles".equals(path)) {
+            reply(ex,200,sessions.accounts());
+            return;
+        }
         if ("GET".equals(method) && "/api/audit".equals(path)) {
             reply(ex,200,sessions.history());
             return;
@@ -138,6 +142,10 @@ public final class Server implements AutoCloseable {
         }
         Object result;
         switch (path) {
+            case "/api/roles" -> {
+                reply(ex,200,sessions.assign(user,JSON.readValue(body,Sessions.Assignment.class)));
+                return;
+            }
             case "/api/listings" -> result = market.list(JSON.readValue(body,Market.Listing.class));
             case "/api/offers" -> result = market.bid(JSON.readValue(body,Market.Offer.class));
             case "/api/sales" -> result = market.sell(JSON.readValue(body,Market.Sale.class));

@@ -10,6 +10,7 @@ record Access(String username,String name,String role,Set<String> permissions,lo
             case "/api/campaigns","/api/campaigns/check","/api/campaigns/publish","/api/campaigns/disable" -> "campaigns";
             case "/api/market","/api/listings","/api/offers","/api/sales" -> "market";
             case "/api/operations" -> "market";
+            case "/api/roles" -> "roles";
             case "/api/audit" -> "audit";
             case "/api/session","/api/logout","/api/login" -> "";
             default -> null;

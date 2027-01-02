@@ -54,6 +54,33 @@ final class Sessions implements AutoCloseable {
             (String)first.get("label"),rights,(long)first.get("expires_at"));
     }
 
+    record Assignment(String username,String role) {}
+
+    synchronized List<Map<String,Object>> accounts() throws SQLException {
+        return rows(db,"""
+            SELECT u.username,r.id AS role,r.label FROM user_roles ur JOIN users u ON ur.username=u.username
+            JOIN roles r ON r.id=ur.role_id ORDER BY u.username
+            """);
+    }
+
+    synchronized Object assign(Access actor, Assignment change) throws SQLException {
+        if (change==null || !("mod".equals(change.username()) || "destek".equals(change.username()))
+                || !("support".equals(change.role()) || "moderator".equals(change.role())))
+            throw new IllegalArgumentException("Yalnızca destek ve moderatör görevleri değiştirilebilir.");
+        db.setAutoCommit(false);
+        try {
+            if(update(db,"UPDATE user_roles SET role_id=? WHERE username=? AND role_id<>?",
+                    change.role(),change.username(),change.role())!=1) throw new IllegalStateException("Rol değişmedi.");
+            update(db,"DELETE FROM sessions WHERE username=?",change.username());
+            audit(actor,"Rol · "+change.username()+" → "+change.role());
+            db.commit();
+        } catch(SQLException | RuntimeException e) {
+            db.rollback();
+            throw e;
+        } finally { db.setAutoCommit(true); }
+        return accounts();
+    }
+
     synchronized void audit(Access user,String operation) throws SQLException {
         update(db,"INSERT INTO audit_logs(username,operation) VALUES(?,?)",user.username(),operation);
     }

@@ -1,6 +1,6 @@
 INSERT INTO users VALUES ('demo','Deniz Yönetici'),('mod','Ege Moderatör'),('destek','Ada Destek');
 INSERT INTO roles VALUES ('admin','Süper Admin'),('moderator','Moderatör'),('support','Destek Personeli');
-INSERT INTO permissions VALUES ('players.read'),('players.write'),('support'),('campaigns'),('market'),('audit');
+INSERT INTO permissions VALUES ('players.read'),('players.write'),('support'),('campaigns'),('market'),('audit'),('roles');
 INSERT INTO user_roles VALUES ('demo','admin'),('mod','moderator'),('destek','support');
 INSERT INTO role_permissions SELECT 'admin',id FROM permissions;
 INSERT INTO role_permissions VALUES ('moderator','players.read'),('moderator','players.write'),('moderator','support'),

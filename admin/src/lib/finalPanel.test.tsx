@@ -38,7 +38,7 @@ it('sağlık kontrolünde sürümü gösterir',async()=>{
   expect(await screen.findByText(/v2 · 2 kampanya/)).toBeTruthy();
 });
 it('günlükte işlemi filtreler',async()=>{
-  mount('/audit',<Audit/>,[{id:1,username:'mod',operation:'edit',logged:'today'}]);
+  mount('/audit',<Audit/>,[],[{id:1,username:'mod',operation:'edit',logged:'today'}]);
   await screen.findByText('edit');
   fireEvent.change(screen.getByLabelText('Günlük ara'),{target:{value:'login'}});
   expect(screen.queryByText('mod')).toBeNull();

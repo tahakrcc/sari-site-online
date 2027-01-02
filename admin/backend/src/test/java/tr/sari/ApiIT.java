@@ -328,4 +328,35 @@ class ApiIT {
             assertThrows(java.sql.SQLException.class,()->Database.update(db,"INSERT INTO user_roles VALUES('destek','unknown')"));
         }
     }
+
+    @Test void roleAssignmentChangesPermissionOnNextLogin() throws Exception {
+        assertEquals(3,read("roles").size());
+        assertEquals(200,call("roles",new Sessions.Assignment("destek","moderator")).statusCode());
+        as("destek");
+        assertEquals(200,call("players",new CommunityStore.Edit("demo-1",3,false,0)).statusCode());
+        assertEquals(403,call("roles",new Sessions.Assignment("mod","support")).statusCode());
+    }
+
+    @Test void ownerRoleCannotBeOverwrittenOrGranted() throws Exception {
+        assertEquals(422,call("roles",new Sessions.Assignment("demo","support")).statusCode());
+        assertEquals(422,call("roles",new Sessions.Assignment("mod","admin")).statusCode());
+        assertEquals(409,call("roles",new Sessions.Assignment("mod","moderator")).statusCode());
+        assertEquals("Süper Admin",read("session").get("role").asText());
+    }
+
+    @Test void roleChangeRevokesOldSession() throws Exception {
+        var login=call("login",new Sessions.Login("mod","mod"));
+        String cookie=login.headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];
+        var req=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+server.port()+"/api/session")).header("Cookie",cookie).build();
+        var other=HttpClient.newHttpClient();
+        assertEquals(200,other.send(req,HttpResponse.BodyHandlers.discarding()).statusCode());
+        var admin=HttpClient.newBuilder().cookieHandler(new java.net.CookieManager(null,java.net.CookiePolicy.ACCEPT_ALL)).build();
+        for(var path:List.of("login","roles")){
+            Object data=path.equals("login")?new Sessions.Login("demo","demo"):new Sessions.Assignment("mod","support");
+            var change=HttpRequest.newBuilder(req.uri().resolve(path)).header("Content-Type","application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(Server.JSON.writeValueAsString(data))).build();
+            assertEquals(200,admin.send(change,HttpResponse.BodyHandlers.discarding()).statusCode());
+        }
+        assertEquals(401,other.send(req,HttpResponse.BodyHandlers.discarding()).statusCode());
+    }
 }
