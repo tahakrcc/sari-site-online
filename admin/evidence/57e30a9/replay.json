@@ -1,0 +1,18 @@
+{
+  "commit": "57e30a959e052ea203998686b00bf9e035317219",
+  "added": {
+    "nullUsername": "mod",
+    "missingToken": "theme=dark",
+    "emptySale": "objectFirst",
+    "twoReplies": "Bilgi",
+    "unknownTicket": 404
+  },
+  "replayed": [
+    "emptySale",
+    "missingToken",
+    "nullUsername",
+    "twoReplies",
+    "unknownTicket"
+  ],
+  "passed": true
+}

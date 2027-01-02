@@ -38,7 +38,7 @@ for ((i=0;i<1200;i++)); do
     exit 0
   fi
   if [[ -f "$PANEL_ROOT/failed" ]]; then
-    tail -60 "$PANEL_ROOT"/evidence/*/jenkins.log || true
+    tail -n 60 "$PANEL_ROOT"/evidence/*/jenkins.log || true
     exit 1
   fi
   if [[ -d "$JENKINS_HOME/jobs/Sari-Araba/builds" ]]; then

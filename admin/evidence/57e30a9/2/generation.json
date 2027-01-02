@@ -1,0 +1,23 @@
+{
+  "model": "qwen2.5:0.5b",
+  "missing": 34,
+  "evidence": {},
+  "added": {},
+  "replayed": [
+    "emptySale",
+    "missingToken",
+    "nullUsername",
+    "twoReplies",
+    "unknownTicket"
+  ],
+  "commit": "57e30a959e052ea203998686b00bf9e035317219",
+  "verified": true,
+  "remaining": 34,
+  "methods": [
+    "emptySale",
+    "missingToken",
+    "nullUsername",
+    "twoReplies",
+    "unknownTicket"
+  ]
+}

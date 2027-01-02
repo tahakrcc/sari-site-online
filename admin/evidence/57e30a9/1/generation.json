@@ -1,0 +1,54 @@
+{
+  "model": "qwen2.5:0.5b",
+  "missing": 39,
+  "evidence": {
+    "nullUsername": {
+      "file": "Sessions.java",
+      "line": 26,
+      "branches": 1,
+      "code": "if(form==null || form.username()==null || form.password()==null) return null;"
+    },
+    "missingToken": {
+      "file": "Sessions.java",
+      "line": 66,
+      "branches": 1,
+      "code": "if (header != null) for (String entry : header.split(\";\")) {"
+    },
+    "emptySale": {
+      "file": "Market.java",
+      "line": 78,
+      "branches": 2,
+      "code": "if(sale==null || sale.offer()==null) throw new IllegalArgumentException(\"Teklif seçin.\");"
+    },
+    "twoReplies": {
+      "file": "CommunityStore.java",
+      "line": 60,
+      "branches": 1,
+      "code": "if (!rows.containsKey(id)) rows.put(id,new Ticket(id,r.getString(2),r.getString(3),r.getString(9),"
+    },
+    "unknownTicket": {
+      "file": "CommunityStore.java",
+      "line": 83,
+      "branches": 1,
+      "code": "var current = tickets().stream().filter(t -> t.id() == action.id()).findFirst().orElseThrow();"
+    }
+  },
+  "added": {
+    "nullUsername": "mod",
+    "missingToken": "theme=dark",
+    "emptySale": "objectFirst",
+    "twoReplies": "Bilgi",
+    "unknownTicket": 404
+  },
+  "replayed": [],
+  "commit": "57e30a959e052ea203998686b00bf9e035317219",
+  "verified": true,
+  "remaining": 34,
+  "methods": [
+    "emptySale",
+    "missingToken",
+    "nullUsername",
+    "twoReplies",
+    "unknownTicket"
+  ]
+}
