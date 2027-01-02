@@ -20,6 +20,10 @@ class PanelE2E {
         var options = new ChromeOptions();
         options.addArguments("--headless=new", "--window-size=1440,1080", "--disable-dev-shm-usage",
                 "--no-first-run", "--disable-background-networking", "--disable-sync");
+        options.setExperimentalOption("prefs",java.util.Map.of(
+                "credentials_enable_service",false,
+                "profile.password_manager_enabled",false,
+                "profile.password_manager_leak_detection",false));
         browser = new ChromeDriver(options);
         wait = new WebDriverWait(browser,Duration.ofSeconds(12),Duration.ofMillis(150));
         url = "http://127.0.0.1:" + Integer.getInteger("panel.port",18097);
@@ -350,15 +354,21 @@ class PanelE2E {
         text(".page h2","Erişim reddedildi");
     }
 
+    private void followProfileLink(String selector,String path) {
+        var address=ready(By.cssSelector(selector)).getDomProperty("href");
+        assertEquals(url+path,address);
+        browser.get(address);
+        wait.until(ExpectedConditions.urlToBe(address));
+    }
+
     private void openPlayerAs(String account,String role) {
         loginAs(account,account);
         text(".side-user",role);
         text(".page h2",role);
-        ready(By.cssSelector(".page a[href='/players']")).sendKeys(Keys.ENTER);
-        wait.until(ExpectedConditions.urlToBe(url+"/players"));
+        followProfileLink(".page a[href='/players']","/players");
         text(".community tbody","Deniz");
-        ready(By.cssSelector(".community a[href='/players/demo-0']")).sendKeys(Keys.ENTER);
-        wait.until(ExpectedConditions.urlToBe(url+"/players/demo-0"));
+        followProfileLink(".community a[href='/players/demo-0']","/players/demo-0");
+        text(".side-user",role);
         text(".community tr[aria-selected='true']","Deniz");
     }
 
