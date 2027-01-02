@@ -104,7 +104,7 @@ jobs:
             admin/backend/target/*.log
   deploy:
     name: Test ortamına dağıt ve doğrula
-    needs: test
+    needs: [test, jenkins]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: odev-test
@@ -147,3 +147,50 @@ jobs:
             admin/backend/target/deploy.log
             admin/backend/target/container.log
             admin/backend/target/container-health.json
+
+  jenkins:
+    name: Jenkins · iki ardışık doğrulama
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: admin
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: admin/backend/pom.xml
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/sari-jenkins
+          key: jenkins-2.580.3-${{ hashFiles('admin/ci/jenkins/plugins.lock') }}
+      - name: Jenkins ve yerel model ile iki temiz çalışma
+        env:
+          PANEL_RUNS: '2'
+        run: |
+          docker run --detach --name odev-ollama --env OLLAMA_NO_CLOUD=1 --publish 127.0.0.1:11571:11434 \
+            ollama/ollama@sha256:10c13eb515db310990527d36ca14a136da4bcc0fbf2bf3b15e9c1f111e9d3cd4
+          trap 'docker rm -f odev-ollama' EXIT
+          curl -fsS --retry 30 --retry-all-errors --retry-delay 1 http://127.0.0.1:11571/api/version
+          for attempt in 1 2 3; do
+            if docker exec odev-ollama ollama pull qwen2.5:0.5b; then break; fi
+          done
+          docker exec odev-ollama ollama show qwen2.5:0.5b
+          ci/jenkins/run.sh
+          python3 -B ci/replay.py "backend/target/jenkins-$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jenkins-kanitlari
+          path: admin/backend/target/jenkins-*/

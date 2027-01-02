@@ -63,7 +63,7 @@ export function Players() {
     {!busy && !visible.length && <p>Aramayla eşleşen oyuncu yok.</p>}
     {feedback}
     {!busy && playerId && !selected && <p>Oyuncu bulunamadı.</p>}
-    {selected && !editable && <p>Salt okunur hesap</p>}
+    {selected && !editable && <p role="status">Salt okunur hesap</p>}
     {selected && editable && <form key={selected.id + ':' + selected.revision} onSubmit={event => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);

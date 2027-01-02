@@ -349,8 +349,11 @@ class PanelE2E {
     @Test void readOnlySupportProfile() {
         loginAs("destek","destek");
         ready(By.cssSelector("nav.side-nav a[href='/players']")).click();
-        ready(By.cssSelector(".community a[href='/players/demo-0']")).click();
-        text(".community","Salt okunur");
+        text(".side-user","Destek Personeli");
+        var profile=ready(By.cssSelector(".community a[href='/players/demo-0']")).getAttribute("href");
+        browser.get(profile);
+        text(".community tr[aria-selected='true']","Deniz");
+        text(".community p[role='status']","Salt okunur hesap");
         assertTrue(browser.findElements(By.name("level")).isEmpty());
     }
 

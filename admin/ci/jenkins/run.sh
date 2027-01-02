@@ -42,7 +42,7 @@ for ((i=0;i<1200;i++)); do
     exit 1
   fi
   if [[ -d "$JENKINS_HOME/jobs/Sari-Araba/builds" ]]; then
-    step=$(grep -h 'Pipeline.*{ (' "$JENKINS_HOME"/jobs/Sari-Araba/builds/[0-9]*/log 2>/dev/null | tail -1 || true)
+    step=$(grep -h 'Pipeline.*{ (' "$JENKINS_HOME"/jobs/Sari-Araba/builds/[0-9]*/log 2>/dev/null | sed 's/.*\[Pipeline\]/[Pipeline]/' | tail -1 || true)
     if [[ "$last" != "$step" ]]; then echo "$step"; last="$step"; fi
   fi
   sleep 2
