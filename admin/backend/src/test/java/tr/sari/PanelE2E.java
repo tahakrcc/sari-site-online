@@ -21,7 +21,7 @@ class PanelE2E {
         options.addArguments("--headless=new", "--window-size=1440,1080", "--disable-dev-shm-usage",
                 "--no-first-run", "--disable-background-networking", "--disable-sync");
         browser = new ChromeDriver(options);
-        wait = new WebDriverWait(browser,Duration.ofSeconds(12));
+        wait = new WebDriverWait(browser,Duration.ofSeconds(12),Duration.ofMillis(150));
         url = "http://127.0.0.1:" + Integer.getInteger("panel.port",18097);
         browser.get(url);
     }
@@ -42,8 +42,9 @@ class PanelE2E {
         return By.xpath("//button[normalize-space(.)='"+text+"']");
     }
 
-    private void login(String password) {
-        loginAs("demo",password);
+    private void login() {
+        loginAs("demo","demo");
+        text(".dashboard-stack h2","Oyun kontrol altında.");
     }
 
     private void loginAs(String user,String password) {
@@ -66,13 +67,13 @@ class PanelE2E {
     }
 
     @Test void rejectsIncorrectPassword() {
-        login("yanlis");
+        loginAs("demo","yanlis");
         wait.until(ExpectedConditions.textToBePresentInElementLocated(By.cssSelector(".error"),"Giriş başarısız"));
         assertTrue(browser.findElements(By.cssSelector("a[href='/brokerage']")).isEmpty());
     }
 
     @Test void campaignLifecycle() {
-        login("demo");
+        login();
         ready(By.cssSelector("nav.side-nav a[href='/brokerage']")).click();
         campaigns();
         var name = By.cssSelector("input[aria-label='Kampanya adı']");
@@ -103,7 +104,7 @@ class PanelE2E {
     }
 
     private void visit(String path) {
-        login("demo");
+        login();
         ready(By.cssSelector("nav.side-nav a[href='/"+path+"']")).click();
     }
 
@@ -113,9 +114,12 @@ class PanelE2E {
 
     @Test void editsAndRestoresPlayer() {
         visit("players");
+        var rows = By.cssSelector(".community tbody tr");
+        wait.until(ExpectedConditions.numberOfElementsToBe(rows,2));
         var search = ready(By.cssSelector("[aria-label='Oyuncu ara']"));
         search.sendKeys("@demo0");
-        assertEquals(1,browser.findElements(By.cssSelector(".community tbody tr")).size());
+        var filtered = wait.until(ExpectedConditions.numberOfElementsToBe(rows,1));
+        assertTrue(filtered.getFirst().getText().contains("@demo0"));
         ready(By.cssSelector(".community a[href='/players/demo-0']")).click();
         var level = ready(By.name("level"));
         level.clear();
@@ -207,7 +211,7 @@ class PanelE2E {
     }
 
     @Test void dashboardOpensPlayerSearch() {
-        login("demo");
+        login();
         ready(By.cssSelector(".dashboard-stack a[href='/players']")).click();
         ready(By.cssSelector("[aria-label='Oyuncu ara']")).sendKeys("demo1");
         text(".community tbody","Ege");
@@ -346,27 +350,32 @@ class PanelE2E {
         text(".page h2","Erişim reddedildi");
     }
 
-    @Test void readOnlySupportProfile() {
-        loginAs("destek","destek");
-        ready(By.cssSelector("nav.side-nav a[href='/players']")).click();
-        text(".side-user","Destek Personeli");
-        var profile=ready(By.cssSelector(".community a[href='/players/demo-0']")).getAttribute("href");
-        browser.get(profile);
+    private void openPlayerAs(String account,String role) {
+        loginAs(account,account);
+        text(".side-user",role);
+        text(".page h2",role);
+        ready(By.cssSelector(".page a[href='/players']")).sendKeys(Keys.ENTER);
+        wait.until(ExpectedConditions.urlToBe(url+"/players"));
+        text(".community tbody","Deniz");
+        ready(By.cssSelector(".community a[href='/players/demo-0']")).sendKeys(Keys.ENTER);
+        wait.until(ExpectedConditions.urlToBe(url+"/players/demo-0"));
         text(".community tr[aria-selected='true']","Deniz");
+    }
+
+    @Test void readOnlySupportProfile() {
+        openPlayerAs("destek","Destek Personeli");
         text(".community p[role='status']","Salt okunur hesap");
         assertTrue(browser.findElements(By.name("level")).isEmpty());
     }
 
     @Test void moderatorProfileIsEditable() {
-        loginAs("mod","mod");
-        ready(By.cssSelector("nav.side-nav a[href='/players']")).click();
-        ready(By.cssSelector(".community a[href='/players/demo-0']")).click();
+        openPlayerAs("mod","Moderatör");
         ready(By.name("level"));
         assertTrue(browser.findElements(By.cssSelector("nav.side-nav a[href='/audit']")).isEmpty());
     }
 
     @Test void searchAndNavigate() {
-        login("demo");
+        login();
         ready(By.cssSelector(".search-trigger")).click();
         ready(By.cssSelector(".command-panel input")).sendKeys("Simsarlık");
         ready(By.cssSelector(".command-results button")).click();
