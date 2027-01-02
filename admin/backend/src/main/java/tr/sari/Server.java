@@ -19,6 +19,7 @@ public final class Server implements AutoCloseable {
             .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES).build();
     private final CommunityStore community;
     private final Sessions sessions;
+    private final Market market;
     private final CampaignStore store;
     private final HttpServer http;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -33,6 +34,7 @@ public final class Server implements AutoCloseable {
         this.version = version;
         community = new CommunityStore(db);
         store = new CampaignStore(db);
+        market = new Market(db);
         sessions = new Sessions(db,secret,external);
         http = HttpServer.create(new InetSocketAddress(external ? "0.0.0.0" : "127.0.0.1",port), 0);
         http.createContext("/", this::handle);
@@ -96,6 +98,10 @@ public final class Server implements AutoCloseable {
             } else reply(ex,403,Map.of("error","Bu işlem için yetkiniz yok."));
             return;
         }
+        if ("GET".equals(method) && "/api/market".equals(path)) {
+            reply(ex,200,market.snapshot());
+            return;
+        }
         if ("GET".equals(method) && "/api/audit".equals(path)) {
             reply(ex,200,sessions.history());
             return;
@@ -132,6 +138,15 @@ public final class Server implements AutoCloseable {
         }
         Object result;
         switch (path) {
+            case "/api/listings" -> result = market.list(JSON.readValue(body,Market.Listing.class));
+            case "/api/offers" -> result = market.bid(JSON.readValue(body,Market.Offer.class));
+            case "/api/sales" -> result = market.sell(JSON.readValue(body,Market.Sale.class));
+            case "/api/operations" -> {
+                var note = Market.note(JSON.readValue(body,Market.Note.class));
+                sessions.audit(user,note);
+                reply(ex,200,Map.of("saved",note));
+                return;
+            }
             case "/api/players" -> result = community.edit(JSON.readValue(body,CommunityStore.Edit.class));
             case "/api/support" -> result = community.act(JSON.readValue(body,CommunityStore.Action.class));
             case "/api/login" -> {
@@ -195,6 +210,7 @@ public final class Server implements AutoCloseable {
     public void close() {
         http.stop(0);
         executor.shutdownNow();
+        try { market.close(); } catch (Exception e) { e.printStackTrace(); }
         try { sessions.close(); } catch (Exception e) { e.printStackTrace(); }
         try { community.close(); } catch (Exception e) { e.printStackTrace(); }
         try { store.close(); } catch (Exception e) { e.printStackTrace(); }

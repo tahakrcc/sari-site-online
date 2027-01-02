@@ -1,3 +1,4 @@
+import { currentUser } from '../demoSession';
 import { useQuery } from 'convex/react';
 import { Link } from 'react-router-dom';
 
@@ -9,6 +10,15 @@ import { useMinuteRefreshKey } from '../lib/useMinuteRefreshKey';
 const fmt = (value: number) => new Intl.NumberFormat('tr-TR').format(value);
 
 export function Dashboard() {
+  const account = currentUser();
+  if (!account?.permissions?.includes("market")) return <section className="card section-card">
+    <h2>{account?.role}</h2><p>Oyuncu ve destek işlemleri</p>
+    <Link to="/players">Oyuncuları görüntüle</Link> · <Link to="/support">Destek taleplerine git</Link>
+  </section>;
+  return <Overview />;
+}
+
+function Overview() {
   const refreshKey = useMinuteRefreshKey();
   const overview = useQuery(api.adminPanel.overview, { refreshKey });
   const playerActivity = useQuery(api.playerActivity.overview, { refreshKey });
@@ -30,7 +40,7 @@ export function Dashboard() {
   const scoreDetail = systemHealth === 'healthy' ? 'Aktif kritik olay bulunmuyor' : systemHealth === 'warning' ? 'Sistem sağlığı ekranını kontrol et' : replenish === null ? 'İkmal durumu kaydı bulunamadı' : 'Veriler yükleniyor';
   return <div className="dashboard-stack">
     <section className="hero-panel">
-      <div><span className="eyebrow">BUGÜNÜN ÖZETİ</span><h2>Oyun kontrol altında.</h2><p>Oyuncu, pazar, mağaza ve sistem hareketleri tek ekranda.</p></div>
+      <div><span className="eyebrow">ÖRNEK OYUN VERİLERİ</span><h2>Oyun kontrol altında.</h2><p>Oyuncu, pazar, mağaza ve sistem hareketleri tek ekranda.</p></div>
       <div className={'system-score ' + systemHealth}><Icon name={systemHealth === 'healthy' ? 'check' : 'alert'} /><div><strong>{scoreTitle}</strong><span>{scoreDetail}</span></div></div>
     </section>
 
@@ -50,16 +60,16 @@ export function Dashboard() {
         <div className="section-title"><div><span className="eyebrow">HIZLI BAŞLAT</span><h2>Sık kullanılan işlemler</h2></div></div>
         <div className="action-grid">
           <QuickAction to="/players" icon="users" title="Oyuncu bul" text="Hesap, garaj ve geçmişi aç" />
-          <QuickAction to="/models/new" icon="car" title="Model ekle" text="3D model ve fotoğraf yükle" />
+          <QuickAction to="/models/new" icon="car" title="Kataloğu incele" text="Marka, model ve sahip" />
           <QuickAction to="/listings/new" icon="plus" title="Koleksiyonluk üret" text="Tek araç veya sınırlı seri oluştur" />
           <QuickAction to="/listings/generate" icon="sparkles" title="Pazarı doldur" text="Marka ve model bazlı toplu üret" />
-          <QuickAction to="/announcements" icon="megaphone" title="Duyuru yayınla" text="Duyuru veya anket oluştur" />
+          <QuickAction to="/announcements" icon="megaphone" title="Duyuru taslağı" text="Duyuru veya anket oluştur" />
           <QuickAction to="/support" icon="support" title="Desteğe bak" text="Oyuncu taleplerini yanıtla" />
         </div>
       </section>
 
       <section className="card section-card ops-card">
-        <div className="section-title"><div><span className="eyebrow">CANLI DURUM</span><h2>Sistemler</h2></div><Link to="/health">Tümünü aç</Link></div>
+        <div className="section-title"><div><span className="eyebrow">ÖRNEK DURUM</span><h2>Sistemler</h2></div><Link to="/health">Tümünü aç</Link></div>
         <StatusRow label="Otomatik pazar ikmali" status={replenish === undefined ? 'Yükleniyor' : replenish === null ? 'Durum kaydı yok' : replenish.status === 'running' ? 'Çalışıyor' : 'Hazır'} state={replenish == null ? 'unknown' : replenish.errors === 0 ? 'ok' : 'warning'} detail={replenish ? `${replenish.totalReplacements} toplam yenileme` : 'İkmal durumu bekleniyor'} />
         <StatusRow label="Mağaza doğrulama" status={store.finalizationFailed ? `${store.finalizationFailed} hata` : 'Normal'} state={store.finalizationFailed ? 'warning' : 'ok'} detail={`Bugün ${store.refunds24h} iade`} />
         <StatusRow label="İstemci olayları" status={health === undefined ? 'Yükleniyor' : health.incidents.open.count ? `${health.incidents.open.count}${health.incidents.open.truncated ? '+' : ''} açık` : 'Temiz'} state={health === undefined ? 'unknown' : health.incidents.open.count ? 'warning' : 'ok'} detail="Uygulama hata kayıtları" />

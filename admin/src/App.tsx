@@ -7,30 +7,17 @@ import { api } from '../convex/_generated/api';
 import { Layout } from './Layout';
 import { Login } from './pages/Login';
 import { scheduleDeadline } from './lib/deadline';
+const Market = lazy(() => import('./pages/Market').then(m=>({default:m.Market})));
+const Planning = lazy(() => import('./pages/Planning').then(m=>({default:m.Planning})));
 const Dashboard = lazy(() => import('./pages/Dashboard').then(module => ({ default: module.Dashboard })));
-const AddModel = lazy(() => import('./pages/AddModel').then(module => ({ default: module.AddModel })));
-const CreateListing = lazy(() => import('./pages/AddVehicle').then(module => ({ default: module.CreateListing })));
-const GenerateListings = lazy(() => import('./pages/GenerateListings').then(module => ({ default: module.GenerateListings })));
 const Players = lazy(() => import('./pages/Community').then(module => ({ default: module.Players })));
 const Moderation = lazy(() => import('./pages/Moderation').then(module => ({ default: module.Moderation })));
-const Audit = lazy(() => import('./pages/Audit').then(module => ({ default: module.Audit })));
-const Broadcast = lazy(() => import('./pages/Broadcast').then(module => ({ default: module.Broadcast })));
-const Announcements = lazy(() => import('./pages/Announcements').then(module => ({ default: module.Announcements })));
-const Transactions = lazy(() => import('./pages/Transactions').then(module => ({ default: module.Transactions })));
+const Audit = lazy(() => import('./pages/Market').then(module => ({ default: module.Audit })));
 const StorePurchases = lazy(() => import('./pages/StorePurchases').then(module => ({ default: module.StorePurchases })));
 const Feedback = lazy(() => import('./pages/Feedback').then(module => ({ default: module.Feedback })));
-const Health = lazy(() => import('./pages/Health').then(module => ({ default: module.Health })));
-const EmergencyListings = lazy(() => import('./pages/EmergencyListings').then(module => ({ default: module.EmergencyListings })));
-const SystemBuyer = lazy(() => import('./pages/SystemBuyer').then(module => ({ default: module.SystemBuyer })));
-const SystemSeller = lazy(() => import('./pages/SystemSeller').then(module => ({ default: module.SystemSeller })));
-const Auctions = lazy(() => import('./pages/Auctions').then(module => ({ default: module.Auctions })));
+const Health = lazy(() => import('./pages/Planning').then(module => ({ default: module.Health })));
 const Support = lazy(() => import('./pages/Community').then(module => ({ default: module.Support })));
-const MobileRelease = lazy(() => import('./pages/MobileRelease').then(module => ({ default: module.MobileRelease })));
 const Brokerage = lazy(() => import('./pages/Brokerage').then(module => ({ default: module.Brokerage })));
-const TkChests = lazy(() => import('./pages/TkChests').then(module => ({ default: module.TkChests })));
-const TkCollectibles = lazy(() => import('./pages/TkCollectibles').then(module => ({ default: module.TkCollectibles })));
-const BattlePass = lazy(() => import('./pages/BattlePass').then(module => ({ default: module.BattlePass })));
-const ReleaseFeatures = lazy(() => import('./pages/ReleaseFeatures').then(module => ({ default: module.ReleaseFeatures })));
 
 export function App() {
   return (
@@ -73,29 +60,29 @@ function AdminGate() {
     <Routes>
       <Route element={<Layout />}>
         <Route path="/" element={<Dashboard />} />
-        <Route path="/models/new" element={<AddModel />} />
-        <Route path="/tk-chests" element={<TkChests />} />
-        <Route path="/tk-collectibles" element={<TkCollectibles />} />
-        <Route path="/battle-pass" element={<BattlePass />} />
-        <Route path="/release-features" element={<ReleaseFeatures />} />
-        <Route path="/listings/emergency" element={<EmergencyListings />} />
-        <Route path="/system-buyer" element={<SystemBuyer />} />
-        <Route path="/system-seller" element={<SystemSeller />} />
-        <Route path="/auctions" element={<Auctions />} />
-        <Route path="/listings/new" element={<CreateListing />} />
-        <Route path="/listings/generate" element={<GenerateListings />} />
+        <Route path="/models/new" element={<Market />} />
+        <Route path="/tk-chests" element={<Planning />} />
+        <Route path="/tk-collectibles" element={<Planning />} />
+        <Route path="/battle-pass" element={<Planning />} />
+        <Route path="/release-features" element={<Planning />} />
+        <Route path="/listings/emergency" element={<Planning />} />
+        <Route path="/system-buyer" element={<Market />} />
+        <Route path="/system-seller" element={<Market />} />
+        <Route path="/auctions" element={<Planning />} />
+        <Route path="/listings/new" element={<Market />} />
+        <Route path="/listings/generate" element={<Planning />} />
         <Route path="/players" element={<Players />} />
         <Route path="/players/:playerId" element={<Players />} />
-        <Route path="/transactions" element={<Transactions />} />
+        <Route path="/transactions" element={<Market />} />
         <Route path="/store-purchases" element={<StorePurchases />} />
         <Route path="/support" element={<Support />} />
         <Route path="/moderation" element={<Moderation />} />
-        <Route path="/announcements" element={<Announcements />} />
-        <Route path="/broadcast" element={<Broadcast />} />
+        <Route path="/announcements" element={<Planning />} />
+        <Route path="/broadcast" element={<Planning />} />
         <Route path="/audit" element={<Audit />} />
         <Route path="/feedback" element={<Feedback />} />
         <Route path="/health" element={<Health />} />
-        <Route path="/mobile-release" element={<MobileRelease />} />
+        <Route path="/mobile-release" element={<Planning />} />
         <Route path="/brokerage" element={<Brokerage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

@@ -18,15 +18,15 @@ export const NAV_GROUPS: NavGroup[] = [
     { to: '/players', label: 'Oyuncular', icon: 'users', description: 'Hesap durumu ve seviye' },
     { to: '/store-purchases', label: 'Mağaza Satın Alımları', shortLabel: 'Mağaza', icon: 'store', description: 'App Store ve Play Store' },
     { to: '/transactions', label: 'Araç İşlemleri', icon: 'receipt', description: 'Alış ve satış kayıtları' },
-    { to: '/models/new', label: 'Araç Kataloğu & 3D', shortLabel: 'Katalog', icon: 'car', description: 'Marka, model ve medya' },
+    { to: '/models/new', label: 'Araç Kataloğu', shortLabel: 'Katalog', icon: 'car', description: 'Marka, model ve sahip' },
     { to: '/tk-chests', label: 'TK Sandık ve Garajlar', shortLabel: 'Sandık / Garaj', icon: 'sparkles', description: 'Fiyat, araç ve olasılık yönetimi' },
     { to: '/tk-collectibles', label: 'TK Koleksiyon Araçları', shortLabel: 'Koleksiyon', icon: 'sparkles', description: 'Katalog modelinden numaralı seri oluştur' },
     { to: '/battle-pass', label: 'Battle Pass', shortLabel: 'BP', icon: 'sparkles', description: 'Sezon ve ödül yönetimi' },
     { to: '/listings/new', label: 'Araç / İlan Oluştur', icon: 'plus', description: 'Tekil ve koleksiyonluk araç' },
     { to: '/listings/generate', label: 'Toplu Üretim', icon: 'sparkles', description: 'Model bazlı pazar üretimi' },
     { to: '/listings/emergency', label: 'Acil Satılık', icon: 'bolt', description: 'Manuel ve otomatik ilanlar' },
-    { to: '/system-buyer', label: 'Sistem Alıcısı', icon: 'car', description: 'Otomatik alım, piyasa ilanları ve karar kayıtları' },
-    { to: '/system-seller', label: 'Sistem Satıcısı', icon: 'car', description: 'Teklif, takas, mesaj ve ekspertiz yönetimi' },
+    { to: '/system-buyer', label: 'Alıcı Teklifleri', icon: 'car', description: 'İlanları incele, teklif oluştur' },
+    { to: '/system-seller', label: 'Satış Onayı', icon: 'car', description: 'Teklifleri değerlendir, aracı devret' },
     { to: '/auctions', label: 'Açık Artırmalar', icon: 'car', description: 'Manuel ve otomatik etkinlikler' },
   ] },
   { label: 'Topluluk', items: [
@@ -125,9 +125,7 @@ export function Layout() {
             <div className="live-pill"><i />Ödev ortamı</div>
           </div>
         </header>
-        <div className="page"><Suspense fallback={<div className="empty-state" role="status">Ekran yükleniyor…</div>}>{!canVisit(pathname,rights) ? <section className="card section-card"><h2>Erişim reddedildi</h2><NavLink to="/">Kontrol merkezine dön</NavLink></section> : ['/', '/brokerage', '/players', '/audit', '/support', '/transactions', '/feedback', '/moderation', '/store-purchases'].includes(pathname) || pathname.startsWith('/players/')
-          ? <Outlet />
-          : <section className="card empty-state"><h2>{current.label}</h2><p>Bu ekran için henüz örnek veri hazırlanmamış.</p><NavLink className="btn primary" to="/brokerage">Simsarlık yönetimini aç</NavLink></section>}</Suspense></div>
+        <div className="page"><Suspense fallback={<div className="empty-state" role="status">Ekran yükleniyor…</div>}>{!canVisit(pathname,rights) ? <section className="card section-card"><h2>Erişim reddedildi</h2><NavLink to="/">Kontrol merkezine dön</NavLink></section> : <Outlet key={pathname} />}</Suspense></div>
       </main>
 
       <nav className="mobile-dock" aria-label="Hızlı menü">
