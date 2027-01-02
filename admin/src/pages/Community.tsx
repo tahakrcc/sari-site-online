@@ -45,6 +45,7 @@ export function matches(search: string, ...fields: string[]) {
 }
 
 export function Players() {
+  const editable = currentUser()?.permissions?.includes('players.write');
   const { playerId } = useParams();
   const [search, setSearch] = useState('');
   const { rows, busy, feedback, load } = useRows<Player>('players');
@@ -62,8 +63,8 @@ export function Players() {
     {!busy && !visible.length && <p>Aramayla eşleşen oyuncu yok.</p>}
     {feedback}
     {!busy && playerId && !selected && <p>Oyuncu bulunamadı.</p>}
-    {selected && currentUser()?.permissions?.includes("players.write") === false && <p>Salt okunur hesap</p>}
-    {selected && currentUser()?.permissions?.includes("players.write") !== false && <form key={selected.id + ':' + selected.revision} onSubmit={event => {
+    {selected && !editable && <p>Salt okunur hesap</p>}
+    {selected && editable && <form key={selected.id + ':' + selected.revision} onSubmit={event => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
       void load({ id: selected.id, revision: selected.revision, level: Number(fields.get('level')),

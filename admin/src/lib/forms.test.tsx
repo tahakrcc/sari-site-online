@@ -6,7 +6,7 @@ import { Players, Support } from '../pages/Community';
 import { BrokerageCampaigns } from '../pages/BrokerageCampaigns';
 import { apiRequest } from '../demoSession';
 
-vi.mock('../demoSession', () => ({ apiRequest: vi.fn() }));
+vi.mock('../demoSession', () => ({ apiRequest: vi.fn(), currentUser: () => ({permissions:['players.write']}) }));
 const request = vi.mocked(apiRequest);
 afterEach(() => { cleanup(); request.mockReset(); });
 

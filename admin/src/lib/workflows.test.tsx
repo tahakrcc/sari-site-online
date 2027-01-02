@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { Authenticated, Unauthenticated, apiRequest, demoExpiry, useAuthActions } from '../demoSession';
+import * as session from '../demoSession';
 import { Login } from '../pages/Login';
 import { BrokerageCampaigns } from '../pages/BrokerageCampaigns';
 import { Players, Support } from '../pages/Community';
@@ -166,6 +167,7 @@ it('kapatılan kampanyanın formunu kilitler ve yeni taslağı temiz başlatır'
 });
 
 it('oyuncu değişikliği reddedilince kaydettiğini iddia etmez ve güncel sürümü geri yükler', async () => {
+  vi.spyOn(session, 'currentUser').mockReturnValue({username:'mod',name:'Ege',role:'Moderatör',permissions:['players.write'],expiresAt:Date.now()+5000});
   const row = { id: 'p', name: 'Deniz', city: 'Ankara', username: 'deniz', balance: 300, suspended: false, level: 4, revision: 0 };
   mockApi([200, [row]], [409, { error: 'Kayıt değişti' }], [200, [{ ...row, revision: 1, level: 9 }]]);
   render(<MemoryRouter initialEntries={['/players/p']}><Routes>
