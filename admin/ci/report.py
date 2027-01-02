@@ -46,7 +46,7 @@ stages = {
     "HTTP ve H2": suite(folder.glob("TEST-*ApiIT.xml")),
     "Chrome · Selenium": suite(folder.glob("TEST-*PanelE2E.xml")),
 }
-modules = {"campaigns":"Kampanya", "players":"Oyuncu", "support":"Destek"}
+modules = {"campaigns":"Kampanya", "players":"Oyuncu", "support":"Destek", "market":"Pazar"}
 for key, label in modules.items():
     stages["AI · " + label] = [(case["case"],case["passed"]) for case in agent.get("cases",[])
                               if case.get("module") == key]
@@ -87,6 +87,14 @@ for file,label in [("Login.tsx","Giriş"), ("BrokerageCampaigns.tsx","Kampanya")
     if item:
         metrics.append(("Web · " + label, web_metric(item,"lines"), web_metric(item,"branches")))
 
+generated=read(target/"generation.json")
+if not generated.get("verified") or generated.get("commit")!=sha:
+    errors.append("Kalıcı ajan metotları doğrulanamadı.")
+for key,minimum in [("Web · Vitest",150),("Java · JUnit",50),("HTTP ve H2",25),("Chrome · Selenium",35)]:
+    if len(stages[key])<minimum:
+        errors.append(key+" alt sınırın altında.")
+if len(agent.get("cases",[]))<60:
+    errors.append("60 AI senaryosu gerekli.")
 checks = {}
 if phase != "test":
     for key in (["deploy","container"] if phase == "deploy" else ["deploy"]):
@@ -135,6 +143,11 @@ html += "<p>JaCoCo eşikleri tüm Java kodunda %85 ve %75, Rules birim testlerin
 html += "<h2>Web kapsamı · Vitest V8</h2>" + table(["Ölçüm","Kapsam"],web_metrics)
 html += "<p>Her ölçümde en az %81 aranır. Oranlar Vitest ile çalıştırılan uygulama dosyalarını kapsar. Tarayıcı testleri ve test yardımcıları bu ölçüme dahil edilmez.</p></section>"
 html += "<section><h2>AI ajanı</h2><p>"+escape(agent.get("assessment","Ajan çıktısı yok."))+"</p>"
+if generated:
+    html += "<h3>Kalıcı JUnit testleri</h3>"
+    html += table(["Aşama","Metotlar"],[("Bu çalışmada eklendi",", ".join(generated.get("added",{})) or "—"),
+        ("Birim aşamasında tekrar çalıştı",", ".join(generated.get("replayed",[])) or "—")])
+    html += table(["Kaynak","Satır","Test"],[(g["file"],g["line"],k) for k,g in generated.get("evidence",{}).items()])
 if agent.get("error"):
     html += "<strong>"+escape(agent["error"])+"</strong>"
 if agent.get("generated"):
@@ -144,7 +157,7 @@ if agent.get("generated"):
         html += "<p>Modelin seçtiği oyuncu ve destek girdileri</p>" + table(["Alan", "Değer"], plan.items())
     for key,label in modules.items():
         fields = ("HTTP kodu, uygunluk, çakışma sayısı" if key == "campaigns"
-                  else "HTTP kodu, yanıt doğruluğu, kayıtların doğruluğu")
+                  else "HTTP kodu, kayıt kontrolü" if key == "market" else "HTTP kodu, yanıt doğruluğu, kayıtların doğruluğu")
         rows = [(c["case"],c["expected"],c["actual"]) for c in agent["cases"] if c.get("module") == key]
         html += f"<details><summary>{label} · {fields}</summary>" + table(
             ["Senaryo","Beklenen","Gelen"], rows) + "</details>"

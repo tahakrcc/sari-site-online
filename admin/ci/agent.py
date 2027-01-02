@@ -6,7 +6,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen, build_opener, HTTPCookieProcessor
 
 from xml.etree import ElementTree
-import community
+import community, market_agent
 
 client = build_opener(HTTPCookieProcessor())
 
@@ -177,6 +177,7 @@ def run(report):
                 body["candidateIds"] = ["Z" * size]
             check(field + str(size), body, [422, None, None] if size > limit else [200, True, 0])
     community.exercise(report, selection, client, post)
+    market_agent.exercise(report, ask, client, post)
     failures = [case["case"] for case in report["cases"] if not case["passed"]]
     if failures:
         raise RuntimeError("Beklenmeyen servis yanıtı: " + ", ".join(failures))

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-test "${GITHUB_REF:-}" = refs/heads/odev/yazilim-dogrulama
+test "${GITHUB_REF:-}" = refs/heads/odev/final-jenkins
 docker build --build-arg SOURCE=tested -t odev-panel:test .
 export PANEL_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 id=$(docker run -d --env PANEL_PASSWORD --publish 127.0.0.1:18100:10000 odev-panel:test)

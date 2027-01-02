@@ -10,3 +10,5 @@ coverage/
 credentials*.json
 backend/target/
 backend/data/
+.agent-memory/
+__pycache__/

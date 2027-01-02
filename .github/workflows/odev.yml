@@ -1,7 +1,7 @@
 name: Sarı Araba · Ödev
 on:
   push:
-    branches: [odev/yazilim-dogrulama]
+    branches: [odev/final-jenkins]
     paths: ['admin/**', '.github/workflows/odev.yml']
 
 permissions:
@@ -35,8 +35,14 @@ jobs:
           java-version: '21'
           cache: maven
           cache-dependency-path: admin/backend/pom.xml
+      - uses: actions/cache/restore@v4
+        with:
+          path: admin/.agent-memory
+          key: sari-agent-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: sari-agent-v2-
       - name: Paneli ve Java kodunu derle
         run: |
+          python3 -B ci/generate.py restore
           npm ci --no-fund --no-audit
           npm run build
           echo "$GITHUB_SHA" > dist/revision.txt
@@ -60,7 +66,13 @@ jobs:
             sleep 3
           done
           docker exec odev-ollama ollama show qwen2.5:0.5b
+          python3 -B ci/coverage_gaps.py
           ci/run-service.sh agent
+          python3 -B ci/generate.py
+      - uses: actions/cache/save@v4
+        with:
+          path: admin/.agent-memory
+          key: sari-agent-v2-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Doğrulanan paketi sakla
         uses: actions/upload-artifact@v4
         with:
@@ -82,6 +94,7 @@ jobs:
           name: test-raporlari
           path: |
             admin/coverage/
+            admin/backend/target/AiGeneratedTest.java
             admin/backend/target/vitest.xml
             admin/backend/target/report.html
             admin/backend/target/site/jacoco/
