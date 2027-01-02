@@ -3,6 +3,8 @@ package tr.sari;
 import java.nio.file.*;
 import java.time.Duration;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.openqa.selenium.*;
 import org.openqa.selenium.chrome.*;
 import org.openqa.selenium.support.ui.*;
@@ -12,6 +14,7 @@ class PanelE2E {
     private ChromeDriver browser;
     private WebDriverWait wait;
     private String url;
+    private String label="";
 
     @BeforeEach void open() {
         var options = new ChromeOptions();
@@ -26,7 +29,7 @@ class PanelE2E {
     @AfterEach void close(TestInfo info) throws Exception {
         if (browser == null) return;
         try {
-            Files.write(Path.of("target",info.getTestMethod().orElseThrow().getName()+".png"),
+            Files.write(Path.of("target",info.getTestMethod().orElseThrow().getName()+label+".png"),
                     browser.getScreenshotAs(OutputType.BYTES));
         } finally { browser.quit(); }
     }
@@ -40,7 +43,11 @@ class PanelE2E {
     }
 
     private void login(String password) {
-        ready(By.id("username")).sendKeys("demo");
+        loginAs("demo",password);
+    }
+
+    private void loginAs(String user,String password) {
+        ready(By.id("username")).sendKeys(user);
         ready(By.id("password")).sendKeys(password);
         ready(button("Giriş Yap")).click();
     }
@@ -193,5 +200,186 @@ class PanelE2E {
         ready(By.cssSelector("[aria-label='Kampanya aday havuzu']")).sendKeys("A,A");
         ready(button("Taslağı kaydet")).click();
         wait.until(ExpectedConditions.textToBePresentInElementLocated(By.cssSelector("[role='alert']"),"farklı araç"));
+    }
+
+    private void text(String selector,String expected) {
+        wait.until(ExpectedConditions.textToBePresentInElementLocated(By.cssSelector(selector),expected));
+    }
+
+    @Test void dashboardOpensPlayerSearch() {
+        login("demo");
+        ready(By.cssSelector(".dashboard-stack a[href='/players']")).click();
+        ready(By.cssSelector("[aria-label='Oyuncu ara']")).sendKeys("demo1");
+        text(".community tbody","Ege");
+    }
+
+    @ParameterizedTest(name="{0} · simülasyonu hesapla ve kaydet")
+    @CsvSource({
+        "tk-chests,20,Standart ödül oranı %80",
+        "tk-collectibles,15,Seri 0001 – 0015",
+        "battle-pass,4,Toplam 2000 deneyim puanı",
+        "release-features,35,1.000 hesaptan 350 tanesi",
+        "listings/generate,7,İki model için 14 ilan",
+        "listings/emergency,20,80000 ₺",
+        "auctions,1200,101200 ₺",
+        "mobile-release,70,Güncelleme gerekli",
+        "announcements,Sezon açılıyor,Sezon açılıyor",
+        "broadcast,Garaj ödülü,Garaj ödülü"
+    })
+    void planning(String path,String value,String result) {
+        label="-"+path.replace('/','-');
+        visit(path);
+        var field=ready(By.name("scenario"));
+        assertFalse(browser.findElement(button("Planı kaydet")).isEnabled());
+        field.sendKeys(value);
+        text("output",result);
+        ready(button("Planı kaydet")).click();
+        text(".page p[role='status']","Denetim günlüğüne kaydedildi.");
+    }
+
+    @Test void invalidRolloutCannotBeSaved() {
+        visit("release-features");
+        ready(By.name("scenario")).sendKeys("101");
+        text("output","aralığında");
+        assertFalse(browser.findElement(button("Planı kaydet")).isEnabled());
+    }
+
+    @Test void catalogFilter() {
+        visit("models/new");
+        ready(By.cssSelector("[aria-label='Kayıt ara']")).sendKeys("Eksen");
+        text(".page tbody","Kuzey");
+        assertFalse(browser.findElement(By.cssSelector(".page tbody")).getText().contains("Anka"));
+    }
+
+    @Test void listingOfferSaleAndHistory() {
+        visit("listings/new");
+        new Select(ready(By.name("vehicle"))).selectByValue("C");
+        ready(By.name("amount")).sendKeys("75000");
+        ready(button("İlanı kaydet")).click();
+        text(".page [role='status']","İşlem kaydedildi");
+        ready(By.cssSelector("nav.side-nav a[href='/system-buyer']")).click();
+        new Select(ready(By.name("listing"))).selectByVisibleText("#2 · C");
+        new Select(ready(By.name("buyer"))).selectByValue("demo-1");
+        ready(By.name("amount")).sendKeys("73000");
+        ready(button("Teklif ver")).click();
+        text(".page [role='status']","İşlem kaydedildi");
+        ready(By.cssSelector("nav.side-nav a[href='/system-seller']")).click();
+        ready(By.xpath("//tr[td[1]='2']//button")).click();
+        wait.until(ExpectedConditions.alertIsPresent()).accept();
+        text(".page [role='status']","İşlem kaydedildi");
+        ready(By.cssSelector("nav.side-nav a[href='/transactions']")).click();
+        text(".page tbody","73.000");
+        browser.navigate().refresh();
+        text(".page tbody","demo-1");
+    }
+
+    @Test void listingValidatesPrice() {
+        visit("listings/new");
+        ready(By.name("amount")).sendKeys("0");
+        ready(button("İlanı kaydet")).click();
+        assertFalse(browser.findElements(By.cssSelector("input:invalid")).isEmpty());
+    }
+
+    @Test void buyerCannotBidOnOwnCar() {
+        visit("system-buyer");
+        new Select(ready(By.name("listing"))).selectByValue("1");
+        new Select(ready(By.name("buyer"))).selectByValue("demo-0");
+        ready(By.name("amount")).sendKeys("10000");
+        ready(button("Teklif ver")).click();
+        text(".page [role='alert']","uygun değil");
+    }
+
+    @Test void sellerCanCancelApproval() {
+        visit("system-seller");
+        ready(button("Teklifi kabul et")).click();
+        wait.until(ExpectedConditions.alertIsPresent()).dismiss();
+        text(".page tbody","140.000");
+    }
+
+    @Test void salesSearch() {
+        visit("transactions");
+        ready(By.cssSelector("[aria-label='Kayıt ara']")).sendKeys("absent");
+        assertTrue(browser.findElements(By.cssSelector(".page tbody tr")).isEmpty());
+        ready(button("Pazarı yenile")).click();
+        text(".page h2","Satış geçmişi");
+    }
+
+    @Test void healthCheck() {
+        visit("health");
+        ready(button("Servisi kontrol et")).click();
+        text(".page p[role='status']","ok ·");
+    }
+
+    @Test void loginAudited() {
+        visit("audit");
+        ready(By.cssSelector("[aria-label='Günlük ara']")).sendKeys("/api/login");
+        text(".page tbody","demo");
+        assertTrue(browser.findElement(By.cssSelector(".page tbody tr")).getText().contains("/api/login"));
+    }
+
+    @Test void filterFeedbackByVersion() {
+        visit("feedback");
+        ready(By.cssSelector("[aria-label='Sürüm']")).sendKeys("0.0.0");
+        text(".page","Geri bildirim bulunamadı");
+    }
+
+    @Test void archivedReports() {
+        visit("moderation");
+        new Select(ready(By.cssSelector("[aria-label='Şikâyet durumu']"))).selectByValue("reviewed");
+        text(".page","Bu görünümde şikâyet yok");
+    }
+
+    @Test void storeRefunds() {
+        visit("store-purchases");
+        new Select(ready(By.cssSelector("[aria-label='Platform filtresi']"))).selectByValue("ios");
+        var state = new Select(ready(By.cssSelector("[aria-label='Durum filtresi']")));
+        state.selectByValue("refunded");
+        assertEquals("İade",state.getFirstSelectedOption().getText());
+        ready(By.cssSelector(".page .empty-state"));
+    }
+
+    @Test void supportCannotReachMarket() {
+        loginAs("destek","destek");
+        ready(By.cssSelector("nav.side-nav a[href='/support']"));
+        assertTrue(browser.findElements(By.cssSelector("nav.side-nav a[href='/brokerage']")).isEmpty());
+        browser.get(url+"/transactions");
+        text(".page h2","Erişim reddedildi");
+    }
+
+    @Test void readOnlySupportProfile() {
+        loginAs("destek","destek");
+        ready(By.cssSelector("nav.side-nav a[href='/players']")).click();
+        ready(By.cssSelector(".community a[href='/players/demo-0']")).click();
+        text(".community","Salt okunur");
+        assertTrue(browser.findElements(By.name("level")).isEmpty());
+    }
+
+    @Test void moderatorProfileIsEditable() {
+        loginAs("mod","mod");
+        ready(By.cssSelector("nav.side-nav a[href='/players']")).click();
+        ready(By.cssSelector(".community a[href='/players/demo-0']")).click();
+        ready(By.name("level"));
+        assertTrue(browser.findElements(By.cssSelector("nav.side-nav a[href='/audit']")).isEmpty());
+    }
+
+    @Test void searchAndNavigate() {
+        login("demo");
+        ready(By.cssSelector(".search-trigger")).click();
+        ready(By.cssSelector(".command-panel input")).sendKeys("Simsarlık");
+        ready(By.cssSelector(".command-results button")).click();
+        campaigns();
+    }
+
+    @Test void unknownProfile() {
+        visit("players");
+        ready(By.cssSelector(".community tbody tr"));
+        browser.get(url+"/players/missing");
+        text(".community","Oyuncu bulunamadı");
+    }
+
+    @Test void filterTicketsByPlayer() {
+        visit("support");
+        ready(By.cssSelector("[aria-label='Talep ara']")).sendKeys("Ege");
+        text(".ticket-grid article","İlan süresi");
     }
 }
