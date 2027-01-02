@@ -1,52 +1,52 @@
 package tr.sari;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import static tr.sari.Database.*;
 import java.sql.*;
 import java.util.*;
 
 final class CampaignStore implements AutoCloseable {
     private final Connection db;
-    private final ObjectMapper json;
-
-    CampaignStore(String url, ObjectMapper json) throws SQLException {
-        this.json = json;
+    CampaignStore(String url) throws SQLException {
         db = DriverManager.getConnection(url);
-        try (var statement = db.createStatement()) {
-            statement.execute("CREATE TABLE IF NOT EXISTS campaigns (id BIGINT PRIMARY KEY, body CLOB NOT NULL)");
-            statement.execute("CREATE SEQUENCE IF NOT EXISTS campaign_id START WITH 1");
-        }
     }
 
-    synchronized List<Campaign> list() throws Exception {
-        List<Campaign> rows = new ArrayList<>();
-        try (var statement = db.createStatement();
-             var result = statement.executeQuery("SELECT body FROM campaigns ORDER BY id DESC")) {
-            while (result.next()) rows.add(json.readValue(result.getString(1), Campaign.class));
-        }
-        return rows;
-    }
-
-    private Campaign current(Long id, int revision) throws Exception {
-        if (id == null) throw new IllegalArgumentException("Kimlik gerekli.");
-        try (var query = db.prepareStatement("SELECT body FROM campaigns WHERE id=?")) {
-            query.setLong(1,id);
-            try (var result = query.executeQuery()) {
-                if (!result.next()) throw new NoSuchElementException();
-                var found = json.readValue(result.getString(1), Campaign.class);
-                if (found.revision() != revision)
-                    throw new IllegalStateException("Kayıt değişti. Listeyi yenileyin.");
-                return found;
+    synchronized List<Campaign> list() throws SQLException {
+        var result = new ArrayList<Campaign>();
+        try (var q = db.createStatement(); var r = q.executeQuery("SELECT * FROM campaigns ORDER BY id DESC")) {
+            while (r.next()) {
+                var ids = rows(db,"SELECT vehicle_id FROM campaign_vehicles WHERE campaign_id=? ORDER BY position_no",r.getLong(1))
+                        .stream().map(v -> (String)v.get("vehicle_id")).toList();
+                result.add(new Campaign(r.getLong(1),r.getString(2),r.getLong(3),r.getLong(4),
+                        r.getInt(5),ids,r.getString(6),r.getInt(7)));
             }
         }
+        return result;
     }
 
-    private Campaign write(Campaign row) throws Exception {
-        try (var query = db.prepareStatement("MERGE INTO campaigns (id,body) KEY(id) VALUES (?,?)")) {
-            query.setLong(1,row.id());
-            query.setString(2,json.writeValueAsString(row));
-            query.executeUpdate();
+    private Campaign current(Long id, int revision) throws SQLException {
+        if (id == null) throw new IllegalArgumentException("Kimlik gerekli.");
+        var found = list().stream().filter(c -> c.id().equals(id)).findFirst().orElseThrow();
+        if (found.revision() != revision) throw new IllegalStateException("Kayıt değişti. Listeyi yenileyin.");
+        return found;
+    }
+
+    private Campaign write(Campaign row) throws SQLException {
+        db.setAutoCommit(false);
+        try {
+            update(db,"MERGE INTO campaigns KEY(id) VALUES (?,?,?,?,?,?,?)",
+                row.id(),row.name(),row.startsAt(),row.endsAt(),row.priority(),row.status(),row.revision());
+            update(db,"DELETE FROM campaign_vehicles WHERE campaign_id=?", row.id());
+            int i=0;
+            for(String id: row.candidateIds()) {
+                update(db,"INSERT INTO vehicles(id) SELECT ? WHERE NOT EXISTS(SELECT 1 FROM vehicles WHERE id=?)",id,id);
+                update(db,"INSERT INTO campaign_vehicles VALUES(?,?,?)",row.id(),id,i++);
+            }
+            db.commit();
             return row;
-        }
+        } catch(SQLException | RuntimeException e) {
+            db.rollback();
+            throw e;
+        } finally { db.setAutoCommit(true); }
     }
 
     synchronized Campaign save(Campaign draft) throws Exception {

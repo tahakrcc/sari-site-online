@@ -33,7 +33,7 @@ public final class Server implements AutoCloseable {
         sessions = new Sessions(secret,external);
         this.version = version;
         community = new CommunityStore(db);
-        store = new CampaignStore(db,JSON);
+        store = new CampaignStore(db);
         http = HttpServer.create(new InetSocketAddress(external ? "0.0.0.0" : "127.0.0.1",port), 0);
         http.createContext("/", this::handle);
         http.setExecutor(executor);
@@ -48,7 +48,7 @@ public final class Server implements AutoCloseable {
         try (var revision = Server.class.getResourceAsStream("/web/revision.txt")) {
             if (revision != null) build = new String(revision.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).strip();
         }
-        var app = new Server(port, System.getProperty("db","jdbc:h2:./data/campaigns"), build,
+        var app = new Server(port, System.getProperty("db","jdbc:h2:./data/final-panel"), build,
                 Boolean.getBoolean("staging"), System.getenv("PANEL_PASSWORD"));
         Runtime.getRuntime().addShutdownHook(new Thread(app::close));
         System.out.println("Ödev paneli portu " + app.port());
